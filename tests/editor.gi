@@ -251,7 +251,40 @@ fn et_optimization() -> Bool {
     return et_ok(gs_find(shortest, "    goal = score == 3\n    minimize moves\n    heuristic = 3 - score") >= 0, "optimization goal with move shorthand and heuristic")
 }
 
+fn et_definition_lookup() -> Bool {
+    var source = ""
+    var names: List<Text> = []
+    var i = 0
+    while len(names) < 36 {
+        name = "method_" + text(i)
+        if check_hash(name, 73) == 72 {
+            set source = source + "fn " + name + "() -> Int { return " + text(len(names)) + " }\n"
+            set names = append(names, name)
+        }
+        set i = i + 1
+    }
+    small = analyze(scan("fn add(a: Int, b: Int) -> Int { return a + b }"))
+    skipped = et_ok(len(small.slots) == 0 and native_lookup(small, "add") == 0, "a single declaration needs no index")
+    cluster = analyze(scan(source))
+    wrapped = et_ok(len(cluster.slots) == 73 and cluster.slots[72] == 0 and cluster.slots[0] == 1, "collisions wrap around the end of the table")
+    set i = 0
+    while i < 600 {
+        set source = source + "fn helper_" + text(i) + "() -> Int { return " + text(i) + " }\n"
+        set i = i + 1
+    }
+    program = analyze(scan(source))
+    set i = 0
+    while i < len(program.definitions) {
+        name = program.definitions[i].name
+        found = et_ok(native_lookup(program, name) == i and lookup(program.definitions, name) == i, "declaration order survives growth")
+        set i = i + 1
+    }
+    original = Program(program.file, program.definitions, [])
+    return et_ok(native_lookup(program, "unknown") == -1 and compile_native(program, names[35]) == compile_native(original, names[35]), "identical entry and assembly with indexed and linear lookup")
+}
+
 fn gs_editor_tests() -> Text {
+    declarations = et_definition_lookup()
     formatting = et_format()
     diagnostics = et_diagnostics()
     navigation = et_navigation()

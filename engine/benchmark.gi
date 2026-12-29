@@ -102,7 +102,7 @@ fn gs_bench(unit: Unit, args: GsArgs) -> GsOutput {
     platform = "macOS " + os_info(true) + " arm64"
     includes = "fresh initialization, choices, steps, outputs and checks"
     excludes = "compilation, console rendering, external delivery and tracing"
-    compiler = "Hellfire 0.5.0-unstable"
+    compiler = "Hellfire " + gs_version()
     flags = "simulate, arm64, dead_strip, arena scopes " + text(pooled) + "/1000"
     mode = "warmed, single worker"
     var out = ""

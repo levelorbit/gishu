@@ -2,7 +2,11 @@ fn exp_ratio(base: TuCandidate, elapsed: TuCandidate) -> Text {
     if not exp_valid(base) or not exp_valid(elapsed) {
         return "null"
     }
-    var value = vr_div(exp_scaled(base, elapsed) + "0000", exp_scaled(elapsed, base)).quotient
+    return exp_fraction(exp_scaled(base, elapsed), exp_scaled(elapsed, base))
+}
+
+fn exp_fraction(numerator: Text, denominator: Text) -> Text {
+    var value = vr_div(numerator + "0000", denominator).quotient
     while byte_count(value) < 5 {
         set value = "0" + value
     }
@@ -118,7 +122,7 @@ fn exp_json(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
     set out = out + ",\"complete\":" + text(trial.complete) + ",\"regressions_observed\":" + text(result.regressions) + ",\"proven\":false"
     set out = out + ",\"criteria\":" + j_join(criteria) + ",\"target\":" + required + ",\"target_met\":" + reached + ",\"baseline\":0,\"fastest\":" + fastest + ",\"speedup\":" + ratio
     set out = out + ",\"requested_warmups\":20,\"requested_samples\":1000,\"latency\":\"p99_ns\",\"throughput\":\"paths_per_second\",\"memory\":\"peak_process_bytes\",\"binary_size\":\"executable_bytes\""
-    set out = out + ",\"machine\":" + j_quote(os_info(false)) + ",\"os\":" + j_quote("macOS " + os_info(true)) + ",\"compiler\":\"Hellfire 0.5.0-unstable\""
+    set out = out + ",\"machine\":" + j_quote(os_info(false)) + ",\"os\":" + j_quote("macOS " + os_info(true)) + ",\"compiler\":\"Hellfire " + gs_version() + "\""
     set out = out + ",\"workload_failure\":" + gs_issue(unit.file, trial.failure) + ",\"stopped_by\":" + gs_optional(trial.stopped_by)
     return out + ",\"frontier\":" + gs_ints(result.frontier) + ",\"candidates\":" + j_join(candidates) + "}"
 }
@@ -132,12 +136,23 @@ fn exp_pad(s: Text, width: Int) -> Text {
 }
 
 fn exp_speedup(base: TuCandidate, row: TuCandidate) -> Text {
-    ratio = exp_ratio(base, row)
+    return exp_factor(exp_ratio(base, row))
+}
+
+fn exp_factor(ratio: Text) -> Text {
     split_at = gs_find(ratio, ".")
     if split_at < 0 {
         return ratio
     }
     return vr_group(slice(ratio, 0, split_at)) + slice(ratio, split_at, byte_count(ratio)) + "×"
+}
+
+fn exp_shortfall(base: TuCandidate, fastest: TuCandidate, target: Int) -> Text {
+    ratio = exp_fraction(vr_mul(exp_scaled(fastest, base), text(target)), exp_scaled(base, fastest))
+    if ratio == "1.0000" {
+        return "The best measured rate fell less than 0.01% short of the target."
+    }
+    return "To reach " + vr_group(text(target)) + "× on this input, we’d need about " + exp_factor(ratio) + " the best measured rate."
 }
 
 fn exp_half_memory(term: Term) -> Bool {
@@ -153,6 +168,29 @@ fn exp_half_memory(term: Term) -> Bool {
     base = gen_ungroup(limit.args[0])
     factor = gen_ungroup(limit.args[1])
     return base.tag == "name" and base.op == "baseline_memory" and factor.tag == "int" and factor.number == 2
+}
+
+fn exp_memory_gap(clauses: List<OptClause>, rows: List<TuCandidate>) -> Text {
+    var i = 0
+    while i < len(clauses) {
+        clause = clauses[i]
+        if clause.direction == "require" and exp_half_memory(clause.value) {
+            limit = rows[0].peak_bytes / 2
+            var lowest = rows[0].peak_bytes
+            var j = 1
+            while j < len(rows) {
+                if exp_valid(rows[j]) and rows[j].peak_bytes < lowest {
+                    set lowest = rows[j].peak_bytes
+                }
+                set j = j + 1
+            }
+            if lowest > limit {
+                return "\nHalf the baseline is " + vr_group(text(limit)) + " bytes. The lowest peak we measured was " + vr_group(text(lowest)) + " bytes."
+            }
+        }
+        set i = i + 1
+    }
+    return ""
 }
 
 fn exp_opening(d: Decl) -> Text {
@@ -191,9 +229,33 @@ fn exp_allocations(trial: Experiment) -> Text {
     return table
 }
 
+fn exp_input_preview(inputs: Text, params: List<ParamSpec>) -> Text {
+    if byte_count(inputs) <= 120 {
+        return inputs
+    }
+    args = j_array(inputs)
+    var fields: List<Text> = []
+    var i = 0
+    while i < len(args) and i < 4 {
+        var value = args[i]
+        if j_char(value, 0) == 34 and byte_count(value) > 60 {
+            set value = "<" + gs_quantity(byte_count(j_str(value)), "byte") + ">"
+        }
+        if i < len(params) and byte_count(params[i].name) <= 32 {
+            set value = params[i].name + " = " + value
+        }
+        set fields = append(fields, value)
+        set i = i + 1
+    }
+    if i < len(args) {
+        set fields = append(fields, gs_quantity(len(args) - i, "more argument"))
+    }
+    return "[" + gs_join(fields, ", ") + "]"
+}
+
 fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
     var out = exp_opening(d)
-    set out = out + "\n" + result.status + "   " + d.name + "   " + trial.name + " " + trial.inputs
+    set out = out + "\n" + result.status + "   " + d.name + "   " + trial.name + " " + exp_input_preview(trial.inputs, trial.parameters)
     set out = out + "\nBehavior   " + vr_group(text(trial.checked)) + " of " + vr_group(trial.total) + " cases tested   " + gs_quantity(result.regressions, "regression") + " observed"
     if trial.subject == "simulation" and len(trial.artifacts) > 0 and not trial.complete {
         if trial.failure.code != "" {
@@ -234,8 +296,10 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
         if fastest.peak_bytes < baseline.peak_bytes {
             set out = out + "\nPeak memory fell from " + vr_group(text(baseline.peak_bytes)) + " to " + vr_group(text(fastest.peak_bytes)) + " bytes."
         }
-        if d.plan.opt.target > 0 and result.target_met {
+        if result.status == "MEASURED" and d.plan.opt.target > 0 and result.target_met {
             set out = out + "\nTarget reached on this input."
+        } else if result.status == "TARGET_UNMET" {
+            set out = out + "\n" + exp_shortfall(baseline, fastest, d.plan.opt.target)
         }
         if trial.subject == "native" and gs_has(["series", "stream", "register", "inline"], fastest.backend) {
             if fastest.backend == "series" {
@@ -248,6 +312,9 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
             }
             set out = out + "\nTo build that version, add --variant " + fastest.backend + " to hellfire build."
         }
+    }
+    if result.status == "NO_MATCH" {
+        set out = out + "\n" + exp_memory_gap(d.plan.opt.clauses, trial.candidates) + "\nNone of the tested versions met every requirement."
     }
     set out = out + exp_allocations(trial)
     if trial.failure.code != "" {

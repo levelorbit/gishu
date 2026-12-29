@@ -6,7 +6,7 @@ record IndexNative {
 fn index_native_document(file: File, checked: Bool) -> IndexNative {
     parts = app_parts(file)
     var rules = parts.rules
-    var program = Program(file, [])
+    var program = Program(file, [], [])
     if checked and len(rules) == 0 {
         set program = analyze(file)
     } else {
@@ -99,7 +99,7 @@ fn index_native_symbols(document: IndexNative) -> SynIndex {
         while j < d.body {
             s = word(file, j)
             if syn_is_name(s) and word(file, j + 1) != ":" {
-                slot = lookup(program.definitions, s)
+                slot = native_lookup(program, s)
                 if slot >= 0 and program.definitions[slot].shape {
                     set uses = append(uses, SynUse(i, j, program.definitions[slot].start + 1, "type"))
                 }
@@ -152,7 +152,7 @@ fn index_native_symbols(document: IndexNative) -> SynIndex {
                 }
             } else if syn_is_name(s) and not reserved(s) {
                 if before == "." {
-                    target = lookup(program.definitions, receiver)
+                    target = native_lookup(program, receiver)
                     if target >= 0 {
                         fields = program.definitions[target].fields
                         slot = slot_of(fields, s)
@@ -189,7 +189,7 @@ fn index_native_symbols(document: IndexNative) -> SynIndex {
                         set receiver = locals[slot].kind
                         set uses = append(uses, SynUse(i, j, locals[slot].position, role))
                     } else {
-                        global = lookup(program.definitions, s)
+                        global = native_lookup(program, s)
                         if global >= 0 {
                             var role = "type"
                             if following == "(" {

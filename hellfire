@@ -9,7 +9,7 @@ planner="$root/build/hellfire-plan"
 source_code="$root/compiler/hellfire.gi"
 work=
 output_tmp=
-version=0.5.0-unstable
+version=0.5.1-unstable
 engine="$root/build/hellfire-engine"
 
 finish() {
@@ -157,8 +157,13 @@ engine_link() {
         -dead_strip -lSystem -o "$2" "$work/engine.o" "$rt/io.o" "$rt/pooled.o" "$rt/arena.o" "$rt/measure.o" "$rt/trial.o" "$rt/service.o" "$rt/$3.o"
 }
 
+engine_sources() (
+    export LC_ALL=C
+    cat "$source_code" "$root"/engine/*.gi "$@"
+)
+
 build_assembler() {
-    cat "$source_code" "$root"/engine/*.gi >"$work/engine.gi"
+    engine_sources >"$work/engine.gi"
     "$1" - @gs_assemble <"$work/engine.gi" >"$work/assembler.s"
     assemble_program "$work/assembler.s" "$work/assembler.o"
     mkdir "$work/direct"
@@ -419,7 +424,7 @@ package() {
     if [ "$algorithm" != "" ]; then set -- "$@" --algorithm "$algorithm"; fi
     if [ "$prove" = yes ]; then set -- "$@" --prove; fi
     "$engine" @pack "$@" >"$work/program.gi"
-    cat "$source_code" "$root"/engine/*.gi "$work/program.gi" >"$work/combined.gi"
+    engine_sources "$work/program.gi" >"$work/combined.gi"
     "$compiler" - '@!' <"$work/combined.gi" >"$work/unit.s"
 }
 

@@ -55,7 +55,7 @@ program() {
     equal "$1" ./hellfire run "$sandbox/program.gi"
 }
 
-./hellfire rebuild
+LC_ALL=C ./hellfire rebuild
 passed
 build/hellfirec - main <compiler/hellfire.gi >"$sandbox/self.s"
 ./hellfire emit compiler/hellfire.gi main >"$sandbox/public.s"
@@ -84,7 +84,12 @@ SH
 chmod +x "$sandbox/without-as/xcrun"
 limited="$sandbox/without-as:$PATH"
 equal 42 env PATH="$limited" ./hellfire call examples/add.gi add 19 23
-env PATH="$limited" ./hellfire rebuild >"$sandbox/warm.log"
+cp build/hellfire-asm build/hellfire-engine "$sandbox/"
+env PATH="$limited" LC_ALL=de_DE.UTF-8 ./hellfire rebuild >"$sandbox/warm.log"
+for tool in hellfire-asm hellfire-engine; do
+    cmp "build/$tool" "$sandbox/$tool" || failed "Locale changed $tool"
+    passed
+done
 cmp build/hellfirec "$sandbox/previous" || failed "The self-assembled compiler changed"
 passed
 printf 'stale' >>"$cached/values.o"
@@ -102,6 +107,25 @@ for source in compiler/*.gi engine/*.gi examples/*.gi std/*.gi tests/*.gi tools/
     ./hellfire fmt --check "$source" >/dev/null || failed "Formatting changed $source"
 done
 passed
+{
+    printf '%s\n' 'fn main() -> Int { return helper_1(helper_40(1)) }'
+    n=1
+    while [ "$n" -le 80 ]; do
+        printf 'fn helper_%s(x: Int) -> Int { return x + %s }\n' "$n" "$n"
+        n=$((n + 1))
+    done
+} >"$sandbox/names.gi"
+equal 42 ./hellfire run "$sandbox/names.gi"
+equal 42 ./hellfire run "$sandbox/names.gi" --variant inline
+names=$(cat "$sandbox/names.gi")
+invalid DuplicateName "$names
+fn helper_1() -> Int { return 0 }"
+invalid Shadowing "$names
+fn first(helper_1: Int) -> Int { return helper_1 }"
+invalid Shadowing "$names
+fn last() -> Int { helper_80 = 0 return helper_80 }"
+invalid UnknownType "$names
+fn miss(v: Unknown) -> Int { return 0 }"
 invalid ExpectedDeclaration 'host fn extension() -> Int fn main() -> Int {return extension()}'
 invalid TypeMismatch 'fn main() -> Bool {return true or 5}'
 invalid UnknownName 'fn main() -> Int {if false {return missing} return 0}'

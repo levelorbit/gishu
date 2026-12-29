@@ -136,7 +136,7 @@ fn gather_functions(file: File) -> Program {
         }
         set i = i + 1
     }
-    return Program(file, declarations)
+    return Program(file, declarations, native_slots(declarations))
 }
 
 fn scan_model(file: File) -> Model {
@@ -230,7 +230,7 @@ fn capture_set(model: Model, root: Definition) -> List<Binding> {
         while i < current.end - 1 {
             token = word(file, i)
             if word(file, i - 1) != "." {
-                call = lookup(model.unit.definitions, token)
+                call = native_lookup(model.unit, token)
                 if call >= 0 and not model.unit.definitions[call].shape and lookup(work, token) < 0 {
                     set work = append(work, model.unit.definitions[call])
                 }

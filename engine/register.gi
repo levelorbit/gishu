@@ -92,7 +92,7 @@ fn reg_call(scope: RegScope, start: Int, free: Int, level: Int, budget: Int) -> 
         return reg_fallback()
     }
     file = scope.program.file
-    target = lookup(scope.program.definitions, word(file, start))
+    target = native_lookup(scope.program, word(file, start))
     if target < 0 {
         return reg_fallback()
     }

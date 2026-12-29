@@ -11,7 +11,8 @@ packet() {
     packet '{"jsonrpc":"2.0","id":4,"method":"shutdown","params":null}'
     packet '{"jsonrpc":"2.0","method":"exit"}'
 } | ./hellfire lsp >"$sandbox/replies"
-for field in '"positionEncoding":"utf-16"' '"diagnostics":[]' '"name":"tune","detail":"plan"' '"character":19' '"id":4,"result":null'; do
+release=$(./hellfire --version | awk '{ print $2 }')
+for field in "\"version\":\"$release\"" '"positionEncoding":"utf-16"' '"diagnostics":[]' '"name":"tune","detail":"plan"' '"character":19' '"id":4,"result":null'; do
     grep -Fq "$field" "$sandbox/replies" || failed "Missing LSP field $field"
     passed
 done

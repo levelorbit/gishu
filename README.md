@@ -2,7 +2,7 @@
 
 Hellfire exists to challenge conventions, inspire curiosity, make the simple effortless, the complex clear, and the unexplored as approachable as the familiar, while ensuring the unused costs nothing.
 
-**0.5.0-unstable** targets macOS on Apple Silicon and implements language draft 0.2.
+**0.5.1-unstable** targets macOS on Apple Silicon and implements language draft 0.2.
 
 ## Start with a function
 
@@ -153,6 +153,18 @@ Open `compact/report.json` for the file names and SHA-256 hashes of the measured
 Hellfire checks every input against the interpreter before timing. It compares calls, outputs, captures, committed states and the JSON result. One failing assignment stops the experiment. The full domain must fit within `--cases`, which defaults to 10,000. Recorded values must be `Int`, `Bool` or `Text`.
 
 The timer includes recording the native results and checking them for consistency. It excludes JSON formatting. Peak memory covers each timing worker. A missed speedup target returns exit code `3`. A verified native build on the frontier is still available in `draws` alongside its generated `.gi` source and `report.json`. The other configurations run inside Hellfire.
+
+### Measure the compiler
+
+Hellfire’s compiler is an ordinary Hellfire program. Give it source text and an entry point. It returns assembly.
+
+```sh
+./hellfire optimize compiler/hellfire.gi --entry main --arg 'source=fn add(a: Int, b: Int) -> Int { return a + b }' --arg entry=add
+```
+
+This measures compilation of `add`. To compare two compilers, add `--candidate` with the path to the other compiler’s `.gi` file. Hellfire checks that both produce identical assembly and diagnostics on the chosen input before it times them.
+
+Small files use a direct scan for names. From 24 declarations onward, the compiler builds an index so it can resolve names without repeatedly scanning the file.
 
 ## Choose a profile
 

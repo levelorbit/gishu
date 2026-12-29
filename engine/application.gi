@@ -76,7 +76,7 @@ fn app_check(file: File, parts: AppParts) -> AppUnit {
             valid = app_metric(file, d.plan.opt.clauses[j].value)
             set j = j + 1
         }
-        collision = lookup(program.definitions, d.name)
+        collision = native_lookup(program, d.name)
         if collision >= 0 and program.definitions[collision].shape {
             fail(syn_error(file, d.position, d.position + 1, "DuplicateName", "choose a plan name distinct from record '" + d.name + "'"))
         }
@@ -165,7 +165,7 @@ fn app_try_compile(raw: List<Text>) -> Int {
         return 4
     }
     checked = app_check(file, parts)
-    if raw[6] == "yes" and lookup(checked.program.definitions, raw[2]) < 0 {
+    if raw[6] == "yes" and native_lookup(checked.program, raw[2]) < 0 {
         return gs_deliver(app_report(source, GsArgs("report", raw[7], [], [], [], false, false)), false)
     }
     var assembly = ""

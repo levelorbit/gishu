@@ -81,7 +81,38 @@ fn qt_candidates(report: TuReport) -> Bool {
     return true
 }
 
+fn qt_row(duration: Int, batch: Int, peak: Int, valid: Bool) -> TuCandidate {
+    return TuCandidate("native", false, valid, "", 1, 0, duration / 1000, 1, 1, 1, 1, duration, 1, 1, 1, 1, peak, 1, check_fill(1000, 1), batch, 0, 0, 0, 0)
+}
+
+fn qt_shortfall() -> Bool {
+    base = qt_row(50000, 1, 1703936, true)
+    best = qt_row(4000, 20, 2000000, true)
+    goal = qt_check(exp_shortfall(base, best, 10000) == "To reach 10,000× on this input, we’d need about 40.0000× the best measured rate.", "compare whole batches before rounding")
+    close = qt_check(exp_shortfall(qt_row(99999999, 1, 1000, true), qt_row(10000, 1, 1000, true), 10000) == "The best measured rate fell less than 0.01% short of the target.", "rounding cannot turn a missed target into a win")
+    wide = qt_check(gs_find(exp_shortfall(best, best, 9223372036854775807), "9,223,372,036,854,775,807.0000×") >= 0, "avoid overflow at the largest speedup target")
+    plan = syn_compile("optimize compact { minimize memory require memory <= baseline_memory / 2 preserve behavior }")
+    conditions = plan.decls[0].plan.opt.clauses
+    rejected = qt_row(1000, 1, 1, false)
+    gap = qt_check(exp_memory_gap(conditions, [base, best, rejected]) == "\nHalf the baseline is 851,968 bytes. The lowest peak we measured was 1,703,936 bytes.", "excluded candidates never count toward the memory result")
+    return qt_check(exp_memory_gap(conditions, [base, qt_row(1000, 1, 851968, true)]) == "" and exp_memory_gap([], [base]) == "", "no memory shortfall after meeting the cap")
+}
+
+fn qt_preview() -> Bool {
+    var long_text = ""
+    var i = 0
+    while i < 80 {
+        set long_text = long_text + "猫\n"
+        set i = i + 1
+    }
+    short = qt_check(exp_input_preview("[40,51]", []) == "[40,51]", "short inputs are shown in full")
+    inputs = j_join([j_quote(long_text), "true", j_quote("x"), "0", "1", "2"])
+    return qt_check(exp_input_preview(inputs, []) == "[<320 bytes>, true, \"x\", 0, 2 more arguments]", "UTF-8 byte length and argument count")
+}
+
 fn gs_tuning_tests() -> Text {
+    preview = qt_preview()
+    gap = qt_shortfall()
     heap = qt_allocation(5, false, [2, 160, 2, 160])
     pooled = qt_allocation(5, true, [2, 160, 0, 0])
     spill = qt_allocation(65537, true, [16, 2097632, 1, 1048608])

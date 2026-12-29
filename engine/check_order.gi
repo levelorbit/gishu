@@ -18,24 +18,6 @@ record CheckWait {
     sibling: Int
 }
 
-fn check_hash(name: Text, size: Int) -> Int {
-    var hash = 0
-    var i = 0
-    while i < byte_count(name) {
-        set hash = (hash * 131 + byte_at(name, i)) % size
-        set i = i + 1
-    }
-    return hash
-}
-
-fn check_fill(size: Int, value: Int) -> List<Int> {
-    var values: List<Int> = []
-    while len(values) < size {
-        set values = append(values, value)
-    }
-    return values
-}
-
 fn check_attached(file: File, rule: Decl, subject: Decl) -> Bool {
     if rule.tag != "plan" or word(file, rule.start) != "optimize" {
         return false

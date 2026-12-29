@@ -33,7 +33,8 @@ record Definition {
 
 record Program {
     file: File,
-    definitions: List<Definition>
+    definitions: List<Definition>,
+    slots: List<Int>
 }
 
 record TypeRead {
@@ -393,6 +394,55 @@ fn lookup(definitions: List<Definition>, name: Text) -> Int {
     return -1
 }
 
+fn check_hash(name: Text, size: Int) -> Int {
+    var hash = 0
+    var i = 0
+    while i < byte_count(name) {
+        set hash = (hash * 131 + byte_at(name, i)) % size
+        set i = i + 1
+    }
+    return hash
+}
+
+fn check_fill(size: Int, value: Int) -> List<Int> {
+    var values: List<Int> = []
+    while len(values) < size {
+        set values = append(values, value)
+    }
+    return values
+}
+
+fn native_slot(definitions: List<Definition>, slots: List<Int>, name: Text) -> Int {
+    var at = check_hash(name, len(slots))
+    while slots[at] >= 0 and definitions[slots[at]].name != name {
+        set at = (at + 1) % len(slots)
+    }
+    return at
+}
+
+fn native_slots(definitions: List<Definition>) -> List<Int> {
+    if len(definitions) < 24 {
+        return []
+    }
+    var slots = check_fill(len(definitions) * 3 + 1, -1)
+    var i = 0
+    while i < len(definitions) {
+        at = native_slot(definitions, slots, definitions[i].name)
+        if slots[at] < 0 {
+            set slots = put(slots, at, i)
+        }
+        set i = i + 1
+    }
+    return slots
+}
+
+fn native_lookup(program: Program, name: Text) -> Int {
+    if len(program.slots) == 0 {
+        return lookup(program.definitions, name)
+    }
+    return program.slots[native_slot(program.definitions, program.slots, name)]
+}
+
 fn list_type(kind: Text) -> Bool {
     return byte_count(kind) > 5 and byte_at(kind, 4) == 60
 }
@@ -419,7 +469,7 @@ fn require_type(program: Program, position: Int, kind: Text) -> Text {
         set base = element(base)
     }
     if not scalar(base) and base != "Text" {
-        index = lookup(program.definitions, base)
+        index = native_lookup(program, base)
         if index < 0 or not program.definitions[index].shape {
             fail(diagnostic(program.file, position, "UnknownType  No type named '" + base + "'"))
         }
@@ -433,6 +483,7 @@ fn analyze(file: File) -> Program {
 
 fn analyze_file(file: File, allow_host: Bool) -> Program {
     var definitions: List<Definition> = []
+    var slots: List<Int> = []
     var i = 0
     while word(file, i) != "" {
         imported = allow_host and word(file, i) == "host" and word(file, i + 1) == "fn"
@@ -440,16 +491,27 @@ fn analyze_file(file: File, allow_host: Bool) -> Program {
             set i = i + 1
         }
         item = read_definition(file, i, imported)
-        if lookup(definitions, item.name) >= 0 {
+        var duplicate = false
+        if len(slots) == 0 {
+            set duplicate = lookup(definitions, item.name) >= 0
+        } else {
+            at = native_slot(definitions, slots, item.name)
+            set duplicate = slots[at] >= 0
+            set slots = put(slots, at, len(definitions))
+        }
+        if duplicate {
             fail(diagnostic(file, i + 1, "DuplicateName  '" + item.name + "' is already declared"))
         }
         set definitions = append(definitions, item)
+        if len(definitions) >= 24 and len(definitions) * 2 >= len(slots) {
+            set slots = native_slots(definitions)
+        }
         set i = item.end
     }
     if i == 0 {
         fail(diagnostic(file, 0, "EmptyProgram  Expected at least one declaration"))
     }
-    program = Program(file, definitions)
+    program = Program(file, definitions, slots)
     set i = 0
     while i < len(definitions) {
         fn_def = definitions[i]
@@ -458,7 +520,7 @@ fn analyze_file(file: File, allow_host: Bool) -> Program {
         while j < len(fn_def.fields) {
             param = fn_def.fields[j]
             checked_param = require_type(program, param.position + 2, param.kind)
-            if not fn_def.shape and lookup(definitions, param.name) >= 0 {
+            if not fn_def.shape and native_lookup(program, param.name) >= 0 {
                 fail(diagnostic(file, param.position, "Shadowing  Parameter '" + param.name + "' hides a declaration"))
             }
             set j = j + 1
@@ -1005,7 +1067,7 @@ fn builtin_call(file: File, start: Int, args: List<Expr>, after: Int, code: Text
 fn call_expr(program: Program, locals: List<Binding>, start: Int, level: Int, context: Text) -> Expr {
     file = program.file
     name = word(file, start)
-    index = lookup(program.definitions, name)
+    index = native_lookup(program, name)
     if name == "fail" {
         fail(diagnostic(file, start, "InvalidCall  fail terminates a block"))
     }
@@ -1170,7 +1232,7 @@ fn primary(program: Program, locals: List<Binding>, start: Int, level: Int, expe
             code = index.code + native_indexed(locals[slot].width, base)
             return native_reference(element(kind), need(file, index.after, "]"), code, true)
         }
-        fields = program.definitions[lookup(program.definitions, kind)].fields
+        fields = program.definitions[native_lookup(program, kind)].fields
         key = identifier(file, need(file, start + 1, "."))
         member = slot_of(fields, key)
         if member < 0 {
@@ -1208,7 +1270,7 @@ fn postfix(program: Program, locals: List<Binding>, value: Expr, level: Int) -> 
         access_code = value.code + push() + index.code + "mov x1, x0\n" + pop(0)
         return native_value(element(value.kind), need(file, index.after, "]"), access_code + "bl _gi_at\n")
     }
-    type_index = lookup(program.definitions, value.kind)
+    type_index = native_lookup(program, value.kind)
     key = identifier(file, value.after + 1)
     if type_index < 0 {
         fail(diagnostic(file, value.after, "TypeMismatch  A field needs a record"))
@@ -1421,7 +1483,7 @@ fn block(program: Program, fn_def: Definition, initial: List<Binding>, start: In
             }
             position = i
             name = identifier(file, i)
-            if slot_of(locals, name) >= 0 or lookup(program.definitions, name) >= 0 {
+            if slot_of(locals, name) >= 0 or native_lookup(program, name) >= 0 {
                 fail(diagnostic(file, i, "Shadowing  '" + name + "' is already visible"))
             }
             if len(locals) >= 255 {
@@ -1571,7 +1633,7 @@ fn wire_type(file: File, position: Int, kind: Text) -> Text {
 }
 
 fn entry_code(program: Program, entry: Text) -> Text {
-    index = lookup(program.definitions, entry)
+    index = native_lookup(program, entry)
     if index < 0 or program.definitions[index].shape {
         fail("MissingEntry  No function named '" + entry + "'")
     }
@@ -1662,7 +1724,7 @@ fn native_roots(program: Program, root_name: Text) -> List<Int> {
         var k = d.body + 1
         while k < d.end - 1 {
             if word(program.file, k + 1) == "(" {
-                id = lookup(program.definitions, word(program.file, k))
+                id = native_lookup(program, word(program.file, k))
                 if id >= 0 and not program.definitions[id].shape and not seen[id] {
                     set seen = put(seen, id, true)
                     set roots = append(roots, id)

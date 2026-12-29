@@ -1,3 +1,7 @@
+fn gs_version() -> Text {
+    return "0.5.1-unstable"
+}
+
 fn gs_id(source: Text) -> Text {
     return "sha256:" + os_sha(source)
 }

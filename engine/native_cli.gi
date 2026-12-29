@@ -54,7 +54,7 @@ fn gs_prepare_function(raw: List<Text>) -> Int {
         return gs_deliver(gs_check_native(source, GsArgs(action, shown, [], [], [], true, false)), true)
     }
     assembly = compile_native(program, entry)
-    declaration = program.definitions[lookup(program.definitions, entry)]
+    declaration = program.definitions[native_lookup(program, entry)]
     if len(raw) - 8 != len(declaration.fields) {
         fail("Arity  Expected " + text(len(declaration.fields)) + " arguments, found " + text(len(raw) - 8) + ".")
     }

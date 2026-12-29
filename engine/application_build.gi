@@ -6,7 +6,7 @@ fn app_save(path: Text, data: Text) -> Bool {
 }
 
 fn app_entry(program: Program, name: Text) -> Definition {
-    slot = lookup(program.definitions, name)
+    slot = native_lookup(program, name)
     if slot < 0 or program.definitions[slot].shape {
         fail("MissingEntry  No function named '" + name + "'. Choose one with --entry.")
     }
@@ -19,10 +19,10 @@ fn app_subject(app: AppUnit, plan: Decl, args: GsArgs) -> Definition {
         return app_entry(app.program, gs_opt(args, "entry"))
     }
     definitions = app.program.definitions
-    if app.program.file.source == app.rules.file.source and lookup(definitions, plan.name) >= 0 {
+    if app.program.file.source == app.rules.file.source and native_lookup(app.program, plan.name) >= 0 {
         return app_entry(app.program, plan.name)
     }
-    if lookup(definitions, "main") >= 0 {
+    if native_lookup(app.program, "main") >= 0 {
         return app_entry(app.program, "main")
     }
     var i = 0

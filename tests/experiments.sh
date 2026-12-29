@@ -43,9 +43,25 @@ passed
 json_value parameters.0.name first
 json_value parameters.1.high 99
 json_value target_met false
+json_value compiler "Hellfire $(./hellfire --version | awk '{ print $2 }')"
 json_value paths_tested 20
+status=0
+./hellfire optimize "$model" --scenario two_draws --inputs 40,51 --cases 20 >"$sandbox/ambition" || status=$?
+[ "$status" = 3 ] && grep -Fq 'To reach 1,000,000,000× on this input' "$sandbox/ambition" || failed "Missing speedup shortfall"
+passed
+status=0
+./hellfire optimize examples/handshakes.gi --plan smaller --arg guests=5 >"$sandbox/memory-gap" || status=$?
+[ "$status" = 1 ] && grep -Fq 'Half the baseline is ' "$sandbox/memory-gap" && grep -Fq 'None of the tested versions met every requirement.' "$sandbox/memory-gap" || failed "Missing memory shortfall"
+passed
 json_value total_paths 10000
 json_value complete false
+large_text=$(printf '%0500d' 1)
+printf 'fn echo(s: Text) -> Text {return s}\n' >"$sandbox/echo.gi"
+./hellfire optimize "$sandbox/echo.gi" --entry echo --arg "s=$large_text" --samples "$sandbox/long.json" >"$sandbox/text-preview"
+grep -Fq 'echo [s = <500 bytes>]' "$sandbox/text-preview" || failed "Missing long argument size"
+if grep -Fq "$large_text" "$sandbox/text-preview"; then failed "The whole input was printed"; fi
+passed
+equal "$large_text" /usr/bin/plutil -extract inputs.0 raw -o - "$sandbox/long.json"
 json_value proven false
 json_value regressions_observed 0
 for id in 0 1 2 3; do

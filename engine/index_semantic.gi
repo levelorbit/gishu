@@ -9,7 +9,7 @@ fn index_capabilities() -> Text {
     legend = "{\"tokenTypes\":" + types + ",\"tokenModifiers\":" + modifiers + "}"
     features = "\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1},\"definitionProvider\":true,\"referencesProvider\":true,\"hoverProvider\":true,\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"documentFormattingProvider\":true"
     tokens = "\"semanticTokensProvider\":{\"legend\":" + legend + ",\"range\":true,\"full\":true}"
-    return "{\"serverInfo\":{\"name\":\"hellfire\",\"version\":\"0.5.0-unstable\"},\"capabilities\":{" + features + "," + tokens + "}}"
+    return "{\"serverInfo\":{\"name\":\"hellfire\",\"version\":\"" + gs_version() + "\"},\"capabilities\":{" + features + "," + tokens + "}}"
 }
 
 fn index_decl_style(tag: Text) -> IndexStyle {

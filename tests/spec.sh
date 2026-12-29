@@ -74,7 +74,11 @@ expect_status 1 '"terminal_paths":8' ./hellfire explore examples/trade.gi --dept
 expect_status 0 '"match":true' ./hellfire replay "$sandbox/smaller.gtrace" --json
 expect_status 0 '"phase":"rejected"' ./hellfire trace "$sandbox/trade.gtrace" alice --json
 expect_status 1 '"samples":1000' ./hellfire bench examples/guarded.gi --scenario exact_limit --p99-under 0ms --json
-./hellfire build examples/battery.gi --profile simulate -o "$sandbox/embedded"
+LC_ALL=C ./hellfire build examples/battery.gi --profile simulate -o "$sandbox/embedded"
+mkdir "$sandbox/locale"
+LC_ALL=tr_TR.UTF-8 ./hellfire build examples/battery.gi --profile simulate -o "$sandbox/locale/embedded"
+cmp "$sandbox/embedded" "$sandbox/locale/embedded" || failed "Locale changed the packaged model"
+passed
 expect_status 0 '"usable":0' "$sandbox/embedded" run --inputs 40,50 --json
 expect_status 1 '"charge":9' "$sandbox/embedded" simulate --inputs 40,51 --json
 expect_status 0 '"match":true' "$sandbox/embedded" replay "$saved" --json
