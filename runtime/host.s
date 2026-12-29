@@ -113,6 +113,28 @@ _gi_arg_bool:
 Lbad_bool:
     diagnostic msg_bool, "Expected Bool"
 
+.globl _gi_checked_string
+_gi_checked_string:
+    stp x29, x30, [sp, #-48]!
+    mov x29, sp
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    mov x19, x0
+    mov x20, x1
+    mov x22, x2
+    mov x8, #0
+    b host_text
+
+.globl _gi_read_text
+_gi_read_text:
+    stp x29, x30, [sp, #-48]!
+    mov x29, sp
+    stp x19, x20, [sp, #16]
+    stp x21, x22, [sp, #32]
+    add x22, x0, #1
+    mov x8, #1
+    b host_text
+
 .globl _gi_arg_text
 _gi_arg_text:
     stp x29, x30, [sp, #-48]!
@@ -124,19 +146,24 @@ _gi_arg_text:
     mov x20, x0
     mov x22, #0
     cmp x0, #1
-    b.ne Lvalidate
+    b.ne 1f
     ldrb w8, [x19]
     cmp w8, #45
-    b.ne Lvalidate
+    b.ne 1f
+    mov x22, #1
+1:
+    mov x8, x22
+    b host_text
+host_text:
+    cbz x8, Lvalidate
     mov x20, #0
     mov x21, #16384
     mov x0, x21
     bl _malloc
     cbz x0, Lallocation_failed
     mov x19, x0
-    mov x22, #1
 Lread:
-    mov w0, #0
+    sub w0, w22, #1
     add x1, x19, x20
     sub x2, x21, x20
     bl _read
@@ -220,13 +247,38 @@ Lvalid:
 Lallocation_failed:
     b _gi_memory
 Linvalid_utf8:
+.ifdef GS_ENGINE
+    cbz x22, Lbad_argument_utf8
+    adrp x0, Lfile_encoding@PAGE
+    add x0, x0, Lfile_encoding@PAGEOFF
+    mov x1, #Lencoding_end-Lfile_encoding
+    bl _gi_string
+    b _gi_fail
+.section __TEXT,__const
+Lfile_encoding: .ascii "FileError  stream did not contain valid UTF-8"
+Lencoding_end:
+.text
+Lbad_argument_utf8:
+.endif
     diagnostic msg_utf8, "InvalidUtf8"
 Lread_error:
     bl ___error
     ldr w8, [x0]
     cmp w8, #4
     b.eq Lread
+.ifdef GS_ENGINE
+    adrp x0, Lfile_read@PAGE
+    add x0, x0, Lfile_read@PAGEOFF
+    mov x1, #Lread_end-Lfile_read
+    bl _gi_string
+    b _gi_fail
+.section __TEXT,__const
+Lfile_read: .ascii "FileError  Cannot read input."
+Lread_end:
+.text
+.else
     diagnostic msg_read, "ReadError"
+.endif
 
 .globl _gi_print_int
 _gi_print_int:
@@ -258,6 +310,7 @@ _gi_print_bool:
     mov w0, #1
     b host_write
 
+.ifndef GS_ENGINE
 .globl _gi_fail
 _gi_fail:
     mov w1, #2
@@ -265,6 +318,7 @@ _gi_fail:
     mov w0, #1
     bl _exit
     brk #0
+.endif
 
 .globl _gi_print_text
 _gi_print_text:
@@ -293,6 +347,8 @@ host_print_text:
     mov w0, #0
     ret
 
+.globl _gi_write
+_gi_write:
 host_write:
     stp x29, x30, [sp, #-48]!
     mov x29, sp

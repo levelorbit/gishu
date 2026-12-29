@@ -1,0 +1,94 @@
+program 'a!a' 'fn main() -> Text { var x = "a" saved = x set x = x + "!" return x + saved }'
+program 'ab' 'record Item { s: Text }
+fn select(items: List<Item>) -> Text { first = items[0] return first.s }
+fn main() -> Text { return select([Item("a" + "b")]) }'
+program 'bc' 'record Book { pages: List<Text> }
+fn main() -> Text { var b = Book(["a", "bc"]) pages = b.pages set b = Book(["d"]) return pages[1] }'
+program 'entry' 'fn pick_text(v: Text, select_first: Bool) -> Text {
+    item = v + "ry"
+    if select_first { return item }
+    return v
+}
+fn main() -> Text { return pick_text("en" + "t", true) }'
+program 'ABC' 'fn many(a:Text,b:Int,c:Int,d:Int,e:Int,f:Int,g:Int,h:Int,i:Text,j:Int,k:Text)->Text{return a+i+k}
+fn main()->Text{ return many("A"+"",2,3,4,5,6,7,8,"B"+"",10,"C"+"") }'
+program 45 'fn main()->Int { var i = 0 var total = 0 while i < 10 {
+    values = [i, i + 1] set total = total + values[0] set i = values[1]
+} return total }'
+program 17 'fn other(xs: List<Int>) -> Int { return xs[0] }
+fn main() -> Int { xs = [17, 18] return other(xs) }'
+program 'abc' 'fn make(s: Text) -> List<Text> { xs = [s, s + "c"] return xs }
+fn main() -> Text { return make("a" + "b")[1] }'
+program 'first' 'fn main() -> Text { var t = "first" xs = [t, "other"] set t = "second" return xs[0] }'
+program 'hello' 'fn main() -> Text { base = "hel" + "lo" words = [base, "there"] return words[0] }'
+invalid UnknownField 'record Pair { x: Int } fn main()->Int { p = Pair(1) return p.y }'
+invalid TypeMismatch 'fn main()->Int { a = [1] return a[false] }'
+invalid ImmutableBinding 'fn main()->Int { a = [1] set a = [2] return a[0] }'
+printf '%s\n' 'fn main()->Int { return len([2, 1 / 0]) }' >"$sandbox/fault.gi"
+reject DivideByZero ./hellfire run "$sandbox/fault.gi"
+printf '%s\n' 'record P { a: Int, b: Int } fn main() -> Int { return P(1, 1 / 0).a }' >"$sandbox/fault.gi"
+reject DivideByZero ./hellfire run "$sandbox/fault.gi"
+printf '%s\n' 'fn main()->Int { return [1 / 0, 0][9223372036854775807 + 1] }' >"$sandbox/fault.gi"
+reject DivideByZero ./hellfire run "$sandbox/fault.gi"
+cat >"$sandbox/loan.gi" <<'GI'
+record Document { pages: List<Text> }
+fn title_matches(doc: Document, title: Text) -> Bool {
+    pages = doc.pages
+    heading = pages[0]
+    return len(pages) > 0 and byte_count(heading) > 0 and heading == title
+}
+fn same(a: Document, b: Text) -> Bool {
+    return title_matches(a, b)
+}
+GI
+./hellfire emit "$sandbox/loan.gi" >"$sandbox/loan.s"
+if grep -Eq '_gi_(retain|drop|empty|append)' "$sandbox/loan.s"; then failed "Read-only access used an ownership operation"; fi
+passed
+cat >"$sandbox/fixed.gi" <<'GI'
+record Point { x: Int, y: Int }
+fn score(k: Int) -> Int {
+    p = Point(1, 38 + k)
+    row = [p.x, p.y, 3]
+    return row[k] + len(row) + [2,3,4][k] + Point(1,2).x
+}
+fn elsewhere() -> Text { return "outside" }
+GI
+equal 46 ./hellfire call "$sandbox/fixed.gi" score 1
+reject Bounds ./hellfire call "$sandbox/fixed.gi" score -1
+reject Bounds ./hellfire call "$sandbox/fixed.gi" score 3
+reject BareUnsupported ./hellfire emit "$sandbox/fixed.gi" elsewhere --profile bare
+./hellfire emit "$sandbox/fixed.gi" score --profile bare >"$sandbox/stack.s"
+if grep -Eq 'bl _gi_|_g_elsewhere|\.section' "$sandbox/stack.s"; then failed "Non-escaping values required a runtime"; fi
+passed
+./hellfire build "$sandbox/fixed.gi" --entry score --profile bare -o "$sandbox/fixed.o"
+equal '' nm -u "$sandbox/fixed.o"
+./hellfire build "$sandbox/fixed.gi" --entry score --profile bare --format flat -o "$sandbox/fixed.bin"
+./hellfire build examples/add.gi --entry add --profile bare --format flat -o "$sandbox/add.bin"
+equal '000001ab4700005402000014c0035fd6200020d4' /usr/bin/xxd -p "$sandbox/add.bin"
+cat >"$sandbox/flat.s" <<'ASM'
+.text
+.globl _main
+_main:
+    stp x29, x30, [sp, #-16]!
+    mov x0, #1
+    bl L_score
+    mov x1, #4
+    bl L_add
+    ldp x29, x30, [sp], #16
+    sub x0, x0, #50
+    ret
+L_score:
+.incbin "fixed.bin"
+L_add:
+.incbin "add.bin"
+ASM
+(
+    cd "$sandbox"
+    xcrun as -arch arm64 flat.s -o flat.o
+    xcrun ld -arch arm64 -syslibroot "$sdk" -platform_version macos 14.0 14.0 -dead_strip -lSystem -o flat flat.o
+    ./flat
+) || failed 'Raw ARM64 execution'
+passed
+if nm "$calc" | grep -Eq '_g_(gs_|ev_|os_|ex_)|_ga_|_gi_arena'; then failed "Calculator included simulation or arena symbols"; fi
+passed
+printf 'PASS     Inferred borrows, local lifetimes, snapshots and freestanding ARM64 execution\n'

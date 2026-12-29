@@ -1,4 +1,9 @@
-record _gs_Trial { after: Int, enabled: Bool, value: _gs_World, label: Text }
+record _gs_Trial {
+    after: Int,
+    enabled: Bool,
+    value: _gs_World,
+    label: Text
+}
 
 record _gs_Node {
     _gs_world: _gs_World,
@@ -8,20 +13,28 @@ record _gs_Node {
     _gs_chain: Int
 }
 
-record _gs_Best { _gs_found: Bool, _gs_node: _gs_Node, _gs_rank: Int }
+record _gs_Best {
+    _gs_found: Bool,
+    _gs_node: _gs_Node,
+    _gs_rank: Int
+}
 
 fn _gs_seen(_gs_nodes: List<_gs_Node>, _gs_first: Int, _gs_probe: _gs_World) -> Bool {
     var _gs_idx = _gs_first
     while _gs_idx >= 0 {
         _gs_item = _gs_nodes[_gs_idx]
-        if _gs_item._gs_world == _gs_probe { return true }
+        if _gs_item._gs_world == _gs_probe {
+            return true
+        }
         set _gs_idx = _gs_item._gs_chain
     }
     return false
 }
 
 fn _gs_update(_gs_old: _gs_Best, _gs_new: _gs_Node, _gs_policy: Text) -> _gs_Best {
-    if not _gs_goal(_gs_new._gs_world) { return _gs_old }
+    if not _gs_goal(_gs_new._gs_world) {
+        return _gs_old
+    }
     if _gs_policy == "find" or _gs_policy == "shortest" {
         return _gs_Best(true, _gs_new, _gs_new._gs_steps)
     }
@@ -33,7 +46,9 @@ fn _gs_update(_gs_old: _gs_Best, _gs_new: _gs_Node, _gs_policy: Text) -> _gs_Bes
 }
 
 fn _gs_path(_gs_nodes: List<_gs_Node>, _gs_last: _gs_Node) -> Text {
-    if _gs_last._gs_parent < 0 { return "initial world" }
+    if _gs_last._gs_parent < 0 {
+        return "initial world"
+    }
     var _gs_reverse: List<Text> = []
     var _gs_at = _gs_last
     while _gs_at._gs_parent >= 0 {
@@ -115,7 +130,9 @@ fn _gs_solve() -> Text {
         _gs_here = _gs_nodes[_gs_head]
         _gs_length = _gs_here._gs_steps + 1
         var _gs_n = _gs_enabled(_gs_here._gs_world, 0)
-        if _gs_n < 0 or _gs_n > _gs_size { return "INVALID\nInvalid enabled event" }
+        if _gs_n < 0 or _gs_n > _gs_size {
+            return "INVALID\nInvalid enabled event"
+        }
         if _gs_n == _gs_size {
             set _gs_blocked = _gs_blocked + 1
             set _gs_ends = _gs_ends + 1
@@ -156,7 +173,9 @@ fn _gs_solve() -> Text {
                 }
             }
             set _gs_n = _gs_enabled(_gs_here._gs_world, _gs_trial.after)
-            if _gs_n < _gs_trial.after or _gs_n > _gs_size { return "INVALID\nInvalid enabled event" }
+            if _gs_n < _gs_trial.after or _gs_n > _gs_size {
+                return "INVALID\nInvalid enabled event"
+            }
         }
         set _gs_head = _gs_head + 1
     }

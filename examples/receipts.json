@@ -1,0 +1,22 @@
+[
+  {
+    "step": "reply",
+    "adapter": "receipts",
+    "version": "1",
+    "initial": "pending",
+    "outcomes": [
+      {
+        "name": "lost_acknowledgement",
+        "args": ["lost_acknowledgement"],
+        "from": "pending",
+        "to": "awaiting_timeout"
+      },
+      {
+        "name": "timeout",
+        "args": ["timeout"],
+        "from": "awaiting_timeout",
+        "to": "done"
+      }
+    ]
+  }
+]

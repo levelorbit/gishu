@@ -4,6 +4,10 @@
 values_empty:
     .quad -1, 1, 0, 0
 
+.set Lpacked, 0x8000000000000001
+values_scalars:
+    .quad -1, Lpacked, 0, 0
+
 .section __TEXT,__text,regular,pure_instructions
 
 .macro values_enter
@@ -20,6 +24,38 @@ values_empty:
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #64
     ret
+.endm
+
+.set Lchunk_bits, 7
+.set Lchunk_width, 1 << Lchunk_bits
+.set Lchunk_bytes, 32 + 16 * Lchunk_width
+.set Lscalar_bytes, 32 + 8 * Lchunk_width
+.set Lchunk_minimum, 4 * Lchunk_width
+
+.macro values_shift dest, kind
+    mov \dest, #Lchunk_bits
+    mul \dest, \kind, \dest
+    sub \dest, \dest, #Lchunk_bits
+.endm
+
+.macro values_stride shift, kind
+    mov \shift, #Lpacked
+    cmp \kind, \shift
+    mov \shift, #3
+    cinc \shift, \shift, ne
+.endm
+
+.macro values_slots count, kind, scratch
+    and \scratch, \kind, #255
+    cmp \scratch, #2
+    b.lo 90f
+    cbz \count, 90f
+    values_shift \scratch, \kind
+    and \scratch, \scratch, #255
+    sub \count, \count, #1
+    lsr \count, \count, \scratch
+    add \count, \count, #1
+90:
 .endm
 
 .globl _gi_retain
@@ -56,7 +92,11 @@ L_release_root:
 L_release_node:
     ldp x19, x8, [x0]
     cbz x8, L_release_storage
+    mov x10, #Lpacked
+    cmp x8, x10
+    b.eq L_release_storage
     ldr x9, [x0, #16]
+    values_slots x9, x8, x10
     add x10, x0, #32
 L_release_entry:
     cbz x9, L_release_storage
@@ -72,7 +112,11 @@ L_release_entry:
     csel x19, x19, x11, ne
     b L_release_entry
 L_release_storage:
+.ifdef GS_ARENA
+    bl _gi_arena_free
+.else
     bl _free
+.endif
     mov x0, x19
     cbnz x0, L_release_node
     ldr x19, [sp, #16]
@@ -83,9 +127,12 @@ L_release_storage:
 values_allocation_size:
     tbnz x1, #63, L_size_overflow
     cbz x0, L_add_header
-    lsr x8, x1, #59
-    cbnz x8, L_size_overflow
-    lsl x1, x1, #4
+    values_stride x8, x0
+    lsl x9, x1, x8
+    asr x8, x9, x8
+    cmp x8, x1
+    b.ne L_size_overflow
+    mov x1, x9
 L_add_header:
     adds x0, x1, #32
     b.vs L_size_overflow
@@ -101,7 +148,11 @@ values_allocate:
     mov x21, x2
     mov x1, x2
     bl values_allocation_size
+.ifdef GS_ARENA
+    bl _gi_arena_alloc
+.else
     bl _malloc
+.endif
     cbnz x0, 1f
     b _gi_memory
 1:
@@ -145,7 +196,8 @@ values_reserve:
     b.lo L_reserve_growth
     ret
 L_reserve_copy:
-    ldr x9, [x0, #16]
+    ldp x10, x9, [x0, #8]
+    values_slots x9, x10, x11
 L_reserve_growth:
     values_enter
     mov x19, x0
@@ -171,7 +223,11 @@ L_reserve_allocate:
     bl values_allocation_size
     mov x1, x0
     mov x0, x19
+.ifdef GS_ARENA
+    bl _gi_arena_realloc
+.else
     bl _realloc
+.endif
     cbnz x0, 1f
     b _gi_memory
 1:
@@ -182,9 +238,13 @@ L_reserve_clone:
     mov x2, x23
     bl values_allocate
     mov x24, x0
+    values_slots x22, x21, x8
     cbz x22, L_reserve_release
     add x0, x24, #32
     add x1, x19, #32
+    mov x8, #Lpacked
+    cmp x21, x8
+    b.eq L_reserve_scalars
     lsl x2, x22, #4
     cmp x21, #0
     csel x2, x22, x2, eq
@@ -198,6 +258,10 @@ L_reserve_retain:
 L_reserve_next:
     subs x22, x22, #1
     b.ne L_reserve_retain
+    b L_reserve_release
+L_reserve_scalars:
+    lsl x2, x22, #3
+    bl _memcpy
 L_reserve_release:
     mov x0, x19
     bl _gi_drop
@@ -237,25 +301,208 @@ L_text_added:
     mov x0, x19
     values_return
 
-.globl _gi_at
+.globl _gi_borrow_at
 .p2align 2
-_gi_at:
-    ldr x8, [x0, #16]
-    cmp x1, x8
+_gi_borrow_at:
+    ldp x8, x9, [x0, #8]
+    cmp x1, x9
     b.lo 1f
     b _gi_bounds
 1:
+    cmp w8, #2
+    b.lo L_flat_at
+    values_shift w9, w8
+L_descend:
+    lsr x10, x1, x9
+    lsl x11, x10, x9
+    sub x1, x1, x11
+    add x0, x0, x10, lsl #4
+    ldr x0, [x0, #32]
+    subs x9, x9, #Lchunk_bits
+    b.ne L_descend
+L_flat_at:
+    tbnz x8, #63, L_scalar_at
+    add x9, x0, x1, lsl #4
+    ldp x0, x1, [x9, #32]
+    ret
+
+L_scalar_at:
+    add x9, x0, x1, lsl #3
+    ldr x0, [x9, #32]
+    mov x1, #0
+    ret
+
+.globl _gi_at
+.p2align 2
+_gi_at:
     values_enter
     mov x19, x0
-    add x9, x0, x1, lsl #4
-    ldp x20, x8, [x9, #32]
-    cbz x8, L_at_value
-    mov x0, x20
+    bl _gi_borrow_at
+    mov x20, x0
+    cbz x1, L_at_value
     bl _gi_retain
-    mov x0, x19
 L_at_value:
+    mov x0, x19
     bl _gi_drop
     mov x0, x20
+    values_return
+
+.p2align 2
+values_promote:
+    values_enter
+    mov x19, x0
+    ldr x20, [x19, #8]
+    tbz x20, #63, L_promote_tagged
+    ldr x8, [x19, #24]
+    lsr x8, x8, #1
+    str x8, [x19, #24]
+L_promote_tagged:
+    mov x24, #Lchunk_width
+L_promote_level:
+    ldr x21, [x19, #16]
+    add x22, x19, #32
+    mov x23, x22
+L_move_chunk:
+.ifdef GS_ARENA
+    mov x8, #Lpacked
+    cmp x20, x8
+    mov x8, #Lscalar_bytes
+    mov x0, #Lchunk_bytes
+    csel x0, x8, x0, eq
+    bl _gi_arena_unpooled
+    cbnz x0, 1f
+    b _gi_memory
+1:
+    mov x8, #1
+    stp x8, x20, [x0]
+    cmp x21, x24
+    csel x1, x21, x24, lo
+    mov x2, #Lchunk_width
+    stp x1, x2, [x0, #16]
+.else
+    mov x0, x20
+    cmp x21, x24
+    csel x1, x21, x24, lo
+    mov x2, #Lchunk_width
+    bl values_allocate
+.endif
+    ldr x2, [x0, #16]
+    sub x21, x21, x2
+    values_slots x2, x20, x8
+    add x0, x0, #32
+    mov x1, x22
+    values_stride x8, x20
+    lsl x2, x2, x8
+    add x22, x22, x2
+    bl _memcpy
+    sub x0, x0, #32
+    mov x8, #1
+    stp x0, x8, [x23], #16
+    cbnz x21, L_move_chunk
+    add x20, x20, #1
+    lsl x24, x24, #Lchunk_bits
+    sub x8, x23, x19
+    cmp x8, #Lchunk_bytes
+    b.hi L_promote_level
+    str x20, [x19, #8]
+    mov x0, x19
+    values_return
+
+.p2align 2
+values_edit:
+    ldp x8, x9, [x0]
+    cmp w9, #2
+    b.hs L_edit_chunks
+    cmp x8, #1
+    b.eq L_edit_unique
+    b.lt L_edit_copy
+    ldr x9, [x0, #16]
+    cmp x9, #Lchunk_minimum
+    b.hs L_edit_chunks
+    b L_edit_copy
+L_edit_unique:
+    ldr x8, [x0, #24]
+    cmp x8, x2
+    b.lo L_edit_copy
+    str x2, [x0, #16]
+    mov x2, x9
+L_edit_position:
+    tbnz x2, #63, L_edit_scalar
+    add x1, x0, x1, lsl #4
+    ret
+L_edit_scalar:
+    add x1, x0, x1, lsl #3
+    ret
+L_edit_copy:
+    values_enter
+    mov x19, x1
+    mov x20, x2
+    mov x1, x2
+    bl values_reserve
+    str x20, [x0, #16]
+    ldr x2, [x0, #8]
+    mov x1, x19
+    bl L_edit_position
+    values_return
+L_edit_chunks:
+    values_enter
+    mov x19, x0
+    mov x20, x1
+    mov x21, x2
+    ldr x22, [x19, #8]
+    cmp w22, #2
+    b.hs L_edit_root
+    bl values_promote
+    ldr x22, [x19, #8]
+L_edit_root:
+    values_shift w23, w22
+    lsr x24, x20, x23
+    cmp x24, #Lchunk_width
+    b.lo L_edit_path
+    add x22, x22, #1
+    mov x0, x22
+    mov x1, x20
+    mov x2, #2
+    bl values_allocate
+    mov x8, #1
+    stp x19, x8, [x0, #32]
+    mov x19, x0
+    add x23, x23, #Lchunk_bits
+    mov x24, #1
+L_edit_path:
+    mov x0, x19
+    sub x1, x21, #1
+    lsr x1, x1, x23
+    add x1, x1, #1
+    bl values_reserve
+    mov x19, x0
+    ldr x8, [x0, #16]
+    str x21, [x0, #16]
+    lsl x9, x24, x23
+    sub x20, x20, x9
+    add x24, x19, x24, lsl #4
+    cmp x21, x8
+    b.eq L_edit_existing
+    add x21, x20, #1
+    cbnz x20, L_edit_tail
+    sub x0, x22, #1
+    mov x1, #0
+    mov x2, #4
+    bl values_allocate
+    b L_edit_descend
+L_edit_existing:
+    ldr x0, [x24, #32]
+    ldr x21, [x0, #16]
+    b L_edit_descend
+L_edit_tail:
+    ldr x0, [x24, #32]
+L_edit_descend:
+    mov x1, x20
+    mov x2, x21
+    bl values_edit
+    mov x8, #1
+    stp x0, x8, [x24, #32]
+    mov x0, x19
     values_return
 
 .globl _gi_put
@@ -267,17 +514,19 @@ _gi_put:
     b _gi_bounds
 1:
     values_enter
-    mov x20, x1
     mov x21, x2
     mov x22, x3
-    mov x1, x8
-    bl values_reserve
+    mov x2, x8
+    bl values_edit
     mov x19, x0
-    add x9, x0, x20, lsl #4
-    ldp x0, x8, [x9, #32]
-    stp x21, x22, [x9, #32]
+    tbnz x2, #63, L_put_scalar
+    ldp x0, x8, [x1, #32]
+    stp x21, x22, [x1, #32]
     cbz x8, L_put_done
     bl _gi_drop
+    b L_put_done
+L_put_scalar:
+    str x21, [x1, #32]
 L_put_done:
     mov x0, x19
     values_return
@@ -287,22 +536,44 @@ L_put_done:
 _gi_append:
     values_enter
     mov x19, x1
-    mov x20, x2
-    ldr x21, [x0, #16]
-    adds x22, x21, #1
+    and x20, x2, #1
+    ldr x1, [x0, #16]
+    cbnz x1, L_append_ready
+    tbz x2, #1, L_append_ready
+    adrp x0, values_scalars@PAGE
+    add x0, x0, values_scalars@PAGEOFF
+L_append_ready:
+    adds x2, x1, #1
     b.vc 1f
     b _gi_overflow
 1:
-    mov x1, x22
-    bl values_reserve
-    add x9, x0, x21, lsl #4
-    stp x19, x20, [x9, #32]
-    str x22, [x0, #16]
+    bl values_edit
+    tbnz x2, #63, L_append_scalar
+    stp x19, x20, [x1, #32]
+    b L_appended
+L_append_scalar:
+    str x19, [x1, #32]
+L_appended:
     values_return
 
 .globl _gi_len
 .p2align 2
 _gi_len:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    str x0, [sp, #16]
+    bl _gi_borrow_len
+    ldr x8, [sp, #16]
+    str x0, [sp, #16]
+    mov x0, x8
+    bl _gi_drop
+    ldr x0, [sp, #16]
+    ldp x29, x30, [sp], #32
+    ret
+
+.globl _gi_borrow_len
+.p2align 2
+_gi_borrow_len:
     ldp x8, x9, [x0, #8]
     cbnz x8, L_length_done
     mov x10, x9
@@ -317,7 +588,8 @@ L_scalar:
     subs x10, x10, #1
     b.ne L_scalar
 L_length_done:
-    b values_number_result
+    mov x0, x9
+    ret
 
 .globl _gi_byte_count
 .p2align 2
@@ -430,7 +702,11 @@ L_double_pairs:
     lsl x23, x23, #1
     mov x0, x23
     mov x1, #32
+.ifdef GS_ARENA
+    bl _gi_arena_table
+.else
     bl _calloc
+.endif
     cbnz x0, 1f
     b _gi_memory
 1:
@@ -463,11 +739,20 @@ values_compare_pair:
     b.eq L_pair_same
     ldp x8, x9, [x0, #8]
     ldp x10, x11, [x1, #8]
-    cmp x8, x10
-    ccmp x9, x11, #0, eq
+    cmp x9, x11
     b.ne L_pair_different
+    cmp x8, x10
+    b.eq L_compare_kind
+    cbz x8, L_pair_different
+    cbz x10, L_pair_different
+    b L_enqueue_pair
+L_compare_kind:
     cbz x9, L_pair_same
     cbz x8, L_compare_text
+    mov x10, #Lpacked
+    cmp x8, x10
+    b.eq L_compare_scalars
+    values_slots x9, x8, x10
     add x10, x0, #32
     add x11, x1, #32
 L_compare_flat:
@@ -488,6 +773,8 @@ L_pair_same:
 L_pair_different:
     mov x0, #0
     ret
+L_compare_scalars:
+    lsl x9, x9, #3
 L_compare_text:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
@@ -532,9 +819,27 @@ L_pair_queued:
 .p2align 2
 _gi_equal:
     values_enter
-    sub sp, sp, #32
     mov x19, x0
     mov x20, x1
+    bl _gi_borrow_equal
+    mov x21, x0
+    mov x0, x19
+    bl _gi_drop
+    mov x0, x20
+    bl _gi_drop
+    mov x0, x21
+    values_return
+
+.globl _gi_borrow_equal
+.p2align 2
+_gi_borrow_equal:
+    cmp x0, x1
+    b.ne 1f
+    mov x0, #1
+    ret
+1:
+    values_enter
+    sub sp, sp, #32
     mov x21, #0
     stp xzr, xzr, [sp]
     str xzr, [sp, #16]
@@ -548,10 +853,14 @@ L_compare_queued:
     ldr x8, [sp]
     add x8, x8, x21, lsl #5
     ldp x22, x23, [x8]
-    ldr x24, [x22, #16]
+    add x21, x21, #1
+    ldp x8, x24, [x22, #8]
+    ldr x9, [x23, #8]
+    cmp x8, x9
+    b.ne L_compare_mixed
+    values_slots x24, x8, x10
     add x22, x22, #32
     add x23, x23, #32
-    add x21, x21, #1
 L_compare_members:
     cbz x24, L_compare_queued
     ldp x0, x8, [x22], #16
@@ -565,6 +874,28 @@ L_compare_members:
     mov x2, sp
     bl values_compare_pair
     cbnz x0, L_compare_members
+    b L_different
+L_compare_mixed:
+    cbz x24, L_compare_queued
+    sub x24, x24, #1
+    mov x0, x22
+    mov x1, x24
+    bl _gi_borrow_at
+    mov x19, x0
+    mov x20, x1
+    mov x0, x23
+    mov x1, x24
+    bl _gi_borrow_at
+    cmp x20, x1
+    b.ne L_different
+    cmp x19, x0
+    b.eq L_compare_mixed
+    cbz x1, L_different
+    mov x1, x0
+    mov x0, x19
+    mov x2, sp
+    bl values_compare_pair
+    cbnz x0, L_compare_mixed
 L_different:
     mov x21, #0
     b L_equal_cleanup
@@ -572,13 +903,9 @@ L_equal:
     mov x21, #1
 L_equal_cleanup:
     ldr x0, [sp]
-    cbz x0, L_equal_consume
+    cbz x0, L_equal_finish
     bl _free
-L_equal_consume:
-    mov x0, x19
-    bl _gi_drop
-    mov x0, x20
-    bl _gi_drop
+L_equal_finish:
     mov x0, x21
     add sp, sp, #32
     values_return

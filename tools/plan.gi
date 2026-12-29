@@ -112,7 +112,7 @@ fn read_action(file: File, start: Int) -> Definition {
         if slot_of(fields, key) >= 0 {
             fail(diagnostic(file, i, "DuplicateName  Duplicate step parameter '" + key + "'"))
         }
-        set fields = append(fields, Binding(key, kind.kind, false, i))
+        set fields = append(fields, native_binding(key, kind.kind, false, i))
         set i = kind.after
         set more = word(file, i) == ","
         if more {
@@ -163,7 +163,7 @@ fn scan_model(file: File) -> Model {
         if slot_of(seen, name) >= 0 {
             fail(diagnostic(file, position, "DuplicateName  '" + name + "' is already declared"))
         }
-        tag = Binding(name, token, false, position)
+        tag = native_binding(name, token, false, position)
         set seen = append(seen, tag)
         if token == "fn" or token == "record" {
             set i = definition_at(file, i).end
@@ -188,7 +188,7 @@ fn scan_model(file: File) -> Model {
             if needs_element(value.kind) {
                 fail(diagnostic(file, start, "UnknownElementType  A world needs typed storage"))
             }
-            binding = Binding(name, value.kind, token == "state", position)
+            binding = native_binding(name, value.kind, token == "state", position)
             item = Global(binding, linked, start, value.after)
             if token == "invariant" {
                 checked = match_type(file, start, "Bool", value.kind)

@@ -8,10 +8,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 suite="$sandbox/Hellfire Native"
 mkdir -p "$suite/build"
-cp -R "$root/hellfire" "$root/std" "$root/compiler" "$root/runtime" "$root/tools" "$root/examples" "$suite"
+cp -R "$root/hellfire" "$root/std" "$root/compiler" "$root/runtime" "$root/engine" "$root/tools" "$root/examples" "$root/tests" "$suite"
 if [ ! -x "$root/build/hellfirec" ]; then "$root/hellfire" bootstrap; fi
 cp "$root/build/hellfirec" "$suite/build"
 cd "$suite"
+root=$suite
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 checks=0
 
@@ -68,6 +69,56 @@ grep -q TypeMismatch "$sandbox/log" || failed "Missing compiler error"
 cmp build/hellfirec "$sandbox/previous" || failed "Invalid rebuild damaged the compiler"
 mv "$sandbox/source" compiler/hellfire.gi
 passed
+
+cached=build/runtime-arm64-macos14
+cp "$cached/values.o" "$sandbox/pristine.o"
+mkdir "$sandbox/without-as"
+cat >"$sandbox/without-as/xcrun" <<'SH'
+#!/bin/sh
+if [ "${1-}" = --find ] && [ "${2-}" = as ]; then
+    printf 'Asked for the external assembler\n' >&2
+    exit 1
+fi
+exec /usr/bin/xcrun "$@"
+SH
+chmod +x "$sandbox/without-as/xcrun"
+limited="$sandbox/without-as:$PATH"
+equal 42 env PATH="$limited" ./hellfire call examples/add.gi add 19 23
+env PATH="$limited" ./hellfire rebuild >"$sandbox/warm.log"
+cmp build/hellfirec "$sandbox/previous" || failed "The self-assembled compiler changed"
+passed
+printf 'stale' >>"$cached/values.o"
+reject 'Asked for the external assembler' env PATH="$limited" ./hellfire call examples/add.gi add 19 23
+equal 42 ./hellfire call examples/add.gi add 19 23
+cmp "$cached/values.o" "$sandbox/pristine.o" || failed "Failed to replace a damaged runtime object"
+passed
+cp runtime/values.s "$sandbox/unchanged.s"
+printf '\n' >>runtime/values.s
+reject 'Asked for the external assembler' env PATH="$limited" ./hellfire call examples/add.gi add 19 23
+mv "$sandbox/unchanged.s" runtime/values.s
+equal 42 env PATH="$limited" ./hellfire call examples/add.gi add 19 23
+
+for source in compiler/*.gi engine/*.gi examples/*.gi std/*.gi tests/*.gi tools/*.gi; do
+    ./hellfire fmt --check "$source" >/dev/null || failed "Formatting changed $source"
+done
+passed
+invalid ExpectedDeclaration 'host fn extension() -> Int fn main() -> Int {return extension()}'
+invalid TypeMismatch 'fn main() -> Bool {return true or 5}'
+invalid UnknownName 'fn main() -> Int {if false {return missing} return 0}'
+program true 'fn main() -> Bool {return true or (1 / 0 == 1)}'
+program false 'fn main() -> Bool {return false and ((-9223372036854775807 - 1) / -1 == 0)}'
+program -9223372036854775808 'fn main() -> Int {return (-4611686018427387904) * 2}'
+program 42 'fn main() -> Int {while false {return 1 / 0} if -5 % 3 == -2 {return (1 + 5) * 7} else {return 0}}'
+printf '%s\n' 'fn answer() -> Int {return (1 + 5) * 7}' >"$sandbox/constant.gi"
+./hellfire build "$sandbox/constant.gi" --profile bare --entry answer --format flat -o "$sandbox/answer.bin"
+equal 8 stat -f '%z' "$sandbox/answer.bin"
+equal 42 ./hellfire call "$sandbox/constant.gi" answer
+printf '%s\n' 'fn main() -> Int {return 0 * (5 / 0)}' >"$sandbox/fault.gi"
+reject DivideByZero ./hellfire run "$sandbox/fault.gi"
+printf '%s\n' 'fn main() -> Int {return (-9223372036854775807 - 1) % -1}' >"$sandbox/fault.gi"
+reject Overflow ./hellfire run "$sandbox/fault.gi"
+printf '%s\n' 'fn main() -> Bool {return (5 / 0 == 2) and false}' >"$sandbox/fault.gi"
+reject DivideByZero ./hellfire run "$sandbox/fault.gi"
 
 equal 5 ./hellfire call examples/add.gi add 2 3
 equal -9223372036854775808 ./hellfire call examples/add.gi add -9223372036854775808 0
@@ -173,4 +224,9 @@ reject SECOND ./hellfire run "$sandbox/program.gi"
 printf '%s\n' 'fn main()->Int{return main()}' >"$sandbox/program.gi"
 reject StackLimit ./hellfire run "$sandbox/program.gi"
 . "$root/tests/plans.sh"
+. "$root/tests/spec.sh"
+. "$root/tests/memory.sh"
+. "$root/tests/experiments.sh"
+. "$root/tests/probe.sh"
+. "$root/tests/lsp.sh"
 printf 'PASS     %s native checks\n' "$checks"

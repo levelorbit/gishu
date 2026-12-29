@@ -12,7 +12,13 @@ record Binding {
     name: Text,
     kind: Text,
     changeable: Bool,
-    position: Int
+    position: Int,
+    borrowed: Bool,
+    width: Int
+}
+
+fn native_binding(name: Text, kind: Text, changeable: Bool, position: Int) -> Binding {
+    return Binding(name, kind, changeable, position, false, 0)
 }
 
 record Definition {
@@ -38,13 +44,30 @@ record TypeRead {
 record Expr {
     kind: Text,
     after: Int,
-    code: Text
+    code: Text,
+    loan: Text,
+    stable: Bool,
+    parts: List<Expr>,
+    constant: Bool,
+    number: Int
+}
+
+fn native_value(kind: Text, after: Int, code: Text) -> Expr {
+    return Expr(kind, after, code, "", false, [], false, 0)
+}
+
+fn native_reference(kind: Text, after: Int, loan: Text, stable: Bool) -> Expr {
+    if scalar(kind) {
+        return native_value(kind, after, loan)
+    }
+    return Expr(kind, after, loan + "bl _gi_retain\n", loan, stable, [], false, 0)
 }
 
 record Block {
     after: Int,
     code: Text,
-    terminal: Bool
+    terminal: Bool,
+    direct: Text
 }
 
 fn location(source: Text, offset: Int) -> Text {
@@ -166,6 +189,14 @@ fn symbol_end(s: Text, i: Int) -> Int {
 }
 
 fn scan(source: Text) -> File {
+    return scan_dialect(source, false)
+}
+
+fn scan_profile(source: Text) -> File {
+    return scan_dialect(source, true)
+}
+
+fn scan_dialect(source: Text, profile: Bool) -> File {
     var tokens: List<Token> = []
     var i = 0
     size = byte_count(source)
@@ -188,6 +219,8 @@ fn scan(source: Text) -> File {
                 }
             } else if first == 34 {
                 set i = string_end(source, i)
+            } else if profile and i + 1 < size and (first == 46 and byte_at(source, i + 1) == 46 or first == 58 and byte_at(source, i + 1) == 61) {
+                set i = i + 2
             } else {
                 set i = symbol_end(source, i)
             }
@@ -286,6 +319,10 @@ fn slot_of(bindings: List<Binding>, name: Text) -> Int {
 }
 
 fn definition_at(file: File, start: Int) -> Definition {
+    return read_definition(file, start, false)
+}
+
+fn read_definition(file: File, start: Int, imported: Bool) -> Definition {
     shape = word(file, start) == "record"
     if not shape and word(file, start) != "fn" {
         fail(diagnostic(file, start, "ExpectedDeclaration  Native programs contain functions and records"))
@@ -307,7 +344,7 @@ fn definition_at(file: File, start: Int) -> Definition {
                 fail(diagnostic(file, i, "DuplicateName  '" + key + "' is already declared"))
             }
             kind = type_at(file, need(file, i + 1, ":"))
-            set fields = append(fields, Binding(key, kind.kind, false, i))
+            set fields = append(fields, Binding(key, kind.kind, false, i, true, 0))
             set i = kind.after
             set more = word(file, i) == ","
             if more {
@@ -324,6 +361,9 @@ fn definition_at(file: File, start: Int) -> Definition {
     }
     result = type_at(file, need(file, i, "->"))
     body = result.after
+    if imported {
+        return Definition(name, fields, result.kind, false, start, body, body)
+    }
     set i = need(file, body, "{")
     var nesting = 1
     while nesting != 0 {
@@ -388,10 +428,18 @@ fn require_type(program: Program, position: Int, kind: Text) -> Text {
 }
 
 fn analyze(file: File) -> Program {
+    return analyze_file(file, false)
+}
+
+fn analyze_file(file: File, allow_host: Bool) -> Program {
     var definitions: List<Definition> = []
     var i = 0
     while word(file, i) != "" {
-        item = definition_at(file, i)
+        imported = allow_host and word(file, i) == "host" and word(file, i + 1) == "fn"
+        if imported {
+            set i = i + 1
+        }
+        item = read_definition(file, i, imported)
         if lookup(definitions, item.name) >= 0 {
             fail(diagnostic(file, i + 1, "DuplicateName  '" + item.name + "' is already declared"))
         }
@@ -434,19 +482,19 @@ fn immediate(n: Int) -> Text {
     return code
 }
 
-fn int_literal(file: File, position: Int) -> Text {
+fn int_literal(file: File, position: Int) -> Int {
     token = word(file, position)
     var i = 0
     var value = 0
     while i < byte_count(token) {
         d = byte_at(token, i) - 48
         if value > 922337203685477580 or value == 922337203685477580 and d > 7 {
-            fail(diagnostic(file, position, "IntegerOutOfRange  Maximum literal is 9223372036854775807"))
+            fail(diagnostic(file, position, "IntegerOutOfRange  Maximum literal is 9223372036854775807. Write the minimum Int as `-9223372036854775807 - 1`"))
         }
         set value = value * 10 + d
         set i = i + 1
     }
-    return immediate(value)
+    return value
 }
 
 fn text_literal(token: Text, position: Int) -> Text {
@@ -519,12 +567,40 @@ fn access(op: Text, slot: Int) -> Text {
     return "sub x9, x29, #" + offset + "\n" + op + " x0, [x9]\n"
 }
 
-fn read_slot(slot: Int, kind: Text) -> Text {
-    code = access("ldr", slot)
-    if scalar(kind) {
-        return code
+fn native_invoke(name: Text, temps: List<Bool>) -> Text {
+    count = len(temps)
+    var i = 0
+    var release = ""
+    while i < count {
+        if temps[i] {
+            set release = release + "ldr x0, [sp, #" + text((count - i) * 16) + "]\nbl _gi_drop\n"
+        }
+        set i = i + 1
     }
-    return code + "bl _gi_retain\n"
+    if release == "" {
+        return invoke(name, count)
+    }
+    var extra = 0
+    var code = ""
+    if count > 8 {
+        set extra = (count - 7) / 2 * 16
+        set code = "sub sp, sp, #" + text(extra) + "\n"
+    }
+    set i = 0
+    while i < count {
+        offset = extra + (count - i - 1) * 16
+        if i < 8 {
+            set code = code + "ldr x" + text(i) + ", [sp, #" + text(offset) + "]\n"
+        } else {
+            set code = code + "ldr x9, [sp, #" + text(offset) + "]\nstr x9, [sp, #" + text((i - 8) * 8) + "]\n"
+        }
+        set i = i + 1
+    }
+    set code = code + "bl _g_" + name + "\n"
+    if extra > 0 {
+        set code = code + "add sp, sp, #" + text(extra) + "\n"
+    }
+    return code + push() + release + pop(0) + "add sp, sp, #" + text(count * 16) + "\n"
 }
 
 fn pointer_flag(kind: Text) -> Text {
@@ -534,24 +610,31 @@ fn pointer_flag(kind: Text) -> Text {
     return "1"
 }
 
-fn append_value(kind: Text) -> Text {
-    return "mov x1, x0\n" + pop(0) + "mov x2, #" + pointer_flag(kind) + "\nbl _gi_append\n"
+fn append_flag(kind: Text, list_item: Bool) -> Text {
+    if list_item and scalar(kind) {
+        return "2"
+    }
+    return pointer_flag(kind)
 }
 
-fn cleanup(locals: List<Binding>, start: Int) -> Text {
+fn append_value(kind: Text, list_item: Bool) -> Text {
+    return "mov x1, x0\n" + pop(0) + "mov x2, #" + append_flag(kind, list_item) + "\nbl _gi_append\n"
+}
+
+fn cleanup(locals: List<Binding>, start: Int, moved: Int) -> Text {
     var i = len(locals)
     var code = ""
     while i > start {
         set i = i - 1
-        if not scalar(locals[i].kind) {
+        if i != moved and not scalar(locals[i].kind) and not locals[i].borrowed {
             set code = code + access("ldr", i) + "bl _gi_drop\n"
         }
     }
     return code
 }
 
-fn finish(locals: List<Binding>) -> Text {
-    release = cleanup(locals, 0)
+fn finish(locals: List<Binding>, moved: Int) -> Text {
+    release = cleanup(locals, 0, moved)
     var code = ""
     if release != "" {
         set code = push() + release + pop(0)
@@ -635,6 +718,84 @@ fn condition_code(op: Text) -> Text {
     return "ge"
 }
 
+fn fold_int(after: Int, number: Int) -> Expr {
+    var code = ""
+    if number >= 0 {
+        set code = immediate(number)
+    } else if number == -9223372036854775807 - 1 {
+        set code = "movz x0, #32768, lsl #48\n"
+    } else {
+        set code = immediate(-number) + "negs x0, x0\n"
+    }
+    return Expr("Int", after, code, "", false, [], true, number)
+}
+
+fn fold_bool(after: Int, result: Bool) -> Expr {
+    if result {
+        return Expr("Bool", after, "mov x0, #1\n", "", false, [], true, 1)
+    }
+    return Expr("Bool", after, "mov x0, #0\n", "", false, [], true, 0)
+}
+
+fn fold_compare(op: Text, left: Int, right: Int) -> Bool {
+    if op == "==" {
+        return left == right
+    }
+    if op == "!=" {
+        return left != right
+    }
+    if op == "<" {
+        return left < right
+    }
+    if op == "<=" {
+        return left <= right
+    }
+    if op == ">" {
+        return left > right
+    }
+    return left >= right
+}
+
+fn integer_defined(op: Text, left: Int, right: Int) -> Bool {
+    maximum = 9223372036854775807
+    minimum = -maximum - 1
+    if op == "+" {
+        return not (right > 0 and left > maximum - right or right < 0 and left < minimum - right)
+    }
+    if op == "-" {
+        return not (right < 0 and left > maximum + right or right > 0 and left < minimum + right)
+    }
+    if op == "*" {
+        if left > 0 {
+            return right <= maximum / left and right >= minimum / left
+        }
+        if left == -1 {
+            return right != minimum
+        }
+        if left < -1 {
+            return right <= minimum / left and right >= maximum / left
+        }
+        return true
+    }
+    return (op == "/" or op == "%") and right != 0 and not (left == minimum and right == -1)
+}
+
+fn integer_result(op: Text, left: Int, right: Int) -> Int {
+    if op == "+" {
+        return left + right
+    }
+    if op == "-" {
+        return left - right
+    }
+    if op == "*" {
+        return left * right
+    }
+    if op == "/" {
+        return left / right
+    }
+    return left % right
+}
+
 fn binary(file: File, left: Expr, right: Expr) -> Expr {
     position = left.after
     op = word(file, position)
@@ -642,35 +803,137 @@ fn binary(file: File, left: Expr, right: Expr) -> Expr {
     rank = precedence(op)
     if rank <= 2 {
         flag = match_type(file, position, "Bool", kind)
+        if left.constant {
+            if op == "and" and left.number == 0 or op == "or" and left.number == 1 {
+                return fold_bool(right.after, left.number == 1)
+            }
+            return right
+        }
+        if right.constant and (op == "and" and right.number == 1 or op == "or" and right.number == 0) {
+            return native_value("Bool", right.after, left.code)
+        }
         label = "Lshort" + text(position)
         var branch = "cbnz"
         if op == "or" {
             set branch = "cbz"
         }
-        return Expr(flag, right.after, left.code + branch + " x0, 1f\nb " + label + "\n1:\n" + right.code + label + ":\n")
+        return native_value(flag, right.after, left.code + branch + " x0, 1f\nb " + label + "\n1:\n" + right.code + label + ":\n")
     }
     pair = left.code + push() + right.code
     if op == "+" and kind == "Text" {
-        return Expr(kind, right.after, pair + "mov x1, x0\n" + pop(0) + "bl _gi_add_text\n")
+        return native_value(kind, right.after, pair + "mov x1, x0\n" + pop(0) + "bl _gi_add_text\n")
     }
     code = pair + pop(1)
     if rank == 3 and not scalar(kind) {
         if needs_element(kind) {
             fail(diagnostic(file, position, "UnknownElementType  Give one of the lists a concrete type"))
         }
+        if left.loan != "" and right.loan != "" {
+            var compare = "bl _gi_borrow_equal\n"
+            if op == "!=" {
+                set compare = compare + "eor x0, x0, #1\n"
+            }
+            return native_value("Bool", right.after, left.loan + push() + right.loan + pop(1) + compare)
+        }
         var equal = "bl _gi_equal\n"
         if op == "!=" {
             set equal = equal + "eor x0, x0, #1\n"
         }
-        return Expr("Bool", right.after, code + equal)
+        return native_value("Bool", right.after, code + equal)
     }
     if rank != 3 and kind != "Int" {
         fail(diagnostic(file, position, "TypeMismatch  Operator '" + op + "' requires integers"))
     }
-    if rank == 3 or rank == 4 {
-        return Expr("Bool", right.after, code + "cmp x1, x0\ncset x0, " + condition_code(op) + "\n")
+    if left.constant and right.constant {
+        if rank == 3 or rank == 4 {
+            return fold_bool(right.after, fold_compare(op, left.number, right.number))
+        }
+        if integer_defined(op, left.number, right.number) {
+            return fold_int(right.after, integer_result(op, left.number, right.number))
+        }
     }
-    return Expr("Int", right.after, code + arithmetic(op, "x1", "x0"))
+    if rank > 4 {
+        if left.constant and (op == "+" and left.number == 0 or op == "*" and left.number == 1) {
+            return right
+        }
+        if right.constant and ((op == "+" or op == "-") and right.number == 0 or (op == "*" or op == "/") and right.number == 1) {
+            return native_value("Int", right.after, left.code)
+        }
+    }
+    if rank == 3 or rank == 4 {
+        return native_value("Bool", right.after, code + "cmp x1, x0\ncset x0, " + condition_code(op) + "\n")
+    }
+    return native_value("Int", right.after, code + arithmetic(op, "x1", "x0"))
+}
+
+fn native_fixed(parts: List<Expr>) -> Bool {
+    if len(parts) == 0 or len(parts) > 32 {
+        return false
+    }
+    var i = 0
+    while i < len(parts) {
+        item = parts[i]
+        if not scalar(item.kind) and (not item.stable or item.loan == "") {
+            return false
+        }
+        set i = i + 1
+    }
+    return true
+}
+
+fn native_local_only(file: File, name: Text, value: Expr, used: Int) -> Bool {
+    if not native_fixed(value.parts) {
+        return false
+    }
+    list = list_type(value.kind)
+    var slots = used + len(value.parts)
+    var level = 1
+    var i = value.after
+    while level > 0 and slots <= 255 {
+        token = word(file, i)
+        if token == "" {
+            return false
+        }
+        if token == "{" {
+            set level = level + 1
+        } else if token == "}" {
+            set level = level - 1
+        } else if token == "=" {
+            set slots = slots + 1
+        } else if token == name and word(file, i - 1) != "." {
+            next_token = word(file, i + 1)
+            projection = list and next_token == "[" or not list and next_token == "."
+            length = list and next_token == ")" and word(file, i - 1) == "(" and word(file, i - 2) == "len"
+            if not projection and not length {
+                return false
+            }
+        }
+        set i = i + 1
+    }
+    return slots <= 255
+}
+
+fn native_parts(parts: List<Expr>, store: Bool) -> Text {
+    var code = ""
+    var i = 0
+    while i < len(parts) {
+        item = parts[i]
+        if scalar(item.kind) {
+            set code = code + item.code
+        } else {
+            set code = code + item.loan
+        }
+        if store {
+            set code = code + push()
+        }
+        set i = i + 1
+    }
+    return code
+}
+
+fn native_indexed(width: Int, base: Text) -> Text {
+    guard = "cmp x0, #" + text(width) + "\nb.lo 1f\nb _gi_bounds\n1:\n"
+    return guard + base + "mov x1, #16\nmul x0, x0, x1\nsub x9, x9, x0\nldr x0, [x9]\n"
 }
 
 fn builtin_call(file: File, start: Int, args: List<Expr>, after: Int, code: Text) -> Expr {
@@ -688,10 +951,10 @@ fn builtin_call(file: File, start: Int, args: List<Expr>, after: Int, code: Text
     first = args[0].kind
     if name == "text" {
         if first == "Int" {
-            return Expr("Text", after, code + "bl _gi_text_int\n")
+            return native_value("Text", after, code + "bl _gi_text_int\n")
         }
         if first == "Bool" {
-            return Expr("Text", after, code + "bl _gi_text_bool\n")
+            return native_value("Text", after, code + "bl _gi_text_bool\n")
         }
         fail(diagnostic(file, start, "TypeMismatch  text accepts Int or Bool"))
     }
@@ -699,7 +962,17 @@ fn builtin_call(file: File, start: Int, args: List<Expr>, after: Int, code: Text
         if first != "Text" and not list_type(first) {
             fail(diagnostic(file, start, "TypeMismatch  len requires a list or text"))
         }
-        return Expr("Int", after, code + "bl _gi_len\n")
+        if native_fixed(args[0].parts) {
+            parts = args[0].parts
+            return native_value("Int", after, native_parts(parts, false) + immediate(len(parts)))
+        }
+        if args[0].loan != "" {
+            if list_type(first) {
+                return native_value("Int", after, args[0].loan + "ldr x0, [x0, #16]\n")
+            }
+            return native_value("Int", after, args[0].loan + "bl _gi_borrow_len\n")
+        }
+        return native_value("Int", after, code + "bl _gi_len\n")
     }
     if name == "append" or name == "put" {
         if not list_type(first) {
@@ -709,15 +982,24 @@ fn builtin_call(file: File, start: Int, args: List<Expr>, after: Int, code: Text
             fail(diagnostic(file, start, "TypeMismatch  List indices are integers"))
         }
         inner = match_type(file, start, element(first), args[count - 1].kind)
-        return Expr("List<" + inner + ">", after, code + "mov x" + text(count) + ", #" + pointer_flag(inner) + "\nbl _gi_" + name + "\n")
+        return native_value("List<" + inner + ">", after, code + "mov x" + text(count) + ", #" + append_flag(inner, name == "append") + "\nbl _gi_" + name + "\n")
     }
     if first != "Text" or count > 1 and args[1].kind != "Int" or count > 2 and args[2].kind != "Int" {
         fail(diagnostic(file, start, "TypeMismatch  Expected text followed by integer offsets"))
     }
     if name == "slice" {
-        return Expr("Text", after, code + "bl _gi_slice\n")
+        return native_value("Text", after, code + "bl _gi_slice\n")
     }
-    return Expr("Int", after, code + "bl _gi_" + name + "\n")
+    if args[0].loan != "" {
+        if name == "byte_count" {
+            return native_value("Int", after, args[0].loan + "ldr x0, [x0, #16]\n")
+        }
+        if name == "byte_at" {
+            pair = args[0].loan + push() + args[1].code + pop(1)
+            return native_value("Int", after, pair + "ldr x8, [x1, #16]\ncmp x0, x8\nb.lo 1f\nb _gi_bounds\n1:\nadd x9, x1, #32\nldrb w0, [x9, x0]\n")
+        }
+    }
+    return native_value("Int", after, code + "bl _gi_" + name + "\n")
 }
 
 fn call_expr(program: Program, locals: List<Binding>, start: Int, level: Int, context: Text) -> Expr {
@@ -731,6 +1013,8 @@ fn call_expr(program: Program, locals: List<Binding>, start: Int, level: Int, co
         fail(diagnostic(file, start, "UnknownFunction  No function or record named '" + name + "'"))
     }
     shape = index >= 0 and program.definitions[index].shape
+    borrows = index >= 0 and not shape and program.definitions[index].body != program.definitions[index].end
+    var temporary: List<Bool> = []
     var i = start + 2
     var args: List<Expr> = []
     var code = ""
@@ -755,9 +1039,14 @@ fn call_expr(program: Program, locals: List<Binding>, start: Int, level: Int, co
                 fail(diagnostic(file, i, "TypeMismatch  Argument " + text(len(args) + 1) + " to '" + name + "' expects " + expected + ", found " + item.kind))
             }
             if shape {
-                set code = code + push() + item.code + append_value(item.kind)
+                set code = code + push() + item.code + append_value(item.kind, false)
+            } else if borrows and item.loan != "" {
+                set code = code + item.loan + push()
             } else {
                 set code = code + item.code + push()
+            }
+            if borrows {
+                set temporary = append(temporary, not scalar(item.kind) and item.loan == "")
             }
             set args = append(args, item)
             set i = item.after
@@ -776,9 +1065,12 @@ fn call_expr(program: Program, locals: List<Binding>, start: Int, level: Int, co
         fail(diagnostic(file, start, "Arity  '" + name + "' expects " + text(len(fn_def.fields)) + " arguments, found " + text(len(args))))
     }
     if shape {
-        return Expr(name, after, code)
+        return Expr(name, after, code, "", false, args, false, 0)
     }
-    return Expr(fn_def.result, after, code + invoke(name, len(args)))
+    if borrows {
+        return native_value(fn_def.result, after, code + native_invoke(name, temporary))
+    }
+    return native_value(fn_def.result, after, code + invoke(name, len(args)))
 }
 
 fn list_expr(program: Program, locals: List<Binding>, start: Int, level: Int, expected: Text) -> Expr {
@@ -789,6 +1081,7 @@ fn list_expr(program: Program, locals: List<Binding>, start: Int, level: Int, ex
         set kind = element(expected)
     }
     var code = "bl _gi_empty\n"
+    var parts: List<Expr> = []
     var more = word(file, i) != "]"
     while more {
         item = expression(program, locals, i, 1, level + 1, kind)
@@ -796,14 +1089,17 @@ fn list_expr(program: Program, locals: List<Binding>, start: Int, level: Int, ex
             set kind = item.kind
         }
         set kind = match_type(file, i, kind, item.kind)
-        set code = code + push() + item.code + append_value(kind)
+        set code = code + push() + item.code + append_value(kind, true)
+        if len(parts) < 33 {
+            set parts = append(parts, item)
+        }
         set i = item.after
         set more = word(file, i) == ","
         if more {
             set i = i + 1
         }
     }
-    return Expr("List<" + kind + ">", need(file, i, "]"), code)
+    return Expr("List<" + kind + ">", need(file, i, "]"), code, "", false, parts, false, 0)
 }
 
 fn primary(program: Program, locals: List<Binding>, start: Int, level: Int, expected: Text) -> Expr {
@@ -814,7 +1110,7 @@ fn primary(program: Program, locals: List<Binding>, start: Int, level: Int, expe
     }
     if token == "(" {
         inside = expression(program, locals, start + 1, 1, level + 1, expected)
-        return Expr(inside.kind, need(file, inside.after, ")"), inside.code)
+        return Expr(inside.kind, need(file, inside.after, ")"), inside.code, inside.loan, inside.stable, inside.parts, inside.constant, inside.number)
     }
     if token == "[" {
         return list_expr(program, locals, start, level, expected)
@@ -823,23 +1119,33 @@ fn primary(program: Program, locals: List<Binding>, start: Int, level: Int, expe
         value = expression(program, locals, start + 1, 7, level + 1, "")
         if token == "not" {
             flag = match_type(file, start, "Bool", value.kind)
-            return Expr(flag, value.after, value.code + "eor x0, x0, #1\n")
+            if value.constant {
+                return fold_bool(value.after, value.number == 0)
+            }
+            return native_value(flag, value.after, value.code + "eor x0, x0, #1\n")
         }
         number = match_type(file, start, "Int", value.kind)
-        return Expr(number, value.after, value.code + "negs x0, x0\n" + overflow_branch())
+        if value.constant and value.number != -9223372036854775807 - 1 {
+            return fold_int(value.after, -value.number)
+        }
+        return native_value(number, value.after, value.code + "negs x0, x0\n" + overflow_branch())
     }
-    if token == "true" {
-        return Expr("Bool", start + 1, "mov x0, #1\n")
-    }
-    if token == "false" {
-        return Expr("Bool", start + 1, "mov x0, #0\n")
+    if token == "true" or token == "false" {
+        return fold_bool(start + 1, token == "true")
     }
     first = byte_at(token, 0)
     if first == 34 {
-        return Expr("Text", start + 1, text_literal(token, start))
+        literal = text_literal(token, start)
+        return Expr("Text", start + 1, literal, literal, true, [], false, 0)
     }
     if digit(first) {
-        return Expr("Int", start + 1, int_literal(file, start))
+        return fold_int(start + 1, int_literal(file, start))
+    }
+    if token == "len" and word(file, start + 1) == "(" and word(file, start + 3) == ")" {
+        source_slot = slot_of(locals, word(file, start + 2))
+        if source_slot >= 0 and locals[source_slot].width > 0 and list_type(locals[source_slot].kind) {
+            return fold_int(start + 4, locals[source_slot].width)
+        }
     }
     if letter(first) and word(file, start + 1) == "(" {
         return call_expr(program, locals, start, level, expected)
@@ -850,7 +1156,25 @@ fn primary(program: Program, locals: List<Binding>, start: Int, level: Int, expe
         fail(diagnostic(file, start, "UnknownName  No value named '" + name + "'"))
     }
     kind = locals[slot].kind
-    return Expr(kind, start + 1, read_slot(slot, kind))
+    if locals[slot].width > 0 {
+        if list_type(kind) {
+            index = expression(program, locals, need(file, start + 1, "["), 1, level + 1, "Int")
+            if index.kind != "Int" {
+                fail(diagnostic(file, start + 1, "TypeMismatch  List indices are integers"))
+            }
+            base = "sub x9, x29, #" + text((slot + 1) * 16) + "\n"
+            code = index.code + native_indexed(locals[slot].width, base)
+            return native_reference(element(kind), need(file, index.after, "]"), code, true)
+        }
+        fields = program.definitions[lookup(program.definitions, kind)].fields
+        key = identifier(file, need(file, start + 1, "."))
+        member = slot_of(fields, key)
+        if member < 0 {
+            fail(diagnostic(file, start + 2, "UnknownField  No field '" + key + "' in " + kind))
+        }
+        return native_reference(fields[member].kind, start + 3, access("ldr", slot + member), true)
+    }
+    return native_reference(kind, start + 1, access("ldr", slot), not locals[slot].changeable)
 }
 
 fn postfix(program: Program, locals: List<Binding>, value: Expr, level: Int) -> Expr {
@@ -866,8 +1190,19 @@ fn postfix(program: Program, locals: List<Binding>, value: Expr, level: Int) -> 
         if index.kind != "Int" {
             fail(diagnostic(file, value.after, "TypeMismatch  List indices are integers"))
         }
+        if native_fixed(value.parts) {
+            width = len(value.parts)
+            base = "add x9, sp, #" + text((width - 1) * 16) + "\n"
+            load = native_parts(value.parts, true) + index.code + native_indexed(width, base)
+            release = "add sp, sp, #" + text(width * 16) + "\n"
+            return native_reference(element(value.kind), need(file, index.after, "]"), load + release, true)
+        }
+        if value.loan != "" {
+            address = value.loan + push() + index.code + "mov x1, x0\n" + pop(0) + "bl _gi_borrow_at\n"
+            return native_reference(element(value.kind), need(file, index.after, "]"), address, value.stable)
+        }
         access_code = value.code + push() + index.code + "mov x1, x0\n" + pop(0)
-        return Expr(element(value.kind), need(file, index.after, "]"), access_code + "bl _gi_at\n")
+        return native_value(element(value.kind), need(file, index.after, "]"), access_code + "bl _gi_at\n")
     }
     type_index = lookup(program.definitions, value.kind)
     key = identifier(file, value.after + 1)
@@ -879,7 +1214,22 @@ fn postfix(program: Program, locals: List<Binding>, value: Expr, level: Int) -> 
     if slot < 0 {
         fail(diagnostic(file, value.after + 1, "UnknownField  No field '" + key + "' in " + value.kind))
     }
-    return Expr(fields[slot].kind, value.after + 2, value.code + "mov x1, #" + text(slot) + "\nbl _gi_at\n")
+    if native_fixed(value.parts) {
+        width = len(value.parts)
+        load = "ldr x0, [sp, #" + text((width - slot - 1) * 16) + "]\n"
+        release = "add sp, sp, #" + text(width * 16) + "\n"
+        return native_reference(fields[slot].kind, value.after + 2, native_parts(value.parts, true) + load + release, true)
+    }
+    if value.loan != "" {
+        var address = value.loan
+        if len(fields) <= 255 {
+            set address = address + "ldr x0, [x0, #" + text(32 + slot * 16) + "]\n"
+        } else {
+            set address = address + "mov x1, #" + text(slot) + "\nbl _gi_borrow_at\n"
+        }
+        return native_reference(fields[slot].kind, value.after + 2, address, value.stable)
+    }
+    return native_value(fields[slot].kind, value.after + 2, value.code + "mov x1, #" + text(slot) + "\nbl _gi_at\n")
 }
 
 fn expression(program: Program, locals: List<Binding>, start: Int, minimum: Int, level: Int, expected: Text) -> Expr {
@@ -907,7 +1257,7 @@ fn expression(program: Program, locals: List<Binding>, start: Int, minimum: Int,
     }
     if expected != "" and list_type(expected) and needs_element(left.kind) {
         resolved = match_type(file, start, expected, left.kind)
-        return Expr(resolved, left.after, left.code)
+        return Expr(resolved, left.after, left.code, left.loan, left.stable, left.parts, left.constant, left.number)
     }
     return left
 }
@@ -928,15 +1278,15 @@ fn assign(program: Program, locals: List<Binding>, start: Int) -> Expr {
     if target.kind == "Text" and word(file, i) == name and word(file, i + 1) == "+" {
         part = expression(program, locals, i + 2, 1, 0, "Text")
         kind = match_type(file, i, "Text", part.kind)
-        return Expr(kind, part.after, part.code + "mov x1, x0\n" + access("ldr", slot) + "bl _gi_add_text\n" + store)
+        return native_value(kind, part.after, part.code + "mov x1, x0\n" + access("ldr", slot) + "bl _gi_add_text\n" + store)
     }
     if list_type(target.kind) and word(file, i) == "append" and word(file, i + 1) == "(" and word(file, i + 2) == name and word(file, i + 3) == "," {
         item = expression(program, locals, i + 4, 1, 0, element(target.kind))
         following = word(file, item.after + 1)
         if word(file, item.after) == ")" and following != "[" and following != "." and precedence(following) == 0 {
             kind = match_type(file, i + 4, element(target.kind), item.kind)
-            own = "mov x1, x0\n" + access("ldr", slot) + "mov x2, #" + pointer_flag(kind) + "\n"
-            return Expr(target.kind, item.after + 1, item.code + own + "bl _gi_append\n" + store)
+            own = "mov x1, x0\n" + access("ldr", slot) + "mov x2, #" + append_flag(kind, true) + "\n"
+            return native_value(target.kind, item.after + 1, item.code + own + "bl _gi_append\n" + store)
         }
     }
     if list_type(target.kind) and word(file, i) == "put" and word(file, i + 1) == "(" and word(file, i + 2) == name and word(file, i + 3) == "," {
@@ -948,16 +1298,16 @@ fn assign(program: Program, locals: List<Binding>, start: Int) -> Expr {
             checked_index = match_type(file, i + 4, "Int", index.kind)
             kind = match_type(file, start_value, element(target.kind), item.kind)
             own = "mov x2, x0\n" + pop(1) + access("ldr", slot) + "mov x3, #" + pointer_flag(kind) + "\n"
-            return Expr(target.kind, item.after + 1, index.code + push() + item.code + own + "bl _gi_put\n" + store)
+            return native_value(target.kind, item.after + 1, index.code + push() + item.code + own + "bl _gi_put\n" + store)
         }
     }
     value = expression(program, locals, i, 1, 0, target.kind)
     kind = match_type(file, i, target.kind, value.kind)
     if scalar(kind) {
-        return Expr(kind, value.after, value.code + store)
+        return native_value(kind, value.after, value.code + store)
     }
     drop_old = push() + access("ldr", slot) + "bl _gi_drop\n" + pop(0)
-    return Expr(kind, value.after, value.code + drop_old + store)
+    return native_value(kind, value.after, value.code + drop_old + store)
 }
 
 fn control(program: Program, fn_def: Definition, locals: List<Binding>, start: Int, level: Int) -> Block {
@@ -985,8 +1335,8 @@ fn control(program: Program, fn_def: Definition, locals: List<Binding>, start: I
     if loop and not yes.terminal {
         set code = code + "b Lloop" + suffix + "\n"
     }
+    var no = Block(after, "", false, "")
     if alternative {
-        var no = Block(after, "", false)
         if word(file, after + 1) == "if" {
             set no = control(program, fn_def, locals, after + 1, level + 1)
         } else {
@@ -999,7 +1349,15 @@ fn control(program: Program, fn_def: Definition, locals: List<Binding>, start: I
         set after = no.after
         set terminal = yes.terminal and no.terminal
     }
-    return Block(after, code + out + ":\n", terminal)
+    if test.constant {
+        if test.number == 0 {
+            return Block(after, no.code, terminal, "")
+        }
+        if not loop {
+            return Block(after, yes.code, terminal, "")
+        }
+    }
+    return Block(after, code + out + ":\n", terminal, "")
 }
 
 fn block(program: Program, fn_def: Definition, initial: List<Binding>, start: Int, level: Int) -> Block {
@@ -1011,6 +1369,7 @@ fn block(program: Program, fn_def: Definition, initial: List<Binding>, start: In
     var locals = initial
     var code = ""
     var terminal = false
+    var direct = ""
     while word(file, i) != "}" {
         token = word(file, i)
         if terminal {
@@ -1019,7 +1378,21 @@ fn block(program: Program, fn_def: Definition, initial: List<Binding>, start: In
         if token == "return" {
             result = expression(program, locals, i + 1, 1, 0, fn_def.result)
             checked = match_type(file, i + 1, fn_def.result, result.kind)
-            set code = code + result.code + finish(locals)
+            if level == 0 and i == start + 1 and result.constant and len(initial) == 0 {
+                set direct = result.code + "ret\n"
+            }
+            var moved = -1
+            if result.after == i + 2 and not scalar(result.kind) {
+                slot = slot_of(locals, word(file, i + 1))
+                if slot >= 0 and not locals[slot].borrowed {
+                    set moved = slot
+                }
+            }
+            if moved >= 0 {
+                set code = code + access("ldr", moved) + finish(locals, moved)
+            } else {
+                set code = code + result.code + finish(locals, -1)
+            }
             set i = result.after
             set terminal = true
         } else if token == "fail" {
@@ -1064,16 +1437,32 @@ fn block(program: Program, fn_def: Definition, initial: List<Binding>, start: In
             if expected != "" and expected != value.kind {
                 fail(diagnostic(file, i, "TypeMismatch  Expected " + expected + ", found " + value.kind))
             }
-            set code = code + value.code + push()
-            set locals = append(locals, Binding(name, value.kind, changeable, position))
+            if not changeable and native_local_only(file, name, value, len(locals)) {
+                width = len(value.parts)
+                set code = code + native_parts(value.parts, true)
+                set locals = append(locals, Binding(name, value.kind, false, position, true, width))
+                var member = 1
+                while member < width {
+                    set locals = append(locals, native_binding("", "Int", false, position))
+                    set member = member + 1
+                }
+            } else {
+                borrowed = not changeable and value.stable and value.loan != ""
+                if borrowed {
+                    set code = code + value.loan + push()
+                } else {
+                    set code = code + value.code + push()
+                }
+                set locals = append(locals, Binding(name, value.kind, changeable, position, borrowed, 0))
+            }
             set i = value.after
         }
     }
     if not terminal and len(locals) > len(initial) {
         released = (len(locals) - len(initial)) * 16
-        set code = code + cleanup(locals, len(initial)) + "add sp, sp, #" + text(released) + "\n"
+        set code = code + cleanup(locals, len(initial), -1) + "add sp, sp, #" + text(released) + "\n"
     }
-    return Block(i + 1, code, terminal)
+    return Block(i + 1, code, terminal, direct)
 }
 
 fn register_return(file: File, fn_def: Definition) -> Text {
@@ -1091,7 +1480,7 @@ fn register_return(file: File, fn_def: Definition) -> Text {
     }
     first = word(file, start)
     if width == 1 and digit(byte_at(first, 0)) {
-        return int_literal(file, start) + "ret\n"
+        return immediate(int_literal(file, start)) + "ret\n"
     }
     if width == 1 and (first == "true" or first == "false") {
         if first == "true" {
@@ -1141,6 +1530,9 @@ fn emit_function(program: Program, fn_def: Definition, guard: Bool) -> Text {
     }
     symbol = "_g_" + fn_def.name
     var code = ".p2align 2\n.globl " + symbol + "\n" + symbol + ":\n"
+    if body.direct != "" {
+        return code + body.direct
+    }
     direct = register_return(program.file, fn_def)
     if direct != "" {
         return code + direct
@@ -1183,31 +1575,159 @@ fn entry_code(program: Program, entry: Text) -> Text {
     count = len(fn_def.fields)
     var code = ".p2align 2\n.globl _main\n_main:\nstp x29, x30, [sp, #-16]!\nmov x29, sp\nstp x1, x28, [sp, #-16]!\nsub x28, sp, #1536, lsl #12\n"
     set code = code + "cmp w0, #" + text(count + 1) + "\nb.eq 1f\nb _gi_arity\n1:\n"
+    var temps: List<Bool> = []
     var i = 0
     while i < count {
         param = fn_def.fields[i]
+        set temps = append(temps, not scalar(param.kind))
         reader = wire_type(program.file, param.position, param.kind)
         set code = code + "ldr x8, [x29, #-16]\nldr x0, [x8, #" + text((i + 1) * 8) + "]\nbl _gi_arg_" + reader + "\n" + push()
         set i = i + 1
     }
     printer = wire_type(program.file, fn_def.start + 1, fn_def.result)
-    set code = code + invoke(entry, count) + "bl _gi_print_" + printer + "\n"
+    set code = code + native_invoke(entry, temps) + "bl _gi_print_" + printer + "\n"
     return code + "ldp x1, x28, [sp], #16\nldp x29, x30, [sp], #16\nret"
 }
 
 fn main(source: Text, entry: Text) -> Text {
-    program = analyze(scan(source))
+    if byte_count(entry) > 0 and byte_at(entry, 0) == 35 {
+        return bare_assembly(bare_program(source), slice(entry, 1, byte_count(entry)))
+    }
+    if byte_count(entry) > 0 and byte_at(entry, 0) == 64 {
+        return compile_native(analyze_file(scan(source), true), slice(entry, 1, byte_count(entry)))
+    }
+    return compile_native(analyze(scan(source)), entry)
+}
+
+fn bare_program(source: Text) -> Program {
+    file = scan(source)
+    var i = 0
+    var level = 0
+    while i + 1 < len(file.tokens) {
+        token = word(file, i)
+        if token == "{" {
+            set level = level + 1
+        } else if token == "}" {
+            set level = level - 1
+        } else if level == 0 and (token == "state" or token == "step" or token == "scenario" or token == "invariant" or token == "simulate" or token == "=") {
+            fail(diagnostic(file, i, "BareUnsupported  Use a scalar function as a bare entry point."))
+        }
+        set i = i + 1
+    }
+    return analyze(file)
+}
+
+fn compile_native(program: Program, entry: Text) -> Text {
     var code = ".subsections_via_symbols\n.text\n"
     var i = 0
     while i < len(program.definitions) {
         fn_def = program.definitions[i]
-        if not fn_def.shape {
+        if not fn_def.shape and fn_def.body != fn_def.end {
             set code = code + emit_function(program, fn_def, entry != "")
         }
         set i = i + 1
     }
-    if entry != "" {
+    if entry != "" and entry != "!" {
         set code = code + entry_code(program, entry)
     }
     return code
+}
+
+fn native_roots(program: Program, root_name: Text) -> List<Int> {
+    var roots: List<Int> = []
+    var seen: List<Bool> = []
+    var i = 0
+    while i < len(program.definitions) {
+        d = program.definitions[i]
+        included = not d.shape and (root_name == "" or d.name == root_name)
+        set seen = append(seen, included)
+        if included {
+            set roots = append(roots, i)
+        }
+        set i = i + 1
+    }
+    if len(roots) == 0 {
+        fail("MissingEntry  No function named '" + root_name + "'")
+    }
+    if root_name == "" {
+        return roots
+    }
+    set i = 0
+    while i < len(roots) {
+        d = program.definitions[roots[i]]
+        var k = d.body + 1
+        while k < d.end - 1 {
+            if word(program.file, k + 1) == "(" {
+                id = lookup(program.definitions, word(program.file, k))
+                if id >= 0 and not program.definitions[id].shape and not seen[id] {
+                    set seen = put(seen, id, true)
+                    set roots = append(roots, id)
+                }
+            }
+            set k = k + 1
+        }
+        set i = i + 1
+    }
+    return roots
+}
+
+fn native_has(code: Text, needle: Text) -> Bool {
+    var i = 0
+    count = byte_count(needle)
+    while i + count <= byte_count(code) {
+        var k = 0
+        while k < count and byte_at(code, i + k) == byte_at(needle, k) {
+            set k = k + 1
+        }
+        if k == count {
+            return true
+        }
+        set i = i + 1
+    }
+    return false
+}
+
+fn bare_assembly(program: Program, root_name: Text) -> Text {
+    roots = native_roots(program, root_name)
+    var bodies: List<Text> = []
+    var i = 0
+    while i < len(program.definitions) {
+        d = program.definitions[i]
+        var body = ""
+        if not d.shape {
+            set body = emit_function(program, d, false)
+        }
+        set bodies = append(bodies, body)
+        set i = i + 1
+    }
+    var out = ".subsections_via_symbols\n.text\n"
+    set i = 0
+    while i < len(roots) {
+        slot = roots[i]
+        d = program.definitions[slot]
+        var supported = scalar(d.result)
+        var j = 0
+        while j < len(d.fields) {
+            if not scalar(d.fields[j].kind) {
+                set supported = false
+            }
+            set j = j + 1
+        }
+        code = bodies[slot]
+        if not supported or native_has(code, "bl _gi_") or native_has(code, ".section") {
+            fail(diagnostic(program.file, d.start + 1, "BareUnsupported  '" + d.name + "' requires a hosted operation or a non-scalar interface"))
+        }
+        set out = out + code
+        set i = i + 1
+    }
+    if native_has(out, "b _gi_overflow") {
+        set out = out + "_gi_overflow:\nbrk #1\n"
+    }
+    if native_has(out, "b _gi_divide_zero") {
+        set out = out + "_gi_divide_zero:\nbrk #2\n"
+    }
+    if native_has(out, "b _gi_bounds") {
+        set out = out + "_gi_bounds:\nbrk #3\n"
+    }
+    return out
 }
