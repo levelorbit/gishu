@@ -1099,6 +1099,10 @@ fn list_expr(program: Program, locals: List<Binding>, start: Int, level: Int, ex
             set i = i + 1
         }
     }
+    if scalar(kind) and native_fixed(parts) {
+        width = len(parts)
+        set code = native_parts(parts, true) + immediate(width) + "bl _gi_pack_scalars\nadd sp, sp, #" + text(width * 16) + "\n"
+    }
     return Expr("List<" + kind + ">", need(file, i, "]"), code, "", false, parts, false, 0)
 }
 

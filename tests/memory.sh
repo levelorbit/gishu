@@ -92,3 +92,52 @@ passed
 if nm "$calc" | grep -Eq '_g_(gs_|ev_|os_|ex_)|_ga_|_gi_arena'; then failed "Calculator included simulation or arena symbols"; fi
 passed
 printf 'PASS     Inferred borrows, local lifetimes, snapshots and freestanding ARM64 execution\n'
+packed_source="$sandbox/packed lists.gi"
+cat >"$packed_source" <<'GI'
+fn make(n: Int) -> List<Int> {
+    return [n,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,n+31]
+}
+fn main(n: Int) -> Int {
+    values = make(n)
+    return values[0] + values[15] + values[31]
+}
+optimize allocation {
+    minimize requested_bytes
+    preserve behavior
+}
+GI
+equal 56 ./hellfire run "$packed_source" 5
+expect_status 0 MEASURED ./hellfire optimize "$packed_source" --inputs 5 --json
+equal 1 /usr/bin/plutil -extract candidates.0.allocations raw -o - "$sandbox/report.json"
+equal 288 /usr/bin/plutil -extract candidates.0.requested_bytes raw -o - "$sandbox/report.json"
+./hellfire emit "$packed_source" main >"$sandbox/packed.s"
+grep -q 'bl _gi_pack_scalars' "$sandbox/packed.s" || failed "Missed a scalar list literal with 32 values"
+if grep -q 'bl _gi_append' "$sandbox/packed.s"; then failed "Built a short list one item at a time"; fi
+passed
+sed 's/30,n+31]/30,n+31,n+32]/' "$packed_source" >"$sandbox/longer.gi"
+equal 56 ./hellfire run "$sandbox/longer.gi" 5
+program true 'fn flags(n:Int)->List<Bool>{return [false,n>1,true,n<=1,true]}
+fn main()->Bool {
+    var values=flags(2)
+    snapshot=values
+    set values=append(values,false)
+    set values=put(values,1,false)
+    return snapshot[1] and not values[1] and len(values)==6 and len(snapshot)==5 and not snapshot[3]
+}'
+program 73 'fn pair(n:Int)->List<Int>{return [n,-n,n+1]}
+fn main()->Int {
+    var values=pair(28)
+    var i=3
+    while i<16390 {
+        set values=append(values,i)
+        set i=i+1
+    }
+    before=values
+    set values=put(values,1,45)
+    return values[1]+before[0]+values[16389]-before[16389]
+}'
+printf '%s\n' 'fn values(n:Int)->List<Int>{return [1/n,9223372036854775807+1]} fn main()->Int{return values(0)[0]}' >"$sandbox/left.gi"
+reject DivideByZero ./hellfire run "$sandbox/left.gi"
+printf '%s\n' 'fn values(n:Int)->List<Int>{return [9223372036854775807+1,1/n]} fn main()->Int{return values(0)[0]}' >"$sandbox/right.gi"
+reject Overflow ./hellfire run "$sandbox/right.gi"
+printf 'PASS     Packed scalar literals, list growth, value snapshots and evaluation order\n'

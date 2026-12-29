@@ -45,7 +45,7 @@ fn gs_plan_for(unit: Unit, args: GsArgs) -> Int {
 }
 
 fn exp_label(row: TuCandidate, subject: Text) -> Text {
-    if subject == "native" {
+    if subject == "native" or row.backend == "specialized" {
         return row.backend
     }
     if row.arena {
@@ -68,7 +68,7 @@ fn exp_valid(row: TuCandidate) -> Bool {
 }
 
 fn exp_duplicate(artifacts: List<Text>, index: Int) -> Int {
-    if index < len(artifacts) {
+    if index < len(artifacts) and artifacts[index] != "" {
         var i = 0
         while i < index {
             if artifacts[i] == artifacts[index] {
@@ -195,14 +195,17 @@ fn exp_rank(unit: Unit, d: Decl, trial: Experiment) -> ExpResult {
     return ExpResult(status, code, scores, frontier, fastest, met, regressions)
 }
 
-fn exp_run(unit: Unit, args: GsArgs, d: Decl) -> GsOutput {
+fn exp_scenario(unit: Unit, args: GsArgs, d: Decl) -> Text {
     if args.action != "optimize" {
         fail("MeasurementRequired  Use hellfire optimize FILE --plan " + d.name + " with a concrete workload.")
     }
     var i = 0
     while i < len(args.flags) {
         key = args.flags[i]
-        if not gs_has(["plan", "scenario", "inputs", "cases", "samples", "timeout", "max-memory", "with", "json"], key) {
+        if (key == "save-builds" or key == "samples") and args.values[i] == "" {
+            fail("Arguments  Expected a path after --" + key + ".")
+        }
+        if not gs_has(["plan", "scenario", "inputs", "cases", "samples", "timeout", "max-memory", "with", "json", "specialize", "save-builds"], key) {
             fail("Arguments  --" + key + " does not apply to a measured scenario.")
         }
         set i = i + 1
@@ -210,11 +213,16 @@ fn exp_run(unit: Unit, args: GsArgs, d: Decl) -> GsOutput {
     if len(gs_many(args, "scenario")) > 1 {
         fail("ScenarioRequired  Measure one concrete scenario at a time.")
     }
-    limit = gs_number(args, "cases", 10000)
     var workload = d.name
     if gs_flag(args, "scenario") or not gs_has(gs_names(unit, "scenario"), d.name) {
         set workload = gs_scenario(unit, args)
     }
+    return workload
+}
+
+fn exp_run(unit: Unit, args: GsArgs, d: Decl) -> GsOutput {
+    workload = exp_scenario(unit, args, d)
+    limit = gs_number(args, "cases", 10000)
     actual = tu_measure_limited(unit, workload, gs_inputs(args), limit, gs_limits(args))
     params = unit.decls[gs_lookup(unit, actual.name)].params
     trial = Experiment("simulation", gs_id(unit.file.source), actual.name, gs_ints(actual.inputs), actual.total, actual.checked, actual.complete, actual.failure, actual.candidates, actual.stopped_by, [], params, limit, [], [], [])

@@ -282,7 +282,7 @@ fn gs_allowed(action: Text, key: Text) -> Bool {
         return true
     }
     if action == "optimize" {
-        return gs_allowed("solve", key) or gs_has(["scenario", "inputs", "entry", "arg", "candidate", "cases", "samples", "save-builds"], key)
+        return gs_allowed("solve", key) or gs_has(["scenario", "inputs", "entry", "arg", "candidate", "cases", "samples", "save-builds", "specialize"], key)
     }
     if gs_has(["compare", "report", "explore", "solve"], action) and gs_has(["plan", "depth", "futures", "max-frontier", "max-text", "max-list", "model", "models", "require-model", "seed"], key) {
         return true
@@ -399,7 +399,7 @@ fn gs_arguments(raw: List<Text>) -> GsArgs {
                 set key = slice(item, 2, split_at)
             }
             set key = gs_alias(key)
-            if gs_has(["json", "help", "check", "stdout", "outline", "prove"], key) {
+            if gs_has(["json", "help", "check", "stdout", "outline", "prove", "specialize"], key) {
                 if split_at >= 2 {
                     fail("Arguments  --" + key + " does not take a value.")
                 }

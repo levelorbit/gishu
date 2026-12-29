@@ -65,9 +65,9 @@ fn app_clock(entry: Definition) -> Text {
     return "\nbl _gi_clock_" + text((arity + 1) / 2) + result
 }
 
-fn app_instrument(assembly: Text, subject: Definition, count: Bool) -> Text {
+fn app_instrument(assembly: Text, subject: Definition, count: Bool, caller: Text) -> Text {
     name = subject.name
-    start = gs_find(assembly, "\n_main:\n")
+    start = gs_find(assembly, "\n" + caller + ":\n")
     if start < 0 {
         fail("MissingEntry  Missing command entry point for " + name + ".")
     }
@@ -86,9 +86,13 @@ fn app_instrument(assembly: Text, subject: Definition, count: Bool) -> Text {
 
 fn app_variant(folder: Text, entry: Definition, assembly: Text, name: Text, index: Int, origin: Text) -> Bool {
     path = folder + "/" + text(index)
+    var caller = "_main"
+    if name == "specialized" {
+        set caller = "_g_main"
+    }
     ordinary = app_save(path + ".s", assembly)
-    timer = app_save(path + ".clock.s", app_instrument(assembly, entry, false))
-    counted = app_save(path + ".count.s", app_instrument(assembly, entry, true))
+    timer = app_save(path + ".clock.s", app_instrument(assembly, entry, false, caller))
+    counted = app_save(path + ".count.s", app_instrument(assembly, entry, true, caller))
     label = app_save(path + ".name", name)
     source = app_save(path + ".identity", origin)
     return true
@@ -107,6 +111,9 @@ fn app_prepare(raw: List<Text>) -> Int {
             fail("UnsupportedProfile  Use the simulate profile to optimize a model.")
         }
         checked = ev_engine(syn_compile(source), args.bytecode)
+        if gs_flag(args, "specialize") {
+            return sp_prepare(folder, checked, args)
+        }
         return gs_deliver(gs_commands(checked, args), args.json)
     }
     if profile == "simulate" {

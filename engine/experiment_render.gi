@@ -49,9 +49,16 @@ fn exp_protocol(trial: Experiment) -> Text {
         set checks = "exit status, stdout and stderr for each case"
         set timed = "argument restoration, function, result check and release"
     }
+    if trial.subject == "simulation" and len(trial.artifacts) > 0 {
+        set sample = "batch"
+        set checks = "all inputs, calls, outputs, captures and committed states against the interpreter, including the native JSON result"
+        set timed = "initialization, scenario steps and checks. The specialized program includes recording, result comparison and release, excluding JSON formatting"
+    }
     var fields = "\"parameters\":" + exp_domain(trial) + ",\"case_limit\":" + text(trial.case_limit)
     if trial.subject == "native" {
         set fields = fields + ",\"memory_scope\":\"single standalone invocation on timed input\""
+    } else if len(trial.artifacts) > 0 {
+        set fields = fields + ",\"memory_scope\":\"peak resident bytes of each timing worker including warm-ups and timed repetitions\""
     } else {
         set fields = fields + ",\"memory_scope\":\"scenario worker including warm-ups and timed repetitions\""
     }
@@ -92,7 +99,7 @@ fn exp_json(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
         if i < len(trial.source_ids) {
             set fields = fields + ",\"program_id\":" + j_quote(trial.source_ids[i])
         }
-        if i < len(trial.artifacts) {
+        if i < len(trial.artifacts) and trial.artifacts[i] != "" {
             set fields = fields + ",\"executable_id\":" + j_quote(trial.artifacts[i])
             original = exp_duplicate(trial.artifacts, i)
             set fields = fields + ",\"duplicate_of\":" + tu_metric(original >= 0, original)
@@ -111,7 +118,7 @@ fn exp_json(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
     set out = out + ",\"complete\":" + text(trial.complete) + ",\"regressions_observed\":" + text(result.regressions) + ",\"proven\":false"
     set out = out + ",\"criteria\":" + j_join(criteria) + ",\"target\":" + required + ",\"target_met\":" + reached + ",\"baseline\":0,\"fastest\":" + fastest + ",\"speedup\":" + ratio
     set out = out + ",\"requested_warmups\":20,\"requested_samples\":1000,\"latency\":\"p99_ns\",\"throughput\":\"paths_per_second\",\"memory\":\"peak_process_bytes\",\"binary_size\":\"executable_bytes\""
-    set out = out + ",\"machine\":" + j_quote(os_info(false)) + ",\"os\":" + j_quote("macOS " + os_info(true)) + ",\"compiler\":\"Hellfire 0.4.0-unstable\""
+    set out = out + ",\"machine\":" + j_quote(os_info(false)) + ",\"os\":" + j_quote("macOS " + os_info(true)) + ",\"compiler\":\"Hellfire 0.5.0-unstable\""
     set out = out + ",\"workload_failure\":" + gs_issue(unit.file, trial.failure) + ",\"stopped_by\":" + gs_optional(trial.stopped_by)
     return out + ",\"frontier\":" + gs_ints(result.frontier) + ",\"candidates\":" + j_join(candidates) + "}"
 }
@@ -188,6 +195,14 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
     var out = exp_opening(d)
     set out = out + "\n" + result.status + "   " + d.name + "   " + trial.name + " " + trial.inputs
     set out = out + "\nBehavior   " + vr_group(text(trial.checked)) + " of " + vr_group(trial.total) + " cases tested   " + gs_quantity(result.regressions, "regression") + " observed"
+    if trial.subject == "simulation" and len(trial.artifacts) > 0 and not trial.complete {
+        if trial.failure.code != "" {
+            return out + "\n" + gs_message(unit.file, trial.failure) + "\nThe specialization check failed. No speedup was accepted."
+        }
+        if trial.stopped_by != "" {
+            return out + "\nStopped by " + trial.stopped_by + ". No speedup was accepted."
+        }
+    }
     set out = out + "\n20 warm-ups, 1,000 observations per measured candidate   " + os_info(false) + " · macOS " + os_info(true)
     set out = out + "\n\n  " + exp_pad("Implementation", 23) + exp_pad("Mean ns", 13) + exp_pad("p99 ns", 13) + exp_pad("Runs/s", 14) + exp_pad("Peak bytes", 15) + exp_pad("File bytes", 15) + "Speedup"
     var i = 0
@@ -241,7 +256,10 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
     if trial.stopped_by != "" {
         set out = out + "\nStopped by " + trial.stopped_by + "."
     }
-    if trial.subject == "simulation" {
+    if trial.subject == "simulation" and len(trial.artifacts) > 0 {
+        set out = out + "\nThe specialized program records each commit. Timing excludes JSON formatting."
+        set out = out + "\nPeak memory includes each timing worker. Raw samples are whole batches."
+    } else if trial.subject == "simulation" {
         set out = out + "\nAll variants share one engine executable. Peak memory includes the worker process."
     } else {
         set out = out + "\nFile size and peak memory cover the standalone program on the timed input. The timing process is separate.\nRaw samples are whole batches. Per-call times round up to nanoseconds."

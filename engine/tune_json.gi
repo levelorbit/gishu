@@ -8,7 +8,7 @@ fn tu_metric(ready: Bool, value: Int) -> Text {
 fn tu_candidate_json(candidate: TuCandidate) -> Text {
     n = len(candidate.samples)
     ready = n == 1000 and candidate.total_ns > 0 and candidate.batch_size > 0
-    steps = ready and (candidate.backend == "interpreter" or candidate.backend == "bytecode")
+    steps = ready and (candidate.backend == "interpreter" or candidate.backend == "bytecode" or candidate.backend == "specialized")
     peak = candidate.peak_bytes > 0 and candidate.peak_bytes != 9223372036854775807
     size = candidate.executable_bytes > 0
     eligible = tu_eligible(candidate)

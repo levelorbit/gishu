@@ -179,6 +179,25 @@ _gi_string:
 L_string_ready:
     values_return
 
+.globl _gi_pack_scalars
+.p2align 2
+_gi_pack_scalars:
+    mov x9, sp
+    values_enter
+    mov x19, x0
+    add x20, x9, x0, lsl #4
+    mov x2, x0
+    mov x1, x0
+    mov x0, #Lpacked
+    bl values_allocate
+    add x8, x0, #32
+L_pack_next:
+    ldr x9, [x20, #-16]!
+    str x9, [x8], #8
+    subs x19, x19, #1
+    b.ne L_pack_next
+    values_return
+
 .globl _gi_empty
 .p2align 2
 _gi_empty:

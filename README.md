@@ -2,7 +2,7 @@
 
 Hellfire exists to challenge conventions, inspire curiosity, make the simple effortless, the complex clear, and the unexplored as approachable as the familiar, while ensuring the unused costs nothing.
 
-**0.4.0-unstable** targets macOS on Apple Silicon and implements language draft 0.2.
+**0.5.0-unstable** targets macOS on Apple Silicon and implements language draft 0.2.
 
 ## Start with a function
 
@@ -139,6 +139,20 @@ Timing uses 20 warm-ups and 1,000 observations. Tiny native calls run in batches
 ```
 
 Open `compact/report.json` for the file names and SHA-256 hashes of the measured programs on the frontier. Identical executables share a measurement. An incomplete run saves only the report.
+
+### Compile a scenario
+
+```sh
+./hellfire optimize --with examples/experiments.gi examples/guarded.gi --plan simulation --scenario two_draws --inputs 40,51 --specialize --save-builds draws
+./draws/candidate-4 40 51
+./draws/candidate-4 40 49
+```
+
+`--specialize` adds a native program to the four engine configurations. It takes the scenario’s choices as arguments. The first run accepts 40 and declines 51, leaving 60. The second accepts both requests and leaves 11.
+
+Hellfire checks every input against the interpreter before timing. It compares calls, outputs, captures, committed states and the JSON result. One failing assignment stops the experiment. The full domain must fit within `--cases`, which defaults to 10,000. Recorded values must be `Int`, `Bool` or `Text`.
+
+The timer includes recording the native results and checking them for consistency. It excludes JSON formatting. Peak memory covers each timing worker. A missed speedup target returns exit code `3`. A verified native build on the frontier is still available in `draws` alongside its generated `.gi` source and `report.json`. The other configurations run inside Hellfire.
 
 ## Choose a profile
 

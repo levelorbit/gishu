@@ -9,7 +9,7 @@ planner="$root/build/hellfire-plan"
 source_code="$root/compiler/hellfire.gi"
 work=
 output_tmp=
-version=0.4.0-unstable
+version=0.5.0-unstable
 engine="$root/build/hellfire-engine"
 
 finish() {
@@ -75,6 +75,10 @@ observations. Timing cannot prove equivalence.
 Use --save-builds DIR to keep the native programs on the measured frontier.
 The new directory contains those executables and report.json with their
 file names and SHA-256 hashes. Incomplete runs save only the report.
+
+Use --specialize to include a native build of a finite scalar scenario.
+Every input must pass, and the full domain must fit within --cases.
+If the build is on the frontier, --save-builds DIR also keeps its Hellfire source.
 
 HELP
 }
@@ -445,6 +449,7 @@ experiment() {
         prefix=$work/$index
         mkdir "$prefix"
         link "$prefix.s" "$prefix/application"
+        if [ -s "$prefix.batch.s" ]; then link "$prefix.batch.s" "$prefix/batch"; fi
         stat -f '%z' "$prefix/application" >"$prefix.size"
         shasum -a 256 "$prefix/application" | cut -d ' ' -f 1 >"$prefix.digest"
         assemble_program "$prefix.clock.s" "$prefix.clock.o"

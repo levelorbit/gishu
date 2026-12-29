@@ -170,8 +170,11 @@ fn gs_verify(unit: Unit, args: GsArgs) -> GsOutput {
 }
 
 fn gs_solution(unit: Unit, args: GsArgs, prove: Bool) -> GsOutput {
+    if gs_flag(args, "specialize") {
+        fail("Arguments  Run hellfire optimize on the model source to compile a scenario.")
+    }
     if gs_flag(args, "save-builds") {
-        fail("Arguments  Use --save-builds with a native function. For a model frontier, use --save-witnesses.")
+        fail("Arguments  Use --save-builds with a native function or --specialize. For a model frontier, use --save-witnesses.")
     }
     profile = gs_plan_for(unit, args)
     if profile >= 0 and unit.decls[profile].plan.mode == "measure" {

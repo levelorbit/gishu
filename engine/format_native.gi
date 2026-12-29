@@ -26,7 +26,7 @@ fn fmt_native_statement(s: Text, before: Text, following: Text) -> Bool {
     if s == "var" or s == "set" or s == "while" or s == "return" or s == "fail" or s == "if" and before != "else" {
         return true
     }
-    return syn_is_name(s) and before != "var" and before != "set" and (following == "=" or following == ":")
+    return syn_is_name(s) and before != "var" and before != "set" and before != ":" and (following == "=" or following == ":")
 }
 
 fn fmt_native_program(program: Program) -> Text {
