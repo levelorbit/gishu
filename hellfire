@@ -1,0 +1,357 @@
+#!/bin/sh
+set -eu
+
+root=$(dirname "$(realpath "$0")")
+compiler="$root/build/hellfirec"
+bootstrap_compiler="$root/bootstrap/hellfirec"
+planner="$root/build/hellfire-plan"
+source_code="$root/compiler/hellfire.gi"
+work=
+output_tmp=
+version=0.3.0-unstable
+
+finish() {
+    if [ -n "$work" ]; then rm -rf "$work"; fi
+    if [ -n "$output_tmp" ]; then rm -rf "$output_tmp"; fi
+}
+
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+die() {
+    printf 'hellfire  %s\n' "$*" >&2
+    exit 2
+}
+
+help() {
+    cat <<'HELP'
+Hellfire   Native compiler for macOS on Apple Silicon
+
+  hellfire check FILE                     Check the whole file
+  hellfire call FILE FUNCTION [ARG ...]   Run a named function
+  hellfire run FILE [ARG ...]             Run main
+  hellfire build FILE [-o EXE]            Build an executable
+  hellfire emit FILE [FUNCTION]           Print ARM64 assembly
+  hellfire solve FILE [OPTIONS]           Search a finite plan, breadth first
+  hellfire bootstrap                      Build with the bundled Hellfire compiler and verify
+  hellfire rebuild                        Build from Hellfire and verify
+  hellfire test                           Run native compiler tests
+
+Use - for a file or Text argument to read standard input.
+Before FILE, add --std for the standard library or --with PATH to include
+another Hellfire file. The files share one namespace.
+Omit FUNCTION in emit to produce library assembly without an entry point.
+Select a goal with --plan NAME. Override its bounds with --depth N,
+--futures N or --max-steps N. Use --prove to request a bounded proof.
+Add --plan NAME to build for a standalone solver, or use solve --show-source
+to see the ordinary Hellfire program that runs the search.
+HELP
+}
+
+workspace() {
+    work=$(mktemp -d "${TMPDIR:-/tmp}/hellfire.XXXXXXXX")
+}
+
+toolchain() {
+    [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] ||
+        die "This target needs macOS on Apple Silicon."
+    export MACOSX_DEPLOYMENT_TARGET=14.0
+    sdk=$(xcrun --sdk macosx --show-sdk-path)
+    assembler=$(xcrun --find as)
+    linker=$(xcrun --find ld)
+}
+
+assemble() {
+    "$assembler" -arch arm64 "$1" -o "$2"
+}
+
+runtime() {
+    for component in host values; do
+        assemble "$root/runtime/$component.s" "$work/$component.o"
+    done
+}
+
+link() {
+    assemble "$1" "$work/source.o"
+    "$linker" -arch arm64 -syslibroot "$sdk" -platform_version macos 14.0 14.0 \
+        -dead_strip -lSystem -o "$2" "$work/source.o" "$work/host.o" "$work/values.o"
+}
+
+bootstrap() {
+    if [ "$1" = bootstrap ]; then
+        previous=$bootstrap_compiler
+        [ -f "$previous" ] && [ -x "$previous" ] && [ ! -L "$previous" ] ||
+            die "Missing or non-executable bootstrap/hellfirec."
+        checksum=$(cd "$root" && shasum -a 256 bootstrap/hellfirec) && [ -n "$checksum" ] &&
+            printf '%s\n' "$checksum" | cmp -s - "$root/bootstrap/SHA256SUMS" ||
+            die "Cannot verify bootstrap/hellfirec. Restore the bootstrap directory."
+        printf 'Seed     Hellfire 0.3.0-unstable\n'
+    else
+        [ -x "$compiler" ] || die "Run hellfire bootstrap once to build the first compiler."
+        previous=$compiler
+        printf 'Seed     Installed Hellfire compiler\n'
+    fi
+    mkdir -p "$root/build"
+    work=$(mktemp -d "$root/build/boot.XXXXXXXX")
+    toolchain
+    runtime
+    for stage in 1 2 3; do mkdir "$work/stage$stage"; done
+    for stage in 1 2 3; do
+        current="$work/stage$stage/hellfirec"
+        "$previous" - main <"$source_code" >"$current.s"
+        link "$current.s" "$current"
+        printf 'Stage %s  %s\n' "$stage" "$(shasum -a 256 "$current" | cut -d ' ' -f 1)"
+        previous=$current
+    done
+    cmp -s "$work/stage2/hellfirec.s" "$work/stage3/hellfirec.s" ||
+        die "Assembly differs between stages 2 and 3. Kept the previous compiler."
+    cmp -s "$work/stage2/hellfirec" "$work/stage3/hellfirec" ||
+        die "Native compiler binaries differ. Kept the previous compiler."
+    "$previous" - add <"$root/examples/add.gi" >"$work/add.s"
+    link "$work/add.s" "$work/add"
+    [ "$("$work/add" 2 3)" = 5 ] || die "The newly compiled add function returned an incorrect result."
+    if [ -f "$root/tools/plan.gi" ]; then
+        build_planner "$previous"
+        mv -f "$work/hellfire-plan" "$planner"
+    fi
+    mv -f "$previous" "$compiler"
+    printf 'PASS     Identical assembly and native binaries at stages 2 and 3. add(2, 3) = 5.\n'
+}
+
+build_planner() {
+    cat "$source_code" "$root/tools/plan.gi" >"$work/planner.gi"
+    "$1" - compile_query <"$work/planner.gi" >"$work/planner.s"
+    link "$work/planner.s" "$work/hellfire-plan"
+}
+
+prepare_plan() {
+    [ -f "$root/tools/search.gi" ] || die "Native search needs tools/search.gi."
+    if [ ! -x "$planner" ] || [ "$root/tools/plan.gi" -nt "$planner" ] || [ "$source_code" -nt "$planner" ]; then
+        toolchain
+        runtime
+        build_planner "$compiler"
+        planner="$work/hellfire-plan"
+    fi
+    if ! "$planner" - "$plan" "$horizon" "$budget" "$attempts" <"$unit" >"$work/model.gi" 2>"$work/diagnostic"; then
+        report_error >&2
+        exit 2
+    fi
+    cat "$root/tools/search.gi" >>"$work/model.gi"
+    if [ "$show_source" = yes ]; then
+        cat "$work/model.gi"
+        exit 0
+    fi
+    if ! "$compiler" - _gs_solve <"$work/model.gi" >"$work/unit.s" 2>"$work/diagnostic"; then
+        printf '%s  Error in the generated model. Inspect with solve --show-source.\n' "$shown" >&2
+        cat "$work/diagnostic" >&2
+        exit 2
+    fi
+}
+
+include_file() {
+    [ -f "$1" ] && [ -r "$1" ] || die "Cannot read $1"
+    printf '%s\n' "$1" >"$work/path.$libraries"
+    libraries=$((libraries + 1))
+}
+
+source_lines() {
+    LC_ALL=C awk '{
+        sub(/\r$/, "")
+        gsub(/\r|\302\205|\342\200\250|\342\200\251/, "\n")
+        print
+    }' <"$1"
+}
+
+report_error() {
+    line=$(sed -n '1s/^\([0-9][0-9]*\):[0-9][0-9]* .*/\1/p' "$work/diagnostic")
+    if [ -z "$line" ]; then
+        printf '%s  ' "$shown"
+        cat "$work/diagnostic"
+        return
+    fi
+    part=0
+    origin=$input
+    while [ "$part" -lt "$libraries" ]; do
+        rows=$(source_lines "$origin" | awk 'END { print NR + 1 }')
+        if [ -s "$origin" ] && [ -n "$(tail -c 1 <"$origin")" ]; then rows=$((rows - 1)); fi
+        if [ "$line" -le "$rows" ]; then break; fi
+        line=$((line - rows))
+        origin=$(cat "$work/path.$part")
+        shown=$origin
+        part=$((part + 1))
+    done
+    printf '%s:%s:' "$shown" "$line"
+    cut -d : -f 2- <"$work/diagnostic"
+    column=$(sed -n '1s/^[0-9][0-9]*:\([0-9][0-9]*\) .*/\1/p' "$work/diagnostic")
+    source_lines "$origin" | awk -v n="$line" -v col="$column" 'NR == n {
+        print "  " $0
+        prefix = substr($0, 1, col - 1)
+        gsub(/[^\t]/, " ", prefix)
+        print "  " prefix "^"
+    }'
+}
+
+compile_source() {
+    if [ "$input" = - ]; then
+        cat >"$work/stdin.gi"
+        input="$work/stdin.gi"
+        shown="<stdin>"
+    else
+        shown=$input
+    fi
+    [ -f "$input" ] && [ -r "$input" ] || die "Cannot read $shown"
+    unit=$input
+    if [ "$libraries" -gt 0 ]; then
+        unit="$work/unit.gi"
+        cat <"$input" >"$unit"
+        part=0
+        while [ "$part" -lt "$libraries" ]; do
+            printf '\n' >>"$unit"
+            cat <"$(cat "$work/path.$part")" >>"$unit"
+            part=$((part + 1))
+        done
+    fi
+    if [ "$mode" = solve ]; then
+        prepare_plan
+    elif ! "$compiler" - "$entry" <"$unit" >"$work/unit.s" 2>"$work/diagnostic"; then
+        if [ "$action" != call ] && grep -q 'ExpectedDeclaration' "$work/diagnostic" && grep -Eq '(^|[^[:alnum:]_])(simulate|scenario)([^[:alnum:]_]|$)' "$unit"; then
+            mode=solve
+            prepare_plan
+            return
+        fi
+        report_error >&2
+        exit 2
+    fi
+}
+
+[ "$#" -gt 0 ] || { help; exit 0; }
+action=$1
+shift
+case "$action" in
+    --help|-h|help) help; exit 0 ;;
+    --version|-V|version) printf 'hellfire %s  arm64-apple-macos\n' "$version"; exit 0 ;;
+    bootstrap|rebuild)
+        [ "$#" -eq 0 ] || die "Usage  hellfire $action"
+        bootstrap "$action"
+        exit 0
+        ;;
+    test)
+        [ "$#" -eq 0 ] || die "Usage  hellfire test"
+        exec /bin/sh "$root/tests/native.sh"
+        ;;
+    *.gi) set -- "$action" "$@"; action=run ;;
+    call|check|build|run|emit|solve) ;;
+    *) die "Unknown command '$action'. Run hellfire --help." ;;
+esac
+workspace
+libraries=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --std) include_file "$root/std/core.gi"; shift ;;
+        --with) [ "$#" -gt 1 ] || die "Expected a path after --with."; include_file "$2"; shift 2 ;;
+        *) break ;;
+    esac
+done
+[ "$#" -ge 1 ] || die "Expected a source file. Run hellfire --help."
+input=$1
+shift
+mode=$action
+plan=""
+horizon=-1
+budget=-1
+attempts=1000000
+show_source=no
+if [ "$action" = solve ] || { [ "$action" != call ] && [ "${1-}" = --plan ]; }; then
+    mode=solve
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --plan)
+                [ "$#" -ge 2 ] && [ -n "$2" ] && [ "$2" != - ] || die "Expected a plan name."
+                plan=$2
+                shift 2 ;;
+            --depth|--futures|--max-steps)
+                [ "$#" -ge 2 ] || die "Expected a value for $1."
+                case "$2" in ''|*[!0-9]*) die "Expected a positive integer for $1." ;; esac
+                case "$1" in
+                    --depth) horizon=$2 ;;
+                    --futures) budget=$2 ;;
+                    --max-steps) attempts=$2 ;;
+                esac
+                shift 2 ;;
+            --algorithm)
+                [ "$#" -ge 2 ] && [ "$2" = bfs ] || die "Native search uses bfs. The reference engine also supports astar and idastar."
+                shift 2 ;;
+            --prove) shift ;;
+            --show-source) [ "$action" = solve ] || die "Use solve --show-source."; show_source=yes; shift ;;
+            -o) [ "$action" = build ] || die "Use build --plan NAME -o EXE."; break ;;
+            *) die "Unknown search option '$1'." ;;
+        esac
+    done
+fi
+entry=main
+case "$action" in
+    call)
+        [ "$#" -ge 1 ] && [ -n "$1" ] && [ "$1" != - ] || die "Usage  hellfire call FILE FUNCTION [ARG ...]"
+        entry=$1
+        shift
+        ;;
+    check)
+        [ "$#" -eq 0 ] || die "Usage  hellfire check FILE"
+        entry=""
+        ;;
+    emit)
+        [ "$#" -le 1 ] || die "Usage  hellfire emit FILE [FUNCTION]"
+        entry="${1-}"
+        ;;
+    build)
+        if [ "$#" -eq 0 ] && [ "$input" != - ]; then
+            output="${input%.gi}"
+            [ "$output" != "$input" ] || die "Specify an executable with -o FILE."
+        elif [ "$#" -eq 2 ] && [ "$1" = -o ] && [ -n "$2" ]; then
+            output=$2
+        else
+            die "Usage  hellfire build FILE [-o EXE]"
+        fi
+        case "$output" in /*) ;; *) output="$PWD/$output" ;; esac
+        [ ! -L "$output" ] && [ ! -d "$output" ] || die "Refusing to overwrite $output"
+        if [ -e "$output" ]; then
+            [ "$output" -ef "$input" ] && die "Output would overwrite the source."
+            [ "$output" -ef "$compiler" ] && die "Use hellfire rebuild to replace the compiler."
+            [ "$output" -ef "$bootstrap_compiler" ] && die "Refusing to overwrite the bootstrap compiler."
+            file -b "$output" | grep -q '^Mach-O 64-bit executable arm64' || die "Output already exists at $output"
+        fi
+        ;;
+esac
+[ -x "$compiler" ] || { "$root/hellfire" bootstrap >&2; }
+compile_source
+case "$action" in
+    check) printf 'PASS  %s\n' "$shown" ;;
+    emit) cat "$work/unit.s" ;;
+    build)
+        toolchain
+        runtime
+        output_tmp=$(mktemp -d "$(dirname "$output")/.hellfire.XXXXXXXX")
+        link "$work/unit.s" "$output_tmp/$(basename "$output")"
+        mv -f "$output_tmp/$(basename "$output")" "$output"
+        printf 'Built  %s\n' "$output"
+        ;;
+    run|call|solve)
+        toolchain
+        runtime
+        link "$work/unit.s" "$work/program"
+        if [ "$mode" = solve ]; then
+            [ "$#" -eq 0 ] || die "Use solve FILE --plan NAME to select a plan."
+            if ! "$work/program" >"$work/result"; then exit 2; fi
+            cat "$work/result"
+            case "$(head -n 1 "$work/result")" in
+                FOUND) exit 0 ;;
+                UNREACHABLE) exit 1 ;;
+                INCOMPLETE) exit 3 ;;
+                *) exit 2 ;;
+            esac
+        fi
+        "$work/program" "$@"
+        ;;
+esac
