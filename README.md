@@ -293,7 +293,7 @@ The suite covers G01–G28 from draft 0.2, both model evaluators, search and rep
 
 Commands that support `--json` produce structured reports. Exit status `0` means success, `1` means failure or no solution, `2` means invalid input and `3` means incomplete work or an unmet speedup target.
 
-Run `./tools/benchmark.sh` to measure six workloads and self-compilation. It prints the results directory. Run `./tools/package.sh` from a clean checkout to build the source and macOS archives. Check the files from `dist` with `shasum -a 256 -c SHA256SUMS`.
+Run `./tools/benchmark.sh` to measure six workloads and self-compilation. It prints the results directory. Run `./tools/package.sh` from a clean checkout to build the source and macOS archives. Packaging verifies the bundled compiler and builds from the committed sources or a verified release inventory. Add `--evidence` to test and measure the packaged release. Check the files from `dist` with `shasum -a 256 -c SHA256SUMS`.
 
 The public history preserves the earlier development milestones. Their bootstrap paths, license and packaging were prepared for public distribution. Measurements from earlier builds apply only to those builds.
 

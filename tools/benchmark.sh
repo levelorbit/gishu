@@ -19,7 +19,11 @@ printf 'Results  %s\n' "$output"
     ./hellfire --version
     sw_vers
     sysctl -n machdep.cpu.brand_string
-    shasum -a 256 build/hellfirec build/hellfire-engine tools/workloads.gi std/core.gi
+    printf 'macOS SDK  %s\n' "$(xcrun --sdk macosx --show-sdk-version)"
+    xcrun clang --version | sed -n '1p'
+    xcrun ld -v 2>&1 | sed -n '1p'
+    shasum -a 256 build/hellfirec build/hellfire-asm build/hellfire-engine build/hellfire-plan \
+        hellfire tools/benchmark.sh tools/workloads.gi std/core.gi
 } >"$output/toolchain.txt"
 
 read_metric() {
@@ -42,9 +46,11 @@ measure() {
     backend=$(read_metric "candidates.$selected.name")
     for row in 0 "$selected"; do
         column="workloads.0.candidates.$row"
-        printf '%s,%s,%s,%s' "$name" "$n" "$actual" "$(read_metric "candidates.$row.name")"
+        candidate=$(read_metric "candidates.$row.name")
+        printf '%s,%s,%s,%s' "$name" "$n" "$actual" "$candidate"
         for metric in p50_ns p95_ns p99_ns allocations requested_bytes heap_allocations executable_bytes; do
-            printf ',%s' "$(read_metric "$column.$metric")"
+            value=$(read_metric "$column.$metric")
+            printf ',%s' "$value"
         done
         printf '\n'
         if [ "$selected" = 0 ]; then break; fi
@@ -70,5 +76,5 @@ for run in 1 2 3 4 5 6 7; do
     awk -v run="$run" '$1=="real" { t=$2 } /maximum resident set size/ { rss=$1 }
         END { if (!rss || t=="") exit 1; print run "," t "," rss }' "$work/elapsed" >>"$output/self-host.csv"
 done
-./hellfire size "$work/compiler.gi" --entry main --json >"$output/compiler-size.json"
+./hellfire size - --entry main --json <"$work/compiler.gi" >"$output/compiler-size.json"
 printf 'Self-host      %s s median for source to assembly\n' "$(tail -n +2 "$output/self-host.csv" | cut -d, -f2 | sort -n | sed -n '4p')"
