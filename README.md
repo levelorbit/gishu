@@ -68,6 +68,8 @@ Start with the [guide](docs/guide.md) to write a function, build an application 
 
 Run `./hellfire docs` for the standard library API or `./hellfire docs FILE` for a source file. Add `--json` to either command for machine-readable declarations.
 
+Open the [Hellfire bundle](editors/Hellfire.tmbundle) in TextMate to install syntax highlighting for `.hellfire` files. The [grammar](editors/Hellfire.tmbundle/Syntaxes/Hellfire.tmLanguage) uses the `source.hellfire` scope.
+
 ## License
 
 Hellfire is licensed under [Apache-2.0 WITH LLVM-exception](LICENSE). You choose the license for your own application code. See [distributing an application](docs/guide.md#distribute-an-application) for details.

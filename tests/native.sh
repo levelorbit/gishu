@@ -8,7 +8,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 suite="$sandbox/Hellfire Native"
 mkdir -p "$suite/build"
-cp -R "$root/hellfire" "$root/README.md" "$root/LICENSE" "$root/docs" "$root/std" "$root/compiler" \
+cp -R "$root/hellfire" "$root/README.md" "$root/LICENSE" "$root/docs" "$root/editors" "$root/std" "$root/compiler" \
     "$root/runtime" "$root/engine" "$root/tools" "$root/examples" "$root/tests" "$suite"
 if [ ! -x "$root/build/hellfirec" ]; then "$root/hellfire" bootstrap; fi
 cp "$root/build/hellfirec" "$suite/build"

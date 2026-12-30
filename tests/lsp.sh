@@ -1,3 +1,12 @@
+bundle=editors/Hellfire.tmbundle
+grammar=$bundle/Syntaxes/Hellfire.tmLanguage
+plutil -lint -s "$bundle/info.plist" "$grammar" || failed 'Invalid TextMate bundle'
+equal Hellfire plutil -extract name raw -o - "$bundle/info.plist"
+equal source.hellfire plutil -extract scopeName raw -o - "$grammar"
+equal 1 plutil -extract fileTypes raw -o - "$grammar"
+equal hellfire plutil -extract fileTypes.0 raw -o - "$grammar"
+[ "$(plutil -extract patterns raw -o - "$grammar")" -gt 0 ] || failed 'Empty TextMate grammar'
+
 packet() {
     printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
 }
