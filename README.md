@@ -4,9 +4,15 @@ Hellfire is a self-hosted programming language. Start with a function, compile i
 
 **0.6.0-unstable** implements language draft 0.2. The language, generated code and host interface can change between releases.
 
+## Platform support
+
+Development requires macOS 14 or later on Apple Silicon with Apple’s Command Line Tools or Xcode.
+
+Windows x64 is a cross-compilation target only. The Hellfire development toolchain cannot run on Windows or Linux. Linux is also unsupported as a compilation target.
+
 ## Get started
 
-Use macOS 14 or later on Apple Silicon with Apple’s Command Line Tools or Xcode. Run the commands below from the repository root or the extracted `hellfire` directory.
+Run the commands below from the repository root or the extracted `hellfire` directory.
 
 The macOS archive includes a working compiler. A Git checkout and the source archive include `bootstrap/hellfirec`, the ARM64 compiler from Hellfire’s 0.3.0-unstable macOS build. Its source is `compiler/hellfire.gi` in the first commit.
 
