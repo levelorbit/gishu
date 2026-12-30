@@ -18,7 +18,7 @@ mkdir -p "$bundle/bootstrap"
 cp hellfire README.md LICENSE .gitignore "$bundle"
 for source in compiler engine examples runtime std tools tests; do
     mkdir "$bundle/$source"
-    for file in "$source"/*.gi "$source"/*.sh "$source"/*.s "$source"/*.json; do
+    for file in "$source"/*.gi "$source"/*.sh "$source"/*.s "$source"/*.c "$source"/*.h "$source"/*.json; do
         [ -f "$file" ] || continue
         cp "$file" "$bundle/$source/"
     done

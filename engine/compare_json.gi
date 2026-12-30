@@ -20,7 +20,7 @@ fn cp_json_observation(unit: Unit, fields: List<CpField>, item: CpObservation) -
         set out = out + ",\"proposed\":null"
     }
     set out = out + ",\"outputs\":" + gs_vals(item.outputs) + ",\"failure\":" + gs_issue(unit.file, item.failure)
-    return out + ",\"failure_site\":" + ex_optional(item.site) + ",\"invariant\":" + gs_evidence(item.check) + "}"
+    return out + ",\"failure_site\":" + gs_optional(item.site) + ",\"invariant\":" + gs_evidence(item.check) + "}"
 }
 
 fn cp_json_point(unit: Unit, candidate: Unit, fields: List<CpField>, point: CpPoint) -> Text {
@@ -70,5 +70,5 @@ fn cp_json(unit: Unit, candidate: Unit, report: CpReport) -> Text {
     set out = out + ",\"candidate\":" + ex_json(candidate, report.candidate) + ",\"contract\":" + contract + ",\"contract_id\":" + j_quote(gs_id(contract))
     set out = out + ",\"compared\":" + text(report.compared) + ",\"counts\":" + cp_json_counts(report.counts)
     set out = out + ",\"initialization\":" + cp_json_point(unit, candidate, fields, report.initial)
-    return out + ",\"witnesses\":" + j_join(witnesses) + ",\"stopped_by\":" + ex_optional(report.stopped) + "}"
+    return out + ",\"witnesses\":" + j_join(witnesses) + ",\"stopped_by\":" + gs_optional(report.stopped) + "}"
 }

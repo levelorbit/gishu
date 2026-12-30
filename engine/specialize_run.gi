@@ -69,7 +69,7 @@ fn sp_collect(folder: Text, unit: Unit, args: GsArgs) -> Int {
     if audit.failure == "ScenarioFailed" {
         set checked = 0
     }
-    row = app_result(folder, 0, matched, checked, measurement, measurement.peak, steps)
+    row = app_result(folder, 0, matched, checked, measurement, measurement.peak, steps, AppImage(0, 0))
     artifact = "sha256:" + gs_trim(os_read(folder + "/0.digest"))
     program = gs_id(unit.file.source)
     sources = [program, program, program, program, os_read(folder + "/0.identity")]
@@ -77,6 +77,6 @@ fn sp_collect(folder: Text, unit: Unit, args: GsArgs) -> Int {
     if error.code != "" {
         set evidence = "{\"inputs\":" + gs_ints(witness) + ",\"failure\":" + gs_issue(unit.file, error) + "}"
     }
-    trial = Experiment("simulation", program, scene.name, gs_ints(request.inputs), actual.total, actual.checked, actual.complete, error, append(actual.candidates, row), stop, sources, scene.params, request.limit, ["null", "null", "null", "null", evidence], ["", "", "", "", artifact], [0, 0, 0, 0, measurement.peak])
+    trial = Experiment("simulation", program, scene.name, gs_ints(request.inputs), actual.total, actual.checked, actual.complete, error, append(actual.candidates, row), stop, sources, scene.params, request.limit, ["null", "null", "null", "null", evidence], ["", "", "", "", artifact], [0, 0, 0, 0, measurement.peak], AppRounds(1, [], [], []))
     return gs_deliver(exp_output(unit, args, request.rule, trial, folder), args.json)
 }

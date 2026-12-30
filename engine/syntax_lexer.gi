@@ -13,7 +13,7 @@ fn syn_width(c: Int) -> Int {
 
 fn syn_bad_token(source: Text, start: Int, after: Int, code: Text, message: Text, recover: Bool) -> Int {
     if not recover {
-        file = File(source, [Token(slice(source, start, after), start)])
+        file = File(source, [slice(source, start, after)], [start])
         fail(syn_error(file, 0, 1, code, message))
     }
     var i = start
@@ -137,9 +137,11 @@ fn syn_symbol_end(source: Text, i: Int, allow_dot: Bool, recover: Bool) -> Int {
 }
 
 fn syn_tokens(source: Text, allow_dot: Bool, recover: Bool) -> File {
-    var tokens: List<Token> = []
+    var tokens: List<Text> = []
+    var offsets: List<Int> = []
     var i = 0
     size = byte_count(source)
+    var recent = token_cache(size)
     while i < size {
         spaces = space_width(source, i)
         if spaces > 0 {
@@ -165,12 +167,29 @@ fn syn_tokens(source: Text, allow_dot: Bool, recover: Bool) -> File {
             if i < 0 {
                 set i = -1 - i
             } else {
-                set tokens = append(tokens, Token(slice(source, start, i), start))
+                var prior = -1
+                if len(recent) > 0 {
+                    width = i - start
+                    slot = token_slot(c, byte_at(source, i - 1), width, len(recent))
+                    at = recent[slot]
+                    if at >= 0 and byte_count(tokens[at]) == width and native_prefix_at(source, start, tokens[at]) {
+                        set prior = at
+                    } else {
+                        set recent = put(recent, slot, len(tokens))
+                    }
+                }
+                if prior < 0 {
+                    set tokens = append(tokens, slice(source, start, i))
+                } else {
+                    set tokens = append(tokens, tokens[prior])
+                }
+                set offsets = append(offsets, start)
             }
         }
     }
-    set tokens = append(tokens, Token("", size))
-    return File(source, tokens)
+    set tokens = append(tokens, "")
+    set offsets = append(offsets, size)
+    return File(source, tokens, offsets)
 }
 
 fn syn_scan(source: Text, allow_dot: Bool) -> File {

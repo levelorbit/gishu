@@ -132,12 +132,11 @@ fn index_end(file: File, after: Int) -> Int {
     if after <= 0 or after >= len(file.tokens) {
         return byte_count(file.source)
     }
-    last = file.tokens[after - 1]
-    return last.offset + byte_count(last.spelling)
+    return gs_token_end(file, after)
 }
 
 fn index_token_range(lines: IndexLines, file: File, start: Int, after: Int) -> Text {
-    return index_range(lines, file.tokens[start].offset, index_end(file, after))
+    return index_range(lines, token_start(file, start), index_end(file, after))
 }
 
 fn index_json_range(lines: IndexLines, span: Text) -> Text {
@@ -188,13 +187,13 @@ fn index_token(file: File, offset: Int) -> Int {
     var hi = len(file.tokens)
     while lo + 1 < hi {
         middle = (lo + hi) / 2
-        if file.tokens[middle].offset <= offset {
+        if token_start(file, middle) <= offset {
             set lo = middle
         } else {
             set hi = middle
         }
     }
-    if offset < file.tokens[lo].offset or offset >= index_end(file, lo + 1) {
+    if offset < token_start(file, lo) or offset >= index_end(file, lo + 1) {
         return -1
     }
     return lo

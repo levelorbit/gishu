@@ -145,12 +145,16 @@ fn gs_plan_slot(unit: Unit, name: Text) -> Int {
     return gs_decl_at(unit, unit.layout.names, name, true)
 }
 
+fn gs_token_end(file: File, after: Int) -> Int {
+    i = after - 1
+    return token_start(file, i) + byte_count(file.tokens[i])
+}
+
 fn gs_span(file: File, start: Int, after: Int) -> Text {
     if after <= start or start < 0 or start >= len(file.tokens) {
         return ""
     }
-    last = file.tokens[after - 1]
-    return slice(file.source, file.tokens[start].offset, last.offset + byte_count(last.spelling))
+    return slice(file.source, token_start(file, start), gs_token_end(file, after))
 }
 
 fn gs_no_issue() -> Issue {

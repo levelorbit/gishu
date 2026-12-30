@@ -27,13 +27,20 @@ fn gs_lints(unit: Unit, file: Text, json: Bool) -> Text {
     if json {
         return j_join(items)
     }
-    return gs_join(items, "")
+    return text_join(items, "")
 }
 
 fn gs_check(unit: Unit, args: GsArgs) -> GsOutput {
+    if gs_flag(args, "entry") or gs_flag(args, "against") or gs_flag(args, "no-alloc") or gs_flag(args, "library") {
+        fail("Arguments  --entry, --library, --against and --no-alloc apply to native functions. Use --strict to enforce model warnings.")
+    }
     scenarios = gs_names(unit, "scenario")
     plans = gs_names(unit, "plan")
     lints = gs_lints(unit, args.file, args.json)
+    var status = "PASS"
+    if gs_flag(args, "strict") and len(unit.warnings) > 0 {
+        set status = "FAIL"
+    }
     if args.json {
         var types: List<Text> = []
         var i = 0
@@ -44,11 +51,11 @@ fn gs_check(unit: Unit, args: GsArgs) -> GsOutput {
             }
             set i = i + 1
         }
-        var data = "{\"status\":\"PASS\",\"program_id\":" + j_quote(gs_id(unit.file.source)) + ",\"declarations\":" + text(len(unit.decls))
+        var data = "{\"status\":" + j_quote(status) + ",\"program_id\":" + j_quote(gs_id(unit.file.source)) + ",\"declarations\":" + text(len(unit.decls))
         set data = data + ",\"scenarios\":" + gs_strings(scenarios) + ",\"plans\":" + gs_strings(plans) + ",\"lints\":" + lints
-        return GsOutput(0, data + ",\"types\":{" + gs_join(types, ",") + "}}")
+        return GsOutput(gs_exit(status), data + ",\"types\":{" + text_join(types, ",") + "}}")
     }
-    return GsOutput(0, "PASS  " + args.file + "  " + gs_quantity(len(unit.decls), "declaration") + "   " + gs_quantity(len(scenarios), "scenario") + "   " + gs_quantity(len(plans), "plan") + lints)
+    return GsOutput(gs_exit(status), status + "  " + args.file + "  " + gs_quantity(len(unit.decls), "declaration") + "   " + gs_quantity(len(scenarios), "scenario") + "   " + gs_quantity(len(plans), "plan") + lints)
 }
 
 fn gs_check_native(source: Text, args: GsArgs) -> GsOutput {
@@ -58,19 +65,25 @@ fn gs_check_native(source: Text, args: GsArgs) -> GsOutput {
 }
 
 fn app_summary(file: File, parts: AppParts, args: GsArgs, report: Bool) -> GsOutput {
-    validated = app_check(file, parts)
+    library = gs_flag(args, "library")
+    validated = app_validate(file, parts, analyze_file(parts.file, library))
     program = validated.program
-    code = compile_native(program, "")
+    audit = inf_analyze(program, gs_opt(args, "entry"), inf_cutoff(file, args), gs_flag(args, "no-alloc"), library, gs_flag(args, "against"))
+    findings = inf_report(audit, args)
     var status = "PASS"
     var result = 0
-    var extra = ""
+    var extra = findings.details
+    if findings.blocking > 0 {
+        set status = "FAIL"
+        set result = 1
+    }
     if report {
         formatted = app_format(file, parts) == file.source
         if not formatted {
             set status = "FAIL"
             set result = 1
         }
-        set extra = ",\"mode\":\"native\",\"static_checks\":\"PASS\",\"formatted\":" + text(formatted)
+        set extra = extra + ",\"mode\":\"native\",\"static_checks\":\"PASS\",\"formatted\":" + text(formatted)
     }
     if args.json {
         var types: List<Text> = []
@@ -85,12 +98,16 @@ fn app_summary(file: File, parts: AppParts, args: GsArgs, report: Bool) -> GsOut
             set plans = gs_names(validated.rules, "plan")
         }
         var data = "{\"status\":" + j_quote(status) + extra + ",\"program_id\":" + j_quote(gs_id(file.source)) + ",\"declarations\":" + text(len(program.definitions) + len(plans))
-        return GsOutput(result, data + ",\"scenarios\":[],\"plans\":" + gs_strings(plans) + ",\"lints\":[],\"types\":{" + gs_join(types, ",") + "}}")
+        return GsOutput(result, data + ",\"scenarios\":[],\"plans\":" + gs_strings(plans) + ",\"lints\":" + findings.lints + ",\"types\":{" + text_join(types, ",") + "}}")
     }
     if report {
-        return GsOutput(result, "Formatting " + status + "   static checks PASS   " + gs_quantity(len(parts.rules), "optimization") + "\n" + args.file)
+        return GsOutput(result, "Formatting " + status + "   static checks PASS   " + gs_quantity(len(parts.rules), "optimization") + "\n" + args.file + findings.details + findings.lints)
     }
-    return GsOutput(0, "PASS  " + args.file)
+    var summary = status + "  " + args.file
+    if not gs_native(file.source) {
+        set summary = summary + "  " + gs_quantity(len(program.definitions), "declaration") + "   0 scenarios   0 plans"
+    }
+    return GsOutput(result, summary + findings.details + findings.lints)
 }
 
 fn gs_format(source: Text, args: GsArgs) -> GsOutput {
@@ -170,6 +187,9 @@ fn gs_verify(unit: Unit, args: GsArgs) -> GsOutput {
 }
 
 fn gs_solution(unit: Unit, args: GsArgs, prove: Bool) -> GsOutput {
+    if gs_flag(args, "rounds") or gs_flag(args, "workloads") {
+        fail("Arguments  --rounds and --workloads apply only to native function experiments.")
+    }
     if gs_flag(args, "specialize") {
         fail("Arguments  Run hellfire optimize on the model source to compile a scenario.")
     }
@@ -180,7 +200,7 @@ fn gs_solution(unit: Unit, args: GsArgs, prove: Bool) -> GsOutput {
     if profile >= 0 and unit.decls[profile].plan.mode == "measure" {
         return exp_run(unit, args, unit.decls[profile])
     }
-    if gs_flag(args, "scenario") or gs_flag(args, "inputs") or gs_flag(args, "cases") or gs_flag(args, "samples") or gs_flag(args, "entry") or gs_flag(args, "arg") or gs_flag(args, "candidate") {
+    if gs_flag(args, "scenario") or gs_flag(args, "inputs") or gs_flag(args, "cases") or gs_flag(args, "samples") or gs_flag(args, "entry") or gs_flag(args, "arg") or gs_flag(args, "candidate") or gs_flag(args, "allow-tradeoffs") {
         fail("Arguments  These options need a measured implementation plan. Use preserve behavior inside optimize.")
     }
     if profile >= 0 and unit.decls[profile].plan.mode == "pareto" {

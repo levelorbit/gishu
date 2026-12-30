@@ -1,5 +1,5 @@
 fn exp_ratio(base: TuCandidate, elapsed: TuCandidate) -> Text {
-    if not exp_valid(base) or not exp_valid(elapsed) {
+    if not tu_eligible(base) or not tu_eligible(elapsed) {
         return "null"
     }
     return exp_fraction(exp_scaled(base, elapsed), exp_scaled(elapsed, base))
@@ -25,12 +25,12 @@ fn exp_selected(result: ExpResult, id: Int) -> Bool {
     return false
 }
 
-fn exp_domain(trial: Experiment) -> Text {
-    inputs = j_array(trial.inputs)
+fn exp_domain(raw: Text, parameters: List<ParamSpec>) -> Text {
+    inputs = j_array(raw)
     var labels: List<Text> = []
     var i = 0
-    while i < len(trial.parameters) {
-        param = trial.parameters[i]
+    while i < len(parameters) {
+        param = parameters[i]
         var field = "{\"name\":" + j_quote(param.name) + ",\"type\":" + j_quote(param.kind)
         if param.kind == "Int" and len(param.ranges) == 1 {
             bounds = param.ranges[0]
@@ -58,9 +58,19 @@ fn exp_protocol(trial: Experiment) -> Text {
         set checks = "all inputs, calls, outputs, captures and committed states against the interpreter, including the native JSON result"
         set timed = "initialization, scenario steps and checks. The specialized program includes recording, result comparison and release, excluding JSON formatting"
     }
-    var fields = "\"parameters\":" + exp_domain(trial) + ",\"case_limit\":" + text(trial.case_limit)
+    var fields = "\"parameters\":" + exp_domain(trial.inputs, trial.parameters) + ",\"case_limit\":" + text(trial.case_limit)
     if trial.subject == "native" {
         set fields = fields + ",\"memory_scope\":\"single standalone invocation on timed input\""
+        var order: List<Text> = []
+        var i = 0
+        while i < len(trial.rounds.order) {
+            set order = append(order, gs_ints(trial.rounds.order[i]))
+            set i = i + 1
+        }
+        set fields = fields + ",\"requested_rounds\":" + text(trial.rounds.requested) + ",\"round_order\":" + j_join(order)
+        if trial.rounds.requested > 1 {
+            set fields = fields + ",\"round_selection\":\"median_batch_normalized_mean\",\"memory_selection\":\"median_standalone_peak\""
+        }
     } else if len(trial.artifacts) > 0 {
         set fields = fields + ",\"memory_scope\":\"peak resident bytes of each timing worker including warm-ups and timed repetitions\""
     } else {
@@ -70,13 +80,36 @@ fn exp_protocol(trial: Experiment) -> Text {
     return fields + ",\"clock\":\"monotonic\",\"compilation_timed\":false,\"tracing_timed\":false,\"workers\":1,\"percentile_method\":\"nearest_rank\""
 }
 
+fn exp_rounds(rounds: AppRounds, candidate: Int) -> Text {
+    blocks = rounds.runs[candidate].blocks
+    chosen = rounds.representative[candidate]
+    var data: List<Text> = []
+    var i = 0
+    while i < len(blocks) {
+        measurement = blocks[i]
+        fields = "{\"timing_peak_process_bytes\":" + text(measurement.peak) + ",\"peak_process_bytes\":" + text(measurement.row.peak_bytes) + tu_clock_fields(measurement.row)
+        set data = append(data, fields + ",\"raw_ns\":" + gs_ints(measurement.row.samples) + "}")
+        set i = i + 1
+    }
+    return ",\"representative_round\":" + tu_metric(chosen >= 0, chosen) + ",\"rounds\":" + j_join(data)
+}
+
+fn exp_stop(trial: Experiment) -> Text {
+    if not trial.complete and trial.stopped_by == "" and trial.failure.code == "" {
+        return "case limit"
+    }
+    return trial.stopped_by
+}
+
 fn exp_json(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
     target = d.plan.opt.target
     var required = "null"
     var reached = "null"
     if target > 0 {
         set required = text(target)
-        set reached = text(result.target_met)
+        if result.status != "INCOMPLETE" and result.status != "FAIL" {
+            set reached = text(result.target_met)
+        }
     }
     var fastest = "null"
     var ratio = "null"
@@ -100,6 +133,11 @@ fn exp_json(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
         set fields = fields + ",\"feasible\":" + text(score.excluded == "") + ",\"excluded\":" + gs_optional(score.excluded)
         set fields = fields + ",\"scores\":" + gs_ints(score.values) + ",\"on_frontier\":" + text(exp_selected(result, i))
         set fields = fields + ",\"speedup\":" + exp_ratio(trial.candidates[0], row)
+        set fields = fields + exp_comparison(result, i) + ",\"vs_baseline\":" + exp_changes_json(result.changes[i])
+        if row.image.code > 0 {
+            set fields = fields + ",\"code_bytes\":" + text(row.image.code) + ",\"constant_bytes\":" + text(row.image.constants)
+            set fields = fields + ",\"code_and_constant_bytes\":" + text(row.image.code + row.image.constants)
+        }
         if i < len(trial.source_ids) {
             set fields = fields + ",\"program_id\":" + j_quote(trial.source_ids[i])
         }
@@ -112,18 +150,28 @@ fn exp_json(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
         if i < len(trial.counterexamples) {
             set fields = fields + ",\"counterexample\":" + trial.counterexamples[i]
         }
-        set candidates = append(candidates, gs_extend(tu_candidate_json(row), fields))
+        if trial.rounds.requested > 1 {
+            set fields = fields + exp_rounds(trial.rounds, i)
+        }
+        set candidates = append(candidates, gs_extend(tu_candidate_json(row, result.status != "INCOMPLETE" and result.status != "FAIL"), fields))
         set i = i + 1
     }
     var out = "{\"status\":" + j_quote(result.status) + ",\"mode\":\"measurement\",\"plan\":" + j_quote(d.name) + ",\"subject\":" + j_quote(trial.subject)
     set out = out + ",\"program_id\":" + j_quote(trial.program_id) + ",\"workload\":" + j_quote(trial.name) + ",\"inputs\":" + trial.inputs
     set out = out + "," + exp_protocol(trial)
     set out = out + ",\"preserve\":\"behavior\",\"paths_tested\":" + text(trial.checked) + ",\"total_paths\":" + vr_count(trial.total)
-    set out = out + ",\"complete\":" + text(trial.complete) + ",\"regressions_observed\":" + text(result.regressions) + ",\"proven\":false"
+    set out = out + ",\"complete\":" + text(trial.complete and result.status != "INCOMPLETE") + ",\"behavior_complete\":" + text(trial.complete)
+    set out = out + ",\"regressions_observed\":" + text(result.regressions) + ",\"proven\":false"
     set out = out + ",\"criteria\":" + j_join(criteria) + ",\"target\":" + required + ",\"target_met\":" + reached + ",\"baseline\":0,\"fastest\":" + fastest + ",\"speedup\":" + ratio
+    set out = out + exp_selection(result, trial.subject == "native", d)
+    if result.selected >= 0 {
+        set out = out + ",\"selected_speedup\":" + exp_ratio(trial.candidates[0], trial.candidates[result.selected])
+    } else {
+        set out = out + ",\"selected_speedup\":null"
+    }
     set out = out + ",\"requested_warmups\":20,\"requested_samples\":1000,\"latency\":\"p99_ns\",\"throughput\":\"paths_per_second\",\"memory\":\"peak_process_bytes\",\"binary_size\":\"executable_bytes\""
     set out = out + ",\"machine\":" + j_quote(os_info(false)) + ",\"os\":" + j_quote("macOS " + os_info(true)) + ",\"compiler\":\"Hellfire " + gs_version() + "\""
-    set out = out + ",\"workload_failure\":" + gs_issue(unit.file, trial.failure) + ",\"stopped_by\":" + gs_optional(trial.stopped_by)
+    set out = out + ",\"workload_failure\":" + gs_issue(unit.file, trial.failure) + ",\"stopped_by\":" + gs_optional(exp_stop(trial))
     return out + ",\"frontier\":" + gs_ints(result.frontier) + ",\"candidates\":" + j_join(candidates) + "}"
 }
 
@@ -150,9 +198,9 @@ fn exp_factor(ratio: Text) -> Text {
 fn exp_shortfall(base: TuCandidate, fastest: TuCandidate, target: Int) -> Text {
     ratio = exp_fraction(vr_mul(exp_scaled(fastest, base), text(target)), exp_scaled(base, fastest))
     if ratio == "1.0000" {
-        return "The best measured rate fell less than 0.01% short of the target."
+        return "The selected rate fell less than 0.01% short of the target."
     }
-    return "To reach " + vr_group(text(target)) + "× on this input, we’d need about " + exp_factor(ratio) + " the best measured rate."
+    return "To reach " + vr_group(text(target)) + "× on this input, we’d need about " + exp_factor(ratio) + " the selected rate."
 }
 
 fn exp_half_memory(term: Term) -> Bool {
@@ -179,7 +227,7 @@ fn exp_memory_gap(clauses: List<OptClause>, rows: List<TuCandidate>) -> Text {
             var lowest = rows[0].peak_bytes
             var j = 1
             while j < len(rows) {
-                if exp_valid(rows[j]) and rows[j].peak_bytes < lowest {
+                if tu_eligible(rows[j]) and rows[j].peak_bytes < lowest {
                     set lowest = rows[j].peak_bytes
                 }
                 set j = j + 1
@@ -250,7 +298,14 @@ fn exp_input_preview(inputs: Text, params: List<ParamSpec>) -> Text {
     if i < len(args) {
         set fields = append(fields, gs_quantity(len(args) - i, "more argument"))
     }
-    return "[" + gs_join(fields, ", ") + "]"
+    return "[" + text_join(fields, ", ") + "]"
+}
+
+fn exp_round_notice(rounds: AppRounds) -> Text {
+    if rounds.requested == 1 {
+        return ""
+    }
+    return "\nRequested " + text(rounds.requested) + " rounds in alternating order, each with 20 warm-ups and 1,000 observations per candidate. Times use the median round by mean time per call. Peak bytes use the median of the standalone runs."
 }
 
 fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
@@ -265,7 +320,12 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
             return out + "\nStopped by " + trial.stopped_by + ". No speedup was accepted."
         }
     }
-    set out = out + "\n20 warm-ups, 1,000 observations per measured candidate   " + os_info(false) + " · macOS " + os_info(true)
+    if trial.rounds.requested == 1 {
+        set out = out + "\n20 warm-ups, 1,000 observations per measured candidate"
+    } else {
+        set out = out + exp_round_notice(trial.rounds)
+    }
+    set out = out + "   " + os_info(false) + " · macOS " + os_info(true)
     set out = out + "\n\n  " + exp_pad("Implementation", 23) + exp_pad("Mean ns", 13) + exp_pad("p99 ns", 13) + exp_pad("Runs/s", 14) + exp_pad("Peak bytes", 15) + exp_pad("File bytes", 15) + "Speedup"
     var i = 0
     while i < len(trial.candidates) {
@@ -276,45 +336,59 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
             set marker = "★ "
         }
         set out = out + "\n" + marker + exp_pad(exp_label(row, trial.subject), 23)
-        if exp_valid(row) {
+        if tu_eligible(row) {
             set out = out + exp_pad(vr_group(text(row.mean_ns)), 13) + exp_pad(vr_group(text(row.p99_ns)), 13) + exp_pad(vr_group(text(row.paths_per_second)), 14)
             set out = out + exp_pad(vr_group(text(row.peak_bytes)), 15) + exp_pad(vr_group(text(row.executable_bytes)), 15)
-            if exp_valid(trial.candidates[0]) {
+            if tu_eligible(trial.candidates[0]) {
                 set out = out + exp_speedup(trial.candidates[0], row)
             }
         }
         if score.excluded != "" {
             set out = out + "   " + score.excluded
+        } else {
+            set out = out + exp_warning(result.changes[i])
         }
         set i = i + 1
     }
-    if result.fastest >= 0 {
-        fastest = trial.candidates[result.fastest]
-        set out = out + "\n\n★ Best trade-offs for the requested objectives."
-        set out = out + "\nFastest eligible run   " + exp_label(fastest, trial.subject) + "   " + exp_speedup(trial.candidates[0], fastest) + " the baseline rate."
+    if result.selected >= 0 {
+        chosen = trial.candidates[result.selected]
+        set out = out + "\n\n★ Nondominated measurements" + exp_decision(trial, result)
+        set out = out + "\nSelected rate   " + exp_speedup(trial.candidates[0], chosen) + " the baseline rate."
         baseline = trial.candidates[0]
-        if fastest.peak_bytes < baseline.peak_bytes {
-            set out = out + "\nPeak memory fell from " + vr_group(text(baseline.peak_bytes)) + " to " + vr_group(text(fastest.peak_bytes)) + " bytes."
+        if chosen.peak_bytes < baseline.peak_bytes {
+            set out = out + "\nPeak memory fell from " + vr_group(text(baseline.peak_bytes)) + " to " + vr_group(text(chosen.peak_bytes)) + " bytes."
         }
         if result.status == "MEASURED" and d.plan.opt.target > 0 and result.target_met {
             set out = out + "\nTarget reached on this input."
         } else if result.status == "TARGET_UNMET" {
-            set out = out + "\n" + exp_shortfall(baseline, fastest, d.plan.opt.target)
+            set out = out + "\n" + exp_shortfall(baseline, chosen, d.plan.opt.target)
         }
-        if trial.subject == "native" and gs_has(["series", "stream", "register", "inline"], fastest.backend) {
-            if fastest.backend == "series" {
+        if trial.subject == "native" and (app_source_variant(chosen.backend) or chosen.backend == "register" or chosen.backend == "inline" or chosen.backend == "reuse") {
+            if chosen.backend == "reuse" {
+                set out = out + "\nReuse keeps up to seven released private record slots until this call returns. Reusing one counts as a request without a new heap allocation."
+            } else if chosen.backend == "series" {
                 set out = out + "\nThe series rewrite replaces a counting loop with checked arithmetic."
-            } else if fastest.backend == "stream" {
+            } else if chosen.backend == "stream" {
                 set out = out + "\nThe stream rewrite combines two loops and removes a temporary list."
+            } else if chosen.backend == "memo" {
+                set out = out + "\nThe memo rewrite reuses a pure call when its arguments repeat."
+            } else if chosen.backend == "adaptive" {
+                set out = out + "\nThe adaptive rewrite checks prior matches when the new query contains the old query."
+            } else if chosen.backend == "lookup" {
+                set out = out + "\nThe lookup rewrite indexes immutable sorted tables at compile time."
+            } else if chosen.backend == "indexed" {
+                set out = out + "\nThe indexed rewrite also retains up to eight short queries per unchanged key list."
+            } else if chosen.backend == "postings" {
+                set out = out + "\nThe postings rewrite remembers rows matching individual characters and narrows longer searches by their first ASCII character."
             }
-            if fastest.backend == "series" or fastest.backend == "stream" {
-                set out = out + "\nInspect it with hellfire emit FILE --variant " + fastest.backend + " --show-source."
+            if app_source_variant(chosen.backend) {
+                set out = out + "\nInspect it with hellfire emit FILE --variant " + chosen.backend + " --show-source."
             }
-            set out = out + "\nTo build that version, add --variant " + fastest.backend + " to hellfire build."
+            set out = out + "\nTo build that version, add --variant " + chosen.backend + " to hellfire build."
         }
     }
     if result.status == "NO_MATCH" {
-        set out = out + "\n" + exp_memory_gap(d.plan.opt.clauses, trial.candidates) + "\nNone of the tested versions met every requirement."
+        set out = out + "\n" + exp_memory_gap(d.plan.opt.clauses, trial.candidates) + exp_rejection(result)
     }
     set out = out + exp_allocations(trial)
     if trial.failure.code != "" {
@@ -322,6 +396,8 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
     }
     if trial.stopped_by != "" {
         set out = out + "\nStopped by " + trial.stopped_by + "."
+    } else if exp_stop(trial) == "case limit" {
+        set out = out + "\nNo selection. Increase --cases to cover the full range or choose a smaller range."
     }
     if trial.subject == "simulation" and len(trial.artifacts) > 0 {
         set out = out + "\nThe specialized program records each commit. Timing excludes JSON formatting."
@@ -335,11 +411,23 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
 }
 
 fn exp_output(unit: Unit, args: GsArgs, d: Decl, trial: Experiment, workspace: Text) -> GsOutput {
-    result = exp_rank(unit, d, trial)
+    result = exp_rank(unit, d, trial, gs_flag(args, "allow-tradeoffs"))
+    var raw = ""
+    var shown = ""
+    if args.json or gs_flag(args, "samples") or gs_flag(args, "save-builds") {
+        set raw = exp_json(unit, d, trial, result)
+    }
+    if not args.json {
+        set shown = exp_text(unit, d, trial, result)
+    }
+    return exp_publish(args, trial, result, workspace, raw, shown)
+}
+
+fn exp_publish(args: GsArgs, trial: Experiment, result: ExpResult, workspace: Text, data: Text, report: Text) -> GsOutput {
     path = gs_opt(args, "samples")
     folder = gs_opt(args, "save-builds")
     if args.json or path != "" or folder != "" {
-        var raw = exp_json(unit, d, trial, result)
+        var raw = data
         if folder != "" {
             set raw = app_save_builds(workspace, folder, trial, result, raw)
         }
@@ -350,7 +438,7 @@ fn exp_output(unit: Unit, args: GsArgs, d: Decl, trial: Experiment, workspace: T
             return GsOutput(result.exit_code, raw)
         }
     }
-    var shown = exp_text(unit, d, trial, result)
+    var shown = report
     if path != "" {
         set shown = shown + "\nSaved measurements to " + path
     }

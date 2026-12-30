@@ -114,26 +114,22 @@ fn cp_search(left: CpSide, right: CpSide, opts: Options, record_selections: Bool
     return CpReport(status, complete, baseline, independent, left.contract, paired.compared, paired.counts, paired.initial, paired.witnesses, paired.stopped)
 }
 
-fn cp_invalid(unit: Unit, error: Issue, json: Bool) -> GsOutput {
-    return gs_problem(gs_context_file(os_current()), unit.file.source, gs_issue(unit.file, error), json)
-}
-
 fn cp_run(unit: Unit, candidate: Unit, opts: Options, folder: Text, json: Bool) -> GsOutput {
     a = ex_settings(unit, opts)
     if a.error.code != "" {
-        return cp_invalid(unit, a.error, json)
+        return gs_unit_problem(unit, a.error, json)
     }
     b = ex_settings(candidate, opts)
     if b.error.code != "" {
         cause = b.error
         issue = ex_problem("IncompatibleContract", "The candidate cannot use the selected baseline settings.")
-        return cp_invalid(candidate, ev_note(issue, cause.code + "  " + cause.message, cause.start, cause.after), json)
+        return gs_unit_problem(candidate, ev_note(issue, cause.code + "  " + cause.message, cause.start, cause.after), json)
     }
     left = CpSide(unit, a, cp_contract(unit, a))
     right = CpSide(candidate, b, cp_contract(candidate, b))
     problem = cp_require_match(left.contract, right.contract, a, b)
     if problem.code != "" {
-        return cp_invalid(unit, problem, json)
+        return gs_unit_problem(unit, problem, json)
     }
     report = cp_search(left, right, opts, json or folder != "")
     var raw = ""

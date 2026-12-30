@@ -70,14 +70,14 @@ fn cp_show_witness(fields: List<CpField>, witness: CpWitness) -> Text {
         set inputs = append(inputs, cp_input_label(witness.history.inputs[i]))
         set i = i + 1
     }
-    set out = out + "\n" + gs_join(inputs, " → ")
+    set out = out + "\n" + text_join(inputs, " → ")
     first = pair.first
     if first.attempt >= 0 {
         var where = "initialization"
         if first.attempt > 0 {
             set where = "event " + text(first.attempt) + "  " + cp_input_label(first.input)
         }
-        set out = out + "\nFirst difference at " + where + "    " + gs_join(first.changed, ", ") + cp_show_point(fields, first)
+        set out = out + "\nFirst difference at " + where + "    " + text_join(first.changed, ", ") + cp_show_point(fields, first)
     }
     if first.attempt != pair.last.attempt {
         if pair.last.attempt > 0 {
@@ -147,11 +147,11 @@ fn cp_show_scope(report: CpReport) -> Text {
         set names = ["none"]
     }
     var out = "\n\nScope    " + ex_number(settings.budget) + " futures" + ex_restrictions(settings) + "    boundary-sampling/1"
-    set out = out + "\nObserved state    " + gs_join(names, ", ") + "    all committed emissions in order"
+    set out = out + "\nObserved state    " + text_join(names, ", ") + "    all committed emissions in order"
     if len(settings.checks) == 0 {
         set out = out + "\nChecks    execution faults only"
     } else {
-        set out = out + "\nChecks    execution faults, " + gs_join(settings.checks, ", ")
+        set out = out + "\nChecks    execution faults, " + text_join(settings.checks, ", ")
     }
     if report.original.sampled or report.candidate.sampled {
         set out = out + "\nGeneration    seed " + ex_seed(opts.seed) + "    text limit " + text(opts.max_text) + "    list limit " + text(opts.max_list)
@@ -168,7 +168,7 @@ fn cp_show_scope(report: CpReport) -> Text {
                 set ranges = append(ranges, text(span.low) + ".." + text(span.high))
                 set j = j + 1
             }
-            set out = out + "(" + gs_join(ranges, ", ") + ")"
+            set out = out + "(" + text_join(ranges, ", ") + ")"
         }
         if rule.condition.tag != "" {
             set out = out + " when " + cp_expression(rule.condition)
@@ -176,7 +176,7 @@ fn cp_show_scope(report: CpReport) -> Text {
         set i = i + 1
     }
     if len(settings.omitted_steps) > 0 {
-        set out = out + "\nOmitted steps    " + gs_join(settings.omitted_steps, ", ")
+        set out = out + "\nOmitted steps    " + text_join(settings.omitted_steps, ", ")
     }
     domains = report.contract.domains
     keys = j_keys(domains)
@@ -198,7 +198,7 @@ fn cp_show_scope(report: CpReport) -> Text {
         set i = i + 1
     }
     if len(opts.required) != 0 {
-        set out = out + "\nRequired models    " + gs_join(opts.required, ", ")
+        set out = out + "\nRequired models    " + text_join(opts.required, ", ")
     }
     return out
 }

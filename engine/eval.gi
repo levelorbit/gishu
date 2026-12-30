@@ -438,7 +438,7 @@ fn ev_inspect(unit: Unit, world: World, name: Text, trace: Bool) -> EvResult {
     }
     d = unit.decls[slot]
     if d.tag != "capture" and d.tag != "state" and d.tag != "link" {
-        message = ev_label(d.tag) + " `" + name + "` is not a value"
+        message = check_label(d.tag) + " `" + name + "` is not a value"
         return EvResult(ev_none(), [], Issue("Driver", "NotAValue", message, d.position, d.position + 1, []))
     }
     term = Term("name", name, slot, [], d.position, d.position + 1)

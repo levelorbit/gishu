@@ -2,9 +2,8 @@ fn fmt_breaks(file: File, i: Int) -> Int {
     if i == 0 {
         return 0
     }
-    prev = file.tokens[i - 1]
-    var cursor = prev.offset + byte_count(prev.spelling)
-    after = file.tokens[i].offset
+    var cursor = gs_token_end(file, i)
+    after = token_start(file, i)
     var breaks = 0
     while cursor < after and breaks < 2 {
         if line_break(file.source, cursor) {

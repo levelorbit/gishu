@@ -188,10 +188,10 @@ fn check_binary(scope: CheckScope, expr: Term) -> CheckValue {
     context = "operator `" + op + "`"
     var operand = "Int"
     var result = "Bool"
-    var left = gs_none()
+    var left = expr.args[0]
     var origin = -1
     if op == "==" or op == "!=" {
-        first = check_infer(scope, expr.args[0])
+        first = check_infer(scope, left)
         set operand = first.kind
         set left = first.node
         set origin = left.start
@@ -201,7 +201,7 @@ fn check_binary(scope: CheckScope, expr: Term) -> CheckValue {
         } else if precedence(op) > 4 {
             set result = "Int"
         }
-        set left = check_expect(scope, expr.args[0], operand, context)
+        set left = check_expect(scope, left, operand, context)
     }
     right = check_expect_at(scope, expr.args[1], operand, context, origin, left.after)
     return CheckValue(result, Term("binary", op, 0, [left, right], expr.start, expr.after))

@@ -6,7 +6,7 @@ fn tr_location(file: File, path: Text, lines: IndexLines, pos: Int) -> Text {
     if pos < 0 or pos >= len(file.tokens) {
         return "in-memory scenario"
     }
-    offset = file.tokens[pos].offset
+    offset = token_start(file, pos)
     line = index_line(lines, offset)
     column = index_column(lines, line, offset)
     return path + ":" + text(line + 1) + ":" + text(column + 1)
@@ -17,7 +17,7 @@ fn tr_outline(unit: Unit, path: Text, lines: IndexLines) -> Text {
     var i = 0
     while i < len(unit.decls) {
         d = unit.decls[i]
-        var row = text(index_line(lines, unit.file.tokens[d.position].offset) + 1)
+        var row = text(index_line(lines, token_start(unit.file, d.position)) + 1)
         while byte_count(row) < 4 {
             set row = " " + row
         }

@@ -7,18 +7,18 @@ fn fx_source(bound: Text, item: Text, update: Text, tail: Text) -> Text {
 
 fn fx_test(source: Text, eligible: Bool) -> Text {
     program = analyze(scan(source))
-    baseline = compile_native(program, "")
+    valid = native_validate(program)
     candidate = app_rewrite(program, "stream")
-    selected = reg_assembly(program, "", "stream")
     if eligible {
-        if candidate == "" or selected == baseline or native_has(selected, "bl _gi_append") {
+        selected = reg_assembly(program, "", "stream")
+        if candidate == "" or native_has(selected, "bl _gi_append") {
             fail("FusionFailed  Expected one streaming loop for " + source)
         }
         checked = analyze(scan(candidate))
         if selected != compile_native(checked, "") or app_rewrite(checked, "stream") != "" {
             fail("FusionFailed  The emitted source must describe the selected implementation")
         }
-    } else if candidate != "" or selected != baseline {
+    } else if candidate != "" {
         fail("FusionFailed  Unsafe rewrite of " + source)
     }
     return candidate
@@ -26,14 +26,14 @@ fn fx_test(source: Text, eligible: Bool) -> Text {
 
 fn fx_series(source: Text, eligible: Bool) -> Bool {
     program = analyze(scan(source))
-    stock = compile_native(program, "")
+    valid = native_validate(program)
     candidate = app_rewrite(program, "series")
-    selected = reg_assembly(program, "", "series")
     if not eligible {
-        if candidate != "" or selected != stock {
+        if candidate != "" {
             fail("SeriesFailed  Changed a loop without a safe closed form  " + source)
         }
     } else {
+        selected = reg_assembly(program, "", "series")
         if candidate == "" or native_has(candidate, "while") or native_has(selected, "bl _gi_append") {
             fail("SeriesFailed  Expected a closed form  " + source)
         }
@@ -49,7 +49,14 @@ fn gs_fusion_tests() -> Text {
     reduce = "set total=total+xs[j]"
     tail = "return total"
     sample = fx_test(fx_source("n", "i%100", reduce, tail), true)
-    if not native_has(sample, "while j < n {\n        xs = j % 100\n        set total = total + xs") or native_has(sample, "len(xs)") {
+    projected = analyze(scan(sample))
+    lines = backend_body(projected, projected.definitions[0]).lines
+    if len(lines) != 4 or lines[2].op != "while" or len(lines[2].yes) != 3 or native_has(sample, "len(xs)") {
+        fail("FusionFailed  Expected one streaming loop")
+    }
+    body = lines[2].yes
+    term = body[0].value
+    if body[0].op != "bind" or term.op != "%" or not cache_named(term.args[0], lines[2].value.args[0].target) or not cache_integer(term.args[1], 100) or body[1].value.op != "+" or not cache_named(body[1].value.args[1], body[0].target) {
         fail("FusionFailed  Expected one value per iteration")
     }
     repeated = fx_test(fx_source("n", "(i%100)*7-v%3", "if xs[j]!=0 { set total=total+v/xs[j] }", tail), true)
@@ -80,13 +87,13 @@ fn gs_fusion_tests() -> Text {
     excluded = fx_series(fx_source("n", "i%100", "set total=total+xs[j]+v", tail), false)
     header = "fn sum(n:Int,v:Int)->Int { var i=0 var result=0 while i<n { "
     end = " set i=i+1 } return result }"
-    accepted = ["set result=result+i%1", "set result=i%3+result", "set result=result-i%4294967296", "part=i%7 set result=part+result"]
+    accepted = ["set result=result+i%1", "set result=i%3+result", "set result=result-i%4294967296", "part=i%7 set result=part+result", "part=i*i set result=result+part"]
     set i = 0
     while i < len(accepted) {
         ok = fx_series(header + accepted[i] + end, true)
         set i = i + 1
     }
-    rejected = ["set result=result+i%0", "set result=result+i%v", "set result=result+i%4294967297", "set result=i%2-result", "part=i%0 set result=result+i", "part=i*i set result=result+part", "set result=result+i%3+i"]
+    rejected = ["set result=result+i%0", "set result=result+i%v", "set result=result+i%4294967297", "set result=i%2-result", "part=i%0 set result=result+i", "part=i*i set result=result+part+1", "set result=result+i%3+i"]
     set i = 0
     while i < len(rejected) {
         ok = fx_series(header + rejected[i] + end, false)

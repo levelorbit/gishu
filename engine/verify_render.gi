@@ -74,7 +74,7 @@ fn vr_location(file: File, filename: Text, pos: Int) -> Text {
     if pos < 0 or pos >= len(file.tokens) {
         return ""
     }
-    address = location(file.source, file.tokens[pos].offset)
+    address = location(file.source, token_start(file, pos))
     return filename + ":" + slice(address, 0, byte_count(address) - 2)
 }
 

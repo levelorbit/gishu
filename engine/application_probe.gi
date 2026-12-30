@@ -21,28 +21,13 @@ fn app_trace_fields(trace: Text) -> Bool {
     return true
 }
 
-fn app_call_record(source: Text, entry: Definition, inputs: Text, observed: AppObservation) -> Text {
+fn app_call_record(source: Text, name: Text, result: Text, inputs: Text, observed: AppObservation) -> Text {
     header = "{\"kind\":\"native_call\",\"trace_version\":2,\"language_version\":\"0.2\",\"program_id\":" + j_quote(gs_id(source))
-    return header + ",\"source\":" + j_quote(source) + ",\"function\":" + j_quote(entry.name) + ",\"arguments\":" + inputs + ",\"observed\":" + app_observed(observed, entry.result) + "}"
+    return header + ",\"source\":" + j_quote(source) + ",\"function\":" + j_quote(name) + ",\"arguments\":" + inputs + ",\"observed\":" + app_observed(observed, result) + "}"
 }
 
 fn app_trace_tuple(entry: Definition, trace: Text) -> List<Text> {
-    inputs = j_array(j_get(trace, "arguments"))
-    if len(inputs) != len(entry.fields) {
-        fail("InvalidTrace  Wrong number of saved arguments.")
-    }
-    var values: List<Text> = []
-    var i = 0
-    while i < len(inputs) {
-        field = entry.fields[i]
-        raw = inputs[i]
-        if field.kind == "Text" and j_char(raw, 0) != 34 {
-            fail("InvalidTrace  Expected a string for " + field.name + ".")
-        }
-        set values = append(values, app_argument(raw, field.kind, field.name))
-        set i = i + 1
-    }
-    return values
+    return app_json_tuple(entry, j_get(trace, "arguments"), "InvalidTrace")
 }
 
 fn app_replay(folder: Text, entry: Definition, trace: Text, args: GsArgs) -> GsOutput {
@@ -183,7 +168,7 @@ fn app_probe(folder: Text, source: Text, entry: Definition, args: GsArgs) -> GsO
                 if observed.status != 0 {
                     set failures = failures + 1
                     if failures == 1 {
-                        set record_call = app_call_record(source, entry, app_input_json(domain, values), observed)
+                        set record_call = app_call_record(source, entry.name, entry.result, app_input_json(domain, values), observed)
                     }
                     if slot >= 0 {
                         n = tuple[slot]

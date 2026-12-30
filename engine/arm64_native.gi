@@ -66,26 +66,27 @@ fn arm_constants(rows: List<Text>) -> ArmConstants {
             set labels = append(labels, ArmLabel(name, len(words), heads[bucket]))
             set heads = put(heads, bucket, len(labels) - 1)
             header = arm_native_row(rows, i + 3)
-            count = arm_literal_size(header)
-            set size = len(words) * 4 + 32 + count
-            set words = append(words, 4294967295)
-            set words = append(words, 4294967295)
-            set words = append(words, 0)
-            set words = append(words, 0)
-            set words = append(words, count)
-            set words = append(words, 0)
-            set words = append(words, count)
-            set words = append(words, 0)
-            set i = i + 4
+            var count = -1
+            set i = i + 3
+            if not gs_starts(name, "literal_table_") {
+                set count = arm_literal_size(header)
+                set words = append(words, 4294967295)
+                set words = append(words, 4294967295)
+                set words = append(words, 0)
+                set words = append(words, 0)
+                set words = append(words, count)
+                set words = append(words, 0)
+                set words = append(words, count)
+                set words = append(words, 0)
+                set i = i + 1
+            }
+            set size = len(words) * 4
             var consumed = 0
             var packed = 0
             var scale = 1
-            while consumed < count {
-                data = arm_native_row(rows, i)
+            var data = arm_native_row(rows, i)
+            while gs_starts(data.source, ".byte ") {
                 s = data.source
-                if not gs_starts(s, ".byte ") {
-                    fail(arm_error(data, "Expected literal data"))
-                }
                 var cursor = 6
                 while cursor < byte_count(s) {
                     first = cursor
@@ -112,6 +113,7 @@ fn arm_constants(rows: List<Text>) -> ArmConstants {
                     set cursor = cursor + 1
                 }
                 set i = i + 1
+                set data = arm_native_row(rows, i)
             }
             if scale != 1 {
                 set words = append(words, packed)
@@ -119,8 +121,8 @@ fn arm_constants(rows: List<Text>) -> ArmConstants {
             if len(words) % 2 == 1 {
                 set words = append(words, 0)
             }
-            end = arm_native_row(rows, i)
-            if consumed != count or end.source != ".text" {
+            set size = size + consumed
+            if count >= 0 and consumed != count or count < 0 and consumed == 0 or data.source != ".text" {
                 fail(arm_error(header, "Literal length does not match its data"))
             }
         }
@@ -206,20 +208,8 @@ fn arm_native_literal(line: ArmLine, labels: ArmCode, prefix: Text, suffix: Text
 fn arm_native_instruction(code: ArmCode, pc: Int) -> Int {
     line = code.lines[pc]
     s = line.source
-    if s == "ldrb w0, [x9, x0]" {
-        return arm_hex("38606920")
-    }
-    if s == "stp x1, x28, [sp, #-16]!" {
-        return arm_hex("A9BF73E1")
-    }
-    if s == "ldp x1, x28, [sp], #16" {
-        return arm_hex("A8C173E1")
-    }
     if s == "sub x28, sp, #1536, lsl #12" {
         return arm_hex("D15803FC")
-    }
-    if gs_starts(s, "cmp w0, #") {
-        return arm_hex("7100001F") + arm_imm(line, slice(s, 8, byte_count(s)), 0, 4095) * 1024
     }
     return arm_instruction(code, pc, arm_operands(line))
 }
@@ -284,11 +274,13 @@ fn arm_native_contents(image: ArmNative) -> ArmObjectParts {
                 set relocation = branch26 + literal_count + base.slots[target]
             }
         } else if gs_starts(s, "adrp ") {
-            set value = arm_hex("90000000")
-            set relocation = page21 + arm_native_literal(line, image.constants.labels, "adrp x0, ", "@PAGE")
+            reg = slice(s, 5, native_character(s, 5, 44))
+            set value = arm_hex("90000000") + arm_reg(line, reg, false)
+            set relocation = page21 + arm_native_literal(line, image.constants.labels, "adrp " + reg + ", ", "@PAGE")
         } else if gs_ends(s, "@PAGEOFF") {
-            set value = arm_hex("91000000")
-            set relocation = pageoff12 + arm_native_literal(line, image.constants.labels, "add x0, x0, ", "@PAGEOFF")
+            reg = slice(s, 4, native_character(s, 4, 44))
+            set value = arm_hex("91000000") + 33 * arm_reg(line, reg, false)
+            set relocation = pageoff12 + arm_native_literal(line, image.constants.labels, "add " + reg + ", " + reg + ", ", "@PAGEOFF")
         } else if byte_at(s, 0) == 98 or gs_starts(s, "cb") {
             set value = arm_instruction(code, pc, arm_operands(line))
         } else {

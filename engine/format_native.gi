@@ -19,7 +19,7 @@ fn fmt_native_parse(file: File, rules: List<Decl>) -> Program {
     if len(definitions) == 0 {
         fail(syn_expected(file, 0, "at least one declaration"))
     }
-    return Program(file, definitions, native_slots(definitions))
+    return native_layouts(native_unit(file, definitions, native_slots(definitions)))
 }
 
 fn fmt_native_statement(s: Text, before: Text, following: Text) -> Bool {

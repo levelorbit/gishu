@@ -3,26 +3,23 @@ record FusionRange {
     high: Int
 }
 
-fn fusion_range(node: Term, counter: Text, high: Int) -> FusionRange {
+fn fusion_range(node: IrTerm, counter: Int, high: Int) -> FusionRange {
     maximum = 9223372036854775807
-    if node.tag == "int" {
+    if node.op == "int" {
         return FusionRange(node.number, node.number)
     }
-    if node.tag == "name" or node.tag == "index" {
-        if node.op == counter {
-            return FusionRange(0, high)
-        }
-        return FusionRange(-maximum - 1, maximum)
-    }
-    if node.tag == "group" {
-        return fusion_range(node.args[0], counter, high)
+    if cache_named(node, counter) {
+        return FusionRange(0, high)
     }
     unknown = FusionRange(1, 0)
     var a = FusionRange(0, 0)
-    if node.tag == "binary" {
+    var op = node.op
+    if op == "neg" {
+        set op = "-"
+    } else if gs_has(["+", "-", "*", "/", "%"], op) {
         set a = fusion_range(node.args[0], counter, high)
-    } else if node.tag != "unary" {
-        return unknown
+    } else {
+        return FusionRange(-maximum - 1, maximum)
     }
     b = fusion_range(node.args[len(node.args) - 1], counter, high)
     if a.low > a.high or b.low > b.high {
@@ -46,7 +43,7 @@ fn fusion_range(node: Term, counter: Text, high: Int) -> FusionRange {
     right = [b.low, b.high]
     var i = 0
     while i < 4 {
-        value = ev_safe(node.op, left[i / 2], right[i % 2])
+        value = ev_safe(op, left[i / 2], right[i % 2])
         if value.tag != 1 {
             return unknown
         }
@@ -72,141 +69,169 @@ fn fusion_match(file: File, start: Int, pattern: List<Text>) -> Bool {
     return true
 }
 
-fn fusion_item(file: File, d: Definition, start: Int, after: Int, counter: Text, bound: Text, reader: Text, input: Text) -> Text {
-    if after <= start or after - start > 96 {
-        return ""
+fn fusion_total(program: Program, d: Definition, term: IrTerm, counter: Int, limit: IrTerm) -> Bool {
+    file = program.file
+    if term.op == "int" or term.op == "bool" or term.op == "text" {
+        return true
     }
-    var item = ""
-    var i = start
-    while i < after {
-        var s = word(file, i)
-        if s == counter {
-            set s = reader
-        } else if s == input and fusion_match(file, i + 1, ["[", counter, "]"]) {
-            set s = input + "[" + reader + "]"
-            set i = i + 3
-        } else if s != "(" and s != ")" and precedence(s) < 5 and not series_scalar(d, s) {
-            return ""
+    if term.op == "local" {
+        return term.target == counter or term.target < d.body
+    }
+    if term.op == "index" or cache_builtin(file, term, "byte_at") {
+        var bound = "len"
+        if term.op == "builtin" {
+            set bound = "byte_count"
         }
-        set item = item + s + " "
+        return cache_builtin(file, limit, bound) and limit.args[0].op == "local" and cache_named(term.args[0], limit.args[0].target) and cache_named(term.args[1], counter)
+    }
+    if term.op == "call" {
+        callee = program.definitions[native_lookup(program, word(file, term.start))]
+        if len(native_substring(program, callee)) == 0 {
+            return false
+        }
+    } else if term.op == "builtin" {
+        if not gs_has(["len", "byte_count", "text_find"], word(file, term.start)) {
+            return false
+        }
+    } else if gs_has(["neg", "+", "-", "%", "/", "*"], term.op) {
+        var high = 9223372036854775806
+        if limit.op == "int" and limit.number > 0 {
+            set high = limit.number - 1
+        }
+        range = fusion_range(term, counter, high)
+        if range.low > range.high {
+            return false
+        }
+    } else if not gs_has(["field", "not", "and", "or", "==", "!=", "<", ">", "<=", ">="], term.op) {
+        return false
+    }
+    var i = 0
+    while i < len(term.args) {
+        if not fusion_total(program, d, term.args[i], counter, limit) {
+            return false
+        }
         set i = i + 1
     }
-    var high = 9223372036854775806
-    if j_int(bound) {
-        set high = j_num(bound) - 1
-    }
-    expr = syn_expr(file, start, 1)
-    values = fusion_range(expr, counter, high)
-    if expr.after != after or values.low > values.high {
-        return ""
-    }
-    return item
+    return true
 }
 
-fn fusion_rewrite(file: File, d: Definition) -> Text {
-    if d.shape or d.body == d.end {
+fn fusion_rewrite(program: Program, d: Definition) -> Text {
+    file = program.file
+    if d.shape or d.body == d.end or word(file, d.body + 1) != "var" or not cache_budget(file, d) {
         return ""
     }
-    var start = d.body + 1
-    var writer = series_local(file, start)
-    if writer.after != 0 {
-        set start = writer.after
-    }
-    buffer = word(file, start + 1)
-    if not fusion_match(file, start, ["var", buffer, ":", "List", "<", "Int", ">", "=", "[", "]"]) {
+    lines = backend_body(program, d).lines
+    if len(lines) < 6 or lines[0].op != "var" or lines[1].op != "var" {
         return ""
     }
-    var loop = start + 10
-    if writer.after == 0 {
-        set writer = series_local(file, loop)
-        set loop = writer.after
+    var writer = lines[0]
+    var items = lines[1]
+    if writer.value.op == "list" {
+        set writer = lines[1]
+        set items = lines[0]
     }
-    if writer.initial != "0" or not fusion_match(file, loop, ["while", writer.name, "<"]) {
+    if not cache_integer(writer.value, 0) or items.value.op != "list" or len(items.value.args) != 0 {
         return ""
     }
-    var bound = word(file, loop + 3)
-    var input = ""
-    var open = loop + 4
-    if bound == "len" {
-        set input = word(file, loop + 5)
-        slot = slot_of(d.fields, input)
-        if slot < 0 or d.fields[slot].kind != "List<Int>" or not fusion_match(file, open, ["(", input, ")"]) {
+    loop = lines[2]
+    index = writer.target
+    producer = app_induction(loop)
+    if len(producer) == 0 or producer[0].target != index or len(loop.yes) != 2 {
+        return ""
+    }
+    limit = producer[1]
+    if not fusion_total(program, d, limit, -1, limit) {
+        return ""
+    }
+    choice = loop.yes[0]
+    var push_row = choice
+    if choice.op == "if" {
+        if len(choice.yes) != 1 or len(choice.no) != 0 or not fusion_total(program, d, choice.value, index, limit) {
             return ""
         }
-        set open = open + 3
-        set bound = "len(" + input + ")"
-    } else if not series_scalar(d, bound) {
+        set push_row = choice.yes[0]
+    }
+    addition = push_row.value
+    if push_row.op != "set" or push_row.target != items.target or not native_forwards(program, addition, "append") or not cache_named(addition.args[0], items.target) {
         return ""
     }
-    if not fusion_match(file, open, ["{", "set", buffer, "=", "append", "(", buffer, ","]) {
+    projected = addition.args[1]
+    if not fusion_total(program, d, projected, index, limit) {
         return ""
     }
-    first = open + 8
-    var end = first
-    while end < d.end and word(file, end) != "set" {
-        set end = end + 1
-    }
-    if not fusion_match(file, end - 1, [")", "set", writer.name, "=", writer.name, "+", "1", "}"]) {
-        return ""
-    }
-    locals = end + 7
-    var consumer = locals
-    var zero: List<Text> = []
-    while word(file, consumer) == "var" {
-        local = series_local(file, consumer)
-        if local.after == 0 or local.initial == buffer or local.initial == writer.name {
+    var at = 3
+    while at < len(lines) and lines[at].op == "var" {
+        local = lines[at].value
+        if not fusion_total(program, d, local, -1, limit) and (local.op != "list" or len(local.args) != 0) {
             return ""
         }
-        if local.initial == "0" {
-            set zero = append(zero, local.name)
-        }
-        set consumer = local.after
+        set at = at + 1
     }
-    reader = word(file, consumer + 1)
-    if not gs_has(zero, reader) or not fusion_match(file, consumer, ["while", reader, "<", "len", "(", buffer, ")", "{"]) {
+    if at + 1 >= len(lines) {
         return ""
     }
-    item = fusion_item(file, d, first, end - 1, writer.name, bound, reader, input)
-    if item == "" {
+    consumer = lines[at]
+    reading = app_induction(consumer)
+    if len(reading) == 0 or not cache_builtin(file, reading[1], "len") or not cache_named(reading[1].args[0], items.target) {
         return ""
     }
-    body = consumer + 8
-    var nesting = 1
-    var close = body
-    while nesting > 0 and close < d.end {
-        if word(file, close) == "{" {
-            set nesting = nesting + 1
-        } else if word(file, close) == "}" {
-            set nesting = nesting - 1
-        }
-        set close = close + 1
+    reader = reading[0].target
+    var declaration = 3
+    while declaration < at and lines[declaration].target != reader {
+        set declaration = declaration + 1
     }
-    increment = close - 7
-    if increment < body or not fusion_match(file, increment, ["set", reader, "=", reader, "+", "1"]) {
+    if declaration >= at or not cache_integer(lines[declaration].value, 0) {
         return ""
     }
-    var code = gs_span(file, d.start, d.body + 1) + "\n" + gs_span(file, locals, consumer)
-    set code = code + "\nwhile " + reader + " < " + bound + " {\n" + buffer + " = " + item + "\n"
-    var saved = body
-    var i = body
+    advance = consumer.yes[len(consumer.yes) - 1]
+    var projected_expression = word(file, index)
+    var projected_binding = ""
+    if not cache_named(projected, index) {
+        set projected_expression = cache_prefix(file) + "row"
+        set projected_binding = projected_expression + " = " + gs_span(file, addition.args[0].after + 1, projected.after) + "\n"
+    }
+    buffer = word(file, items.target)
+    position = word(file, reader)
+    var read = false
+    var keep_index = false
+    var body = ""
+    var start = consumer.yes[0].start
+    var i = start
     while i < d.end {
-        s = word(file, i)
-        if s == writer.name or i < increment and s == "set" and word(file, i + 1) == reader {
+        token = word(file, i)
+        if token == word(file, index) or i < advance.start and token == "set" and word(file, i + 1) == position {
             return ""
         }
-        if s == buffer {
-            if i >= increment or word(file, i - 1) == "." or not fusion_match(file, i + 1, ["[", reader, "]"]) {
+        if token == buffer {
+            if i >= advance.start or word(file, i - 1) == "." or not fusion_match(file, i + 1, ["[", position, "]"]) {
                 return ""
             }
-            set code = code + gs_span(file, saved, i + 1) + " "
+            set body = body + gs_span(file, start, i) + " " + projected_expression + " "
+            set read = true
             set i = i + 4
-            set saved = i
+            set start = i
         } else {
+            if token == position and (i < advance.start or i >= advance.value.after) {
+                set keep_index = true
+            }
             set i = i + 1
         }
     }
-    if saved == body {
+    if not read {
         return ""
     }
-    return gs_trim(fmt_native_source(code + gs_span(file, saved, d.end)))
+    var code = gs_span(file, d.start, d.body + 1) + "\n" + gs_span(file, writer.start, writer.value.after) + "\n"
+    set i = 3
+    while i < at {
+        if i != declaration or keep_index {
+            set code = code + gs_span(file, lines[i].start, lines[i].value.after) + "\n"
+        }
+        set i = i + 1
+    }
+    set code = code + gs_span(file, loop.start, push_row.start) + "\n" + projected_binding + body + gs_span(file, start, advance.start) + "\n"
+    if keep_index {
+        set code = code + gs_span(file, advance.start, advance.value.after) + "\n"
+    }
+    set code = code + gs_span(file, addition.after, lines[3].start) + "\n" + gs_span(file, advance.value.after + 1, d.end)
+    return gs_trim(fmt_native_source(code))
 }

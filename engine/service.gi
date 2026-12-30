@@ -26,12 +26,10 @@ fn gs_start(unit: Unit, args: GsArgs) -> GsOutput {
 
 fn gs_report(unit: Unit, args: GsArgs) -> GsOutput {
     formatted = fmt_source(unit.file.source) == unit.file.source
-    var mode = "initialization"
-    var result = GsOutput(0, "")
     if not gs_event_scope(unit, args) {
-        set mode = "verification"
-        set result = gs_verify(unit, args)
-    } else if gs_event_options(args) or len(gs_names(unit, "step")) > 0 {
+        return gs_format_report(unit, args, formatted, "verification", gs_verify(unit, args))
+    }
+    if gs_event_options(args) or len(gs_names(unit, "step")) > 0 {
         plans = gs_names(unit, "plan")
         var name = gs_opt(args, "plan")
         if name == "" and len(plans) == 1 {
@@ -39,15 +37,14 @@ fn gs_report(unit: Unit, args: GsArgs) -> GsOutput {
         }
         id = gs_plan_slot(unit, name)
         if not gs_flag(args, "save-failure") and id >= 0 and unit.decls[id].plan.mode != "" and unit.decls[id].plan.mode != "measure" {
-            set mode = "solution"
-            set result = gs_solution(unit, args, true)
-        } else {
-            set mode = "exploration"
-            set result = gs_explore(unit, args)
+            return gs_format_report(unit, args, formatted, "solution", gs_solution(unit, args, true))
         }
-    } else {
-        set result = gs_start(unit, args)
+        return gs_format_report(unit, args, formatted, "exploration", gs_explore(unit, args))
     }
+    return gs_format_report(unit, args, formatted, "initialization", gs_start(unit, args))
+}
+
+fn gs_format_report(unit: Unit, args: GsArgs, formatted: Bool, mode: Text, result: GsOutput) -> GsOutput {
     var status = result.status
     if not formatted and status == 0 {
         set status = 1
@@ -123,7 +120,7 @@ fn gs_commands(unit: Unit, args: GsArgs) -> GsOutput {
 }
 
 fn gs_dispatch(args: GsArgs, profile: Text) -> GsOutput {
-    if profile != "" and not gs_has(["check", "call", "run"], args.action) {
+    if profile != "" and not gs_has(["check", "call", "run", "explain"], args.action) {
         fail("UnsupportedProfile  Use the simulate profile for " + args.action + ".")
     }
     if profile != "" and gs_flag(args, "backend") {
@@ -136,7 +133,12 @@ fn gs_dispatch(args: GsArgs, profile: Text) -> GsOutput {
 }
 
 fn gs_source_command(args: GsArgs, profile: Text, source: Text) -> GsOutput {
-    ctx = gs_filename(args.file, source)
+    if args.action == "explain" {
+        return inf_explain(source, args, gs_opt(args, "entry"))
+    }
+    if args.action == "check" and profile != "bare" and (profile == "native" or inf_is_native(source)) {
+        return gs_check_native(source, args)
+    }
     if profile != "" {
         var entry = ""
         if args.action == "call" {
@@ -169,9 +171,6 @@ fn gs_source_command(args: GsArgs, profile: Text, source: Text) -> GsOutput {
     if args.action == "trace" and gs_native(source) {
         return gs_native_trace(source, args)
     }
-    if args.action == "check" and gs_native(source) {
-        return gs_check_native(source, args)
-    }
     if args.action == "report" and gs_native(source) {
         return app_report(source, args)
     }
@@ -184,15 +183,35 @@ fn gs_source_command(args: GsArgs, profile: Text, source: Text) -> GsOutput {
 
 fn gs_tool() -> Int {
     raw = os_args()
-    if len(raw) == 4 and raw[0] == "@rewrite" {
-        return app_emit_rewrite(raw[1], raw[2], raw[3])
+    if len(raw) >= 1 and raw[0] == "@portable" {
+        return gs_portable(raw)
+    }
+    if (len(raw) == 10 or len(raw) >= 15) and raw[0] == "@size" {
+        return gs_deliver(size_report(raw), raw[7] == "yes")
+    }
+    if len(raw) > 3 and raw[0] == "@baseline" {
+        request = app_arguments(raw, 3)
+        if request.action != "check" or not gs_flag(request, "against") {
+            fail("Arguments  Expected check with a baseline.")
+        }
+        tagged = GsArgs(request.action, request.file, request.extra, append(request.flags, "@baseline-file"), append(request.values, raw[1]), request.json, request.bytecode)
+        var profile = ""
+        if raw[2] == "bare" or raw[2] == "native" {
+            set profile = raw[2]
+        }
+        return gs_deliver(gs_dispatch(tagged, profile), tagged.json)
+    }
+    if len(raw) == 5 and raw[0] == "@rewrite" {
+        return app_emit_rewrite(raw[1], raw[2], raw[3], raw[4])
     }
     if len(raw) == 8 and raw[0] == "@ordinary" {
         return app_try_compile(raw)
     }
     if len(raw) >= 4 and raw[0] == "@unit" {
         args = app_arguments(raw, 2)
-        return gs_deliver(gs_source_command(args, "", os_read(raw[1])), args.json)
+        source = os_read(raw[1])
+        context = gs_filename(args.file, source)
+        return gs_deliver(gs_source_command(args, "", source), args.json)
     }
     if len(raw) > 2 and raw[0] == "@evidence" {
         return app_evidence(raw, false)
@@ -202,6 +221,9 @@ fn gs_tool() -> Int {
     }
     if len(raw) > 2 and raw[0] == "@prepare" {
         return app_prepare(raw)
+    }
+    if len(raw) == 2 and raw[0] == "@refine" {
+        return app_refine(raw[1])
     }
     if len(raw) > 2 and raw[0] == "@collect" {
         return app_collect(raw)

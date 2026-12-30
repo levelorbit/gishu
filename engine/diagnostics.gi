@@ -2,7 +2,35 @@ fn gs_filename(file: Text, source: Text) -> Int {
     return os_context("@cli:" + text(byte_count(file)) + "|" + file + source)
 }
 
+fn gs_source_part(file: Text, start: Int, end: Int) -> Text {
+    return "[" + j_quote(file) + "," + text(start) + "," + text(end) + "]"
+}
+
+fn gs_source_context(names: Text, source: Text) -> Int {
+    return os_context("@cli:+" + text(byte_count(names)) + "|" + names + source)
+}
+
+fn gs_context_parts(header: Text) -> List<Text> {
+    if not gs_starts(header, "@cli:+") {
+        return []
+    }
+    sep = gs_find(header, "|")
+    return j_array(slice(header, sep + 1, sep + 1 + j_num(slice(header, 6, sep))))
+}
+
+fn gs_source_parts(file: Text, source: Text) -> List<Text> {
+    parts = gs_context_parts(os_current())
+    if len(parts) == 0 or file != j_str(j_array(parts[0])[0]) or byte_count(source) != j_num(j_array(parts[len(parts) - 1])[2]) {
+        return []
+    }
+    return parts
+}
+
 fn gs_context_file(header: Text) -> Text {
+    parts = gs_context_parts(header)
+    if len(parts) > 0 {
+        return j_str(j_array(parts[0])[0])
+    }
     sep = gs_find(header, "|")
     if sep < 5 {
         return ""
@@ -15,14 +43,40 @@ fn gs_context_source(header: Text) -> Text {
     if sep < 5 {
         return ""
     }
-    return slice(header, sep + 1 + j_num(slice(header, 5, sep)), byte_count(header))
+    var start = 5
+    if gs_starts(header, "@cli:+") {
+        set start = 6
+    }
+    return slice(header, sep + 1 + j_num(slice(header, start, sep)), byte_count(header))
+}
+
+record GsSourceSite {
+    file: Text,
+    source: Text,
+    offset: Int
+}
+
+fn gs_source_site(file: Text, source: Text, offset: Int) -> GsSourceSite {
+    parts = gs_source_parts(file, source)
+    var i = 0
+    while i < len(parts) {
+        unit = j_array(parts[i])
+        start = j_num(unit[1])
+        end = j_num(unit[2])
+        if offset >= start and offset <= end {
+            return GsSourceSite(j_str(unit[0]), slice(source, start, end), offset - start)
+        }
+        set i = i + 1
+    }
+    return GsSourceSite(file, source, offset)
 }
 
 fn gs_location(file: Text, source: Text, offset: Int) -> Text {
     if offset < 0 or offset > byte_count(source) {
         return "in-memory scenario"
     }
-    return file + ":" + gs_trim(location(source, offset))
+    site = gs_source_site(file, source, offset)
+    return site.file + ":" + gs_trim(location(site.source, site.offset))
 }
 
 fn gs_excerpt(source: Text, offset: Int, limit: Int) -> Text {
@@ -104,7 +158,8 @@ fn gs_explain(file: Text, source: Text, problem: Text) -> Text {
     span = j_get(problem, "span")
     if span != "" and span != "null" {
         offset = j_num(j_get(span, "start"))
-        set out = out + "\n  --> " + gs_location(file, source, offset) + gs_excerpt(source, offset, j_num(j_get(span, "end")))
+        origin = gs_source_site(file, source, offset)
+        set out = out + "\n  --> " + gs_location(file, source, offset) + gs_excerpt(origin.source, origin.offset, origin.offset + j_num(j_get(span, "end")) - offset)
     }
     notes = j_array(j_get(problem, "notes"))
     var i = 0
@@ -117,6 +172,10 @@ fn gs_explain(file: Text, source: Text, problem: Text) -> Text {
         set i = i + 1
     }
     return out
+}
+
+fn gs_unit_problem(unit: Unit, issue: Issue, json: Bool) -> GsOutput {
+    return gs_problem(gs_context_file(os_current()), unit.file.source, gs_issue(unit.file, issue), json)
 }
 
 fn gs_problem(file: Text, source: Text, raw: Text, json: Bool) -> GsOutput {

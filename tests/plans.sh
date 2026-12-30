@@ -11,6 +11,9 @@ search_result() {
     passed
 }
 
+printf 'scenario demo { expect true }\n' >"$sandbox/scenario.gi"
+reject 'ReferenceFeature  The native planner does not accept scenarios.' ./hellfire solve "$sandbox/scenario.gi" --show-source
+
 puzzle=examples/cube.gi
 moves='rotate(5) → rotate(2) → rotate(1) → rotate(4) → rotate(0) → rotate(3) → rotate(1)'
 search_result 0 "$moves" "$puzzle" --plan solve --algorithm bfs --prove

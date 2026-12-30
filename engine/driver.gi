@@ -19,7 +19,7 @@ fn gs_scenario(unit: Unit, args: GsArgs) -> Text {
         fail("NoScenarios  No scenario is declared. Supply a driver call using --call or --driver.")
     }
     if len(scenarios) != 1 {
-        fail("ScenarioRequired  Choose a scenario with --scenario. Available names are " + gs_join(scenarios, ", ") + ".")
+        fail("ScenarioRequired  Choose a scenario with --scenario. Available names are " + text_join(scenarios, ", ") + ".")
     }
     return scenarios[0]
 }

@@ -261,3 +261,23 @@ Lmove_done:
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #32
     ret
+
+// Reuse still serves a logical allocation request. The caller keeps x10.
+.globl _gi_arena_reused
+_gi_arena_reused:
+    arena_address x8
+    ldr x13, [x8, #32]
+    cbz x13, 1f
+    arena_record x1, 0
+1:
+    ret
+
+// Never hold a slot from an active arena past its last ordinary release.
+.globl _gi_arena_cacheable
+_gi_arena_cacheable:
+    arena_address x8
+    ldr x8, [x8]
+    sub x8, x0, x8
+    cmp x8, #Larena_size
+    cset x1, hs
+    ret

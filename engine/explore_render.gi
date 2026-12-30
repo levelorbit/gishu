@@ -51,7 +51,7 @@ fn ex_describe_events(unit: Unit, settings: ExSettings, solving: Bool) -> Text {
                 set j = j + 1
             }
         }
-        set out = out + "\n  event " + rule.name + "(" + gs_join(args, ", ") + ")"
+        set out = out + "\n  event " + rule.name + "(" + text_join(args, ", ") + ")"
         if rule.condition.tag != "" {
             set out = out + " when " + ex_source(unit, rule.condition)
         }
@@ -62,16 +62,16 @@ fn ex_describe_events(unit: Unit, settings: ExSettings, solving: Bool) -> Text {
         set i = i + 1
     }
     if len(settings.omitted_steps) > 0 {
-        set out = out + "\nExcluded steps   " + gs_join(settings.omitted_steps, ", ")
+        set out = out + "\nExcluded steps   " + text_join(settings.omitted_steps, ", ")
     }
     if solving {
         if len(settings.checks) > 0 {
-            set out = out + "\nInvariants   " + gs_join(settings.checks, ", ")
+            set out = out + "\nInvariants   " + text_join(settings.checks, ", ")
         } else {
             set out = out + "\nChecks   execution faults only"
         }
     } else if len(settings.checks) > 0 {
-        set out = out + "\nChecks   execution faults and " + gs_join(settings.checks, ", ")
+        set out = out + "\nChecks   execution faults and " + text_join(settings.checks, ", ")
     } else {
         set out = out + "\nChecks   execution faults only"
     }
@@ -86,7 +86,7 @@ fn ex_describe_events(unit: Unit, settings: ExSettings, solving: Bool) -> Text {
         set i = i + 1
     }
     if len(settings.options.required) != 0 {
-        set out = out + "\nRequired models   " + gs_join(settings.options.required, ", ")
+        set out = out + "\nRequired models   " + text_join(settings.options.required, ", ")
     }
     if sampled and not solving {
         set out = out + "\nGenerator   " + ex_generation(settings.options)
@@ -163,7 +163,7 @@ fn ex_describe(unit: Unit, result: Exploration, file: Text) -> Text {
             if file != "" {
                 set out = out + file + ":"
             }
-            set out = out + location(unit.file.source, unit.file.tokens[group.diagnostic.start].offset)
+            set out = out + location(unit.file.source, token_start(unit.file, group.diagnostic.start))
         }
         set out = out + "  " + ex_count(group.histories, "failing path")
         set i = i + 1

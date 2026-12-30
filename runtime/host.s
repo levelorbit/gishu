@@ -21,12 +21,13 @@ _gi_text_int:
     stp x29, x30, [sp, #-48]!
     mov x29, sp
     add x1, sp, #48
-    bl host_integer_bytes
+    bl _gi_decimal_bytes
     bl _gi_string
     ldp x29, x30, [sp], #48
     ret
 
-host_integer_bytes:
+.globl _gi_decimal_bytes
+_gi_decimal_bytes:
     mov x8, x1
     mov x9, #10
     cmp x0, #0
@@ -46,18 +47,23 @@ host_integer_bytes:
     mov x0, x8
     ret
 
+.section __TEXT,__const
+.p2align 3
+host_bool_text:
+    .quad -1, 0, 5, 5
+    .ascii "false"
+    .p2align 3
+    .quad -1, 0, 4, 4
+    .ascii "true"
+.text
 .globl _gi_text_bool
 _gi_text_bool:
-    cbz x0, 1f
-    adrp x0, Ltrue@PAGE
-    add x0, x0, Ltrue@PAGEOFF
-    mov x1, #4
-    b _gi_string
-1:
-    adrp x0, Lfalse@PAGE
-    add x0, x0, Lfalse@PAGEOFF
-    mov x1, #5
-    b _gi_string
+    adrp x8, host_bool_text@PAGE
+    add x8, x8, host_bool_text@PAGEOFF
+    add x9, x8, #40
+    cmp x0, #0
+    csel x0, x8, x9, eq
+    ret
 
 .globl _gi_arg_int
 _gi_arg_int:
@@ -287,7 +293,7 @@ _gi_print_int:
     mov w8, #10
     strb w8, [sp, #47]
     add x1, sp, #47
-    bl host_integer_bytes
+    bl _gi_decimal_bytes
     add x2, x1, #1
     mov x1, x0
     mov w0, #1
@@ -399,6 +405,9 @@ _gi_divide_zero:
 .globl _gi_utf8_boundary
 _gi_utf8_boundary:
     diagnostic msg_boundary, "Utf8Boundary"
+.globl _gi_unicode_error
+_gi_unicode_error:
+    diagnostic msg_unicode, "UnicodeError"
 .globl _gi_memory
 _gi_memory:
     diagnostic msg_memory, "OutOfMemory"

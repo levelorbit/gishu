@@ -27,7 +27,8 @@ fn app_parts(file: File) -> AppParts {
     var rules: List<Decl> = []
     var model = false
     var found = false
-    var kept: List<Token> = []
+    var kept: List<Text> = []
+    var offsets: List<Int> = []
     var first = 0
     while i + 1 < len(file.tokens) {
         key = word(file, i)
@@ -35,6 +36,7 @@ fn app_parts(file: File) -> AppParts {
             rule = syn_plan(file, i, syn_name(file, i + 1))
             while first < i {
                 set kept = append(kept, file.tokens[first])
+                set offsets = append(offsets, token_start(file, first))
                 set first = first + 1
             }
             set rules = append(rules, rule)
@@ -47,7 +49,7 @@ fn app_parts(file: File) -> AppParts {
                 set level = level - 1
             } else if level == 0 and (key == "fn" or key == "record") {
                 set found = true
-            } else if level == 0 and (key == "step" or key == "state" or key == "scenario" or key == "simulate" or key == "invariant" or key == "=" or key == ":=") {
+            } else if level == 0 and gs_model_start(file, i) {
                 set model = true
             }
             set i = i + 1
@@ -58,13 +60,17 @@ fn app_parts(file: File) -> AppParts {
     }
     while first < len(file.tokens) {
         set kept = append(kept, file.tokens[first])
+        set offsets = append(offsets, token_start(file, first))
         set first = first + 1
     }
-    return AppParts(File(file.source, kept), rules, false)
+    return AppParts(File(file.source, kept, offsets), rules, false)
 }
 
 fn app_check(file: File, parts: AppParts) -> AppUnit {
-    program = analyze(parts.file)
+    return app_validate(file, parts, analyze(parts.file))
+}
+
+fn app_validate(file: File, parts: AppParts, program: Program) -> AppUnit {
     var i = 0
     while i < len(parts.rules) {
         d = parts.rules[i]
@@ -96,7 +102,7 @@ fn app_plan(unit: Unit, args: GsArgs) -> Decl {
         if gs_flag(args, "plan") {
             fail("UnknownPlan  No optimization named '" + gs_opt(args, "plan") + "'.")
         }
-        fail("PlanRequired  Choose an optimization with --plan. Available names are " + gs_join(gs_names(unit, "plan"), ", ") + ".")
+        fail("PlanRequired  Choose an optimization with --plan. Available names are " + text_join(gs_names(unit, "plan"), ", ") + ".")
     }
     return unit.decls[slot]
 }
@@ -115,11 +121,20 @@ fn app_source(args: GsArgs) -> Text {
     reading = gs_filename(args.file, "")
     var source = os_read(args.file)
     libraries = gs_many(args, "with")
+    if len(libraries) == 0 {
+        plain = gs_filename(args.file, source)
+        return source
+    }
+    var units = [gs_source_part(args.file, 0, byte_count(source))]
     var i = 0
     while i < len(libraries) {
+        library = gs_filename(libraries[i], "")
+        start = byte_count(source) + 1
         set source = source + "\n" + os_read(libraries[i])
+        set units = append(units, gs_source_part(libraries[i], start, byte_count(source)))
         set i = i + 1
     }
+    combined = gs_source_context(j_join(units), source)
     return source
 }
 
@@ -139,7 +154,7 @@ fn app_format(file: File, parts: AppParts) -> Text {
     if first < len(file.tokens) - 1 {
         set sections = append(sections, gs_trim(fmt_native_source(gs_span(file, first, len(file.tokens) - 1))))
     }
-    return gs_join(sections, "\n\n") + "\n"
+    return text_join(sections, "\n\n") + "\n"
 }
 
 fn app_report(source: Text, args: GsArgs) -> GsOutput {
@@ -164,17 +179,25 @@ fn app_try_compile(raw: List<Text>) -> Int {
     if parts.model or len(parts.rules) == 0 and raw[5] == "" {
         return 4
     }
-    checked = app_check(file, parts)
+    checked = app_validate(file, parts, analyze_file(parts.file, raw[3] == "library"))
     if raw[6] == "yes" and native_lookup(checked.program, raw[2]) < 0 {
         return gs_deliver(app_report(source, GsArgs("report", raw[7], [], [], [], false, false)), false)
     }
     var assembly = ""
-    if raw[3] == "bare" {
+    if raw[3] == "library" {
+        set assembly = native_library(checked.program, raw[2])
+    } else if raw[3] == "bare" {
         set assembly = bare_assembly(checked.program, raw[2])
     } else {
         set assembly = reg_assembly(checked.program, raw[2], raw[5])
     }
-    if not os_save(raw[4], assembly, false) {
+    if raw[5] == "reuse" {
+        set assembly = app_record_reuse(checked.program, raw[2], assembly)
+        if assembly == "" {
+            fail("NoTransformation  Reuse needs a loop, private record constructors and a nonrecursive entry with at most eight parameters.")
+        }
+    }
+    if not os_save(raw[4], assembly + "\n", false) {
         fail("FileError  Cannot save the compiled application.")
     }
     return 0

@@ -1,8 +1,7 @@
 fn om_variant(unit: Unit, d: Decl) -> Unit {
     file = unit.file
-    start = file.tokens[d.start].offset
-    last = file.tokens[d.after - 1]
-    end = last.offset + byte_count(last.spelling)
+    start = token_start(file, d.start)
+    end = gs_token_end(file, d.after)
     source = file.source
     var masked = slice(source, 0, start)
     var i = start
@@ -28,19 +27,15 @@ fn om_options(opts: Options) -> Options {
     return Options(opts.plan, opts.horizon, opts.budget, opts.max_frontier, opts.seed, opts.max_text, opts.max_list, opts.models, opts.required, om_limits(opts.limits))
 }
 
-fn om_problem(unit: Unit, issue: Issue, json: Bool) -> GsOutput {
-    return gs_problem(gs_context_file(os_current()), unit.file.source, gs_issue(unit.file, issue), json)
-}
-
 fn om_run(unit: Unit, name: Text, scenarios: List<Text>, opts: Options, json: Bool, events: Bool) -> GsOutput {
     slot = gs_lookup(unit, name)
     if slot < 0 {
-        return om_problem(unit, ev_driver_error("UnknownInvariant", "No invariant named `" + name + "`."), json)
+        return gs_unit_problem(unit, ev_driver_error("UnknownInvariant", "No invariant named `" + name + "`."), json)
     }
     removed = unit.decls[slot]
     if removed.tag != "invariant" {
-        message = "Cannot remove " + ev_label(removed.tag) + " `" + name + "`. Choose an invariant."
-        return om_problem(unit, Issue("Driver", "NotAnInvariant", message, removed.position, removed.position + 1, []), json)
+        message = "Cannot remove " + check_label(removed.tag) + " `" + name + "`. Choose an invariant."
+        return gs_unit_problem(unit, Issue("Driver", "NotAnInvariant", message, removed.position, removed.position + 1, []), json)
     }
     if events {
         return om_events(unit, removed, opts, json)
@@ -50,7 +45,7 @@ fn om_run(unit: Unit, name: Text, scenarios: List<Text>, opts: Options, json: Bo
         set i = i + 1
     }
     if i == len(unit.decls) {
-        return om_problem(unit, ev_driver_error("NoScenarios", "Comparison requires at least one scenario."), json)
+        return gs_unit_problem(unit, ev_driver_error("NoScenarios", "Comparison requires at least one scenario."), json)
     }
     return om_scenarios(unit, removed, scenarios, opts.limits, json)
 }
@@ -115,7 +110,7 @@ fn om_outcome(unit: Unit, label: Text, path: Path, changed: Int) -> Text {
         }
         set i = i + 1
     }
-    return out + "\n    outputs   [" + gs_join(outputs, ", ") + "]"
+    return out + "\n    outputs   [" + text_join(outputs, ", ") + "]"
 }
 
 fn om_difference(unit: Unit, variant: Unit, removed: Text, scenario_name: Text, before: Path, after: Path, json: Bool) -> Text {
@@ -232,12 +227,12 @@ fn om_scenarios(unit: Unit, removed: Decl, names: List<Text>, limits: Limits, js
     variant = om_variant(unit, removed)
     modified = vr_verify(variant, names, om_limits(limits))
     if modified.error.code != "" {
-        return om_problem(variant, modified.error, json)
+        return gs_unit_problem(variant, modified.error, json)
     }
     counts = vr_observe(unit, names, om_limits(limits), modified, removed.name)
     original = counts.report
     if original.error.code != "" {
-        return om_problem(unit, original.error, json)
+        return gs_unit_problem(unit, original.error, json)
     }
     complete = original.complete and modified.complete
     var status = "INCOMPLETE"
@@ -266,7 +261,7 @@ fn om_scenarios(unit: Unit, removed: Decl, names: List<Text>, limits: Limits, js
         set selected = append(selected, original.scenarios[i].name)
         set i = i + 1
     }
-    set out = out + "\nScenarios   " + gs_join(selected, ", ")
+    set out = out + "\nScenarios   " + text_join(selected, ", ")
     if initial != "" {
         set out = out + initial + "\nNo scenario path could be compared."
     } else {

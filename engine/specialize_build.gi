@@ -43,7 +43,7 @@ fn sp_literals(unit: Unit, scene: Decl) -> List<Text> {
         if d.position == scene.position or reachable[i].height > 0 {
             var j = d.start
             while j < d.after {
-                raw = unit.file.tokens[j].spelling
+                raw = unit.file.tokens[j]
                 if gs_starts(raw, "\"") {
                     literal = syn_decode(raw)
                     if not gs_has(values, literal) {
@@ -70,12 +70,11 @@ fn sp_prepare(folder: Text, unit: Unit, args: GsArgs) -> Int {
     source = fmt_native_source(generated)
     program = analyze(scan(source))
     runner = app_entry(program, "sp_run")
-    base = compile_native(program, "!")
+    bodies = native_bodies(program, [], true, false)
     original = app_save(folder + "/original.gi", unit.file.source)
-    entry = app_save(folder + "/entry", runner.name)
     stored = app_save(folder + "/generated.gi", source)
-    variant = app_variant(folder, runner, base + entry_code(program, "main"), "specialized", 0, gs_id(source))
-    checker = app_save(folder + "/0.batch.s", base + entry_code(program, "batch"))
+    variant = app_variant(folder, runner, native_assemble(program, "main", bodies), "specialized", 0, gs_id(source))
+    checker = app_save(folder + "/0.batch.s", native_assemble(program, "batch", bodies))
     ready = app_save(folder + "/count", "1")
     return 0
 }

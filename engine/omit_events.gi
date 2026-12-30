@@ -56,13 +56,13 @@ fn om_events(unit: Unit, removed: Decl, opts: Options, json: Bool) -> GsOutput {
     baseline = ex_search(unit, om_options(opts), ExWatch(false, json, removed.position, removed.value.start))
     original = baseline.report
     if original.error.code != "" {
-        return om_problem(unit, original.error, json)
+        return gs_unit_problem(unit, original.error, json)
     }
     affected = baseline.affected
     variant = om_variant(unit, removed)
     modified = ex_gather(variant, om_options(opts), false, json).report
     if modified.error.code != "" {
-        return om_problem(variant, modified.error, json)
+        return gs_unit_problem(variant, modified.error, json)
     }
     complete = original.complete and modified.complete
     var status = "INCOMPLETE"

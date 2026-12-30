@@ -94,7 +94,7 @@ fn ev_call(unit: Unit, call: Call) -> EvResult {
     }
     d = unit.decls[slot]
     if d.tag != "fn" {
-        message = ev_label(d.tag) + " `" + d.name + "` is not a function"
+        message = check_label(d.tag) + " `" + d.name + "` is not a function"
         return EvResult(ev_none(), [], Issue("Driver", "NotAFunction", message, d.position, d.position + 1, []))
     }
     issue = ev_check_args(unit, d, call.args)

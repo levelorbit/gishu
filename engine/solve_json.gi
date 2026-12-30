@@ -9,8 +9,8 @@ fn sol_query_json(query: PlanSpec, goal: Text, score: Text, hint: Text, clauses:
     } else if objective == "shortest" {
         set objective = "minimize_steps"
     }
-    var out = "{\"goal\":" + ex_optional(goal) + ",\"objective\":" + j_quote(objective)
-    set out = out + ",\"expression\":" + ex_optional(score) + ",\"heuristic\":" + ex_optional(hint)
+    var out = "{\"goal\":" + gs_optional(goal) + ",\"objective\":" + j_quote(objective)
+    set out = out + ",\"expression\":" + gs_optional(score) + ",\"heuristic\":" + gs_optional(hint)
     if query.mode == "pareto" or query.mode == "measure" {
         set out = out + ",\"clauses\":" + j_join(clauses)
     }

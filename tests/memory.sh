@@ -111,7 +111,7 @@ expect_status 0 MEASURED ./hellfire optimize "$packed_source" --inputs 5 --json
 equal 1 /usr/bin/plutil -extract candidates.0.allocations raw -o - "$sandbox/report.json"
 equal 288 /usr/bin/plutil -extract candidates.0.requested_bytes raw -o - "$sandbox/report.json"
 ./hellfire emit "$packed_source" main >"$sandbox/packed.s"
-grep -q 'bl _gi_pack_scalars' "$sandbox/packed.s" || failed "Missed a scalar list literal with 32 values"
+grep -q '^bl _gi_pack_scalars8$' "$sandbox/packed.s" || failed "Missed a scalar list literal with 32 values"
 if grep -q 'bl _gi_append' "$sandbox/packed.s"; then failed "Built a short list one item at a time"; fi
 passed
 sed 's/30,n+31]/30,n+31,n+32]/' "$packed_source" >"$sandbox/longer.gi"

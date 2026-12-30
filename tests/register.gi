@@ -23,7 +23,11 @@ fn qa_reg_arithmetic() -> Bool {
     guarded = reg_assembly(program, "!", "register")
     library = qa_reg_require(native_has(guarded, "b _gi_stack") and not native_has(guarded, ".globl _main\n") and not native_has(leaf, "b _gi_stack"), "guarded library ABI")
     hosted = reg_assembly(program, "main", "register")
-    return qa_reg_require(native_has(hosted, entry_code(program, "main")) and native_has(hosted, "b _gi_stack") and byte_count(hosted) < byte_count(original), "host ABI or stack guard")
+    d = program.definitions[0]
+    stack = native_body(program, d, d.fields, true).code
+    default_code = compile_native(program, "")
+    size = qa_reg_require(len(arm_layout(default_code).lines) <= len(arm_layout(leaf).lines) and len(arm_layout(leaf).lines) < len(arm_layout(stack).lines), "register allocation must reduce instruction count")
+    return qa_reg_require(native_has(hosted, entry_code(program, "main")) and native_has(hosted, "b _gi_stack") and native_has(original, "b _gi_stack"), "host ABI or stack guard")
 }
 
 fn qa_reg_calls() -> Bool {
@@ -32,10 +36,13 @@ fn qa_reg_calls() -> Bool {
     program = analyze(scan(helpers + entry))
     plain = reg_assembly(program, "", "register")
     expanded = reg_assembly(program, "", "inline")
-    calls = qa_reg_require(native_has(plain, "\nbl _g_safe") and not native_has(expanded, "\nbl _g_safe") and not native_has(expanded, "[sp"), "only the inline variant should remove helper calls")
+    automatic = compile_native(program, "")
+    calls = qa_reg_require(not native_has(automatic, "\nbl _g_safe") and not native_has(plain, "\nbl _g_safe") and not native_has(expanded, "\nbl _g_safe") and not native_has(expanded, "[sp") and not native_has(automatic, "[sp"), "small helpers should inline without stack traffic")
     lazy = qa_reg_require(native_has(expanded, "cbz x10, Lreg_") and native_has(expanded, "cbnz x10, Lreg_") and native_has(expanded, "b _gi_divide_zero"), "preserve short-circuit evaluation")
     unused = analyze(scan("fn first(a: Int, b: Int) -> Int { return a } fn main(x: Int) -> Int { return first(x * x, 7 / x) }"))
     strict = reg_assembly(unused, "", "inline")
+    checked = compile_native(unused, "")
+    eager = qa_reg_require(not native_has(checked, "\nbl _g_first") and native_has(checked, "smulh x9") and native_has(checked, "b _gi_divide_zero"), "default inlining must preserve strict arguments")
     return qa_reg_require(not native_has(strict, "\nbl _g_first") and native_has(strict, "smulh x9") and native_has(strict, "b _gi_divide_zero"), "unused arguments must still be evaluated")
 }
 

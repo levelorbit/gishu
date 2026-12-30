@@ -47,7 +47,7 @@ fn pr_prepare(unit: Unit, name: Text, args: List<Text>) -> PrSource {
     }
     d = unit.decls[slot]
     if d.tag != "fn" {
-        message = "`" + name + "` is a " + ev_label(d.tag) + "."
+        message = "`" + name + "` is a " + check_label(d.tag) + "."
         return PrSource("", "", Issue("Driver", "NotAFunction", message, d.position, d.position + 1, []))
     }
     var keys: List<Text> = []
@@ -122,7 +122,7 @@ fn pr_prepare(unit: Unit, name: Text, args: List<Text>) -> PrSource {
     if unknown >= 0 {
         return pr_invalid("Unknown parameter `" + keys[unknown] + "` for " + name + ".")
     }
-    set source = source + "    " + result_name + " = " + name + "(" + gs_join(actual, ", ") + ")\n}\n"
+    set source = source + "    " + result_name + " = " + name + "(" + text_join(actual, ", ") + ")\n}\n"
     return PrSource(source, scenario_name, gs_no_issue())
 }
 
@@ -150,7 +150,7 @@ fn pr_run(unit: Unit, name: Text, args: List<Text>, limits: Limits, save: Text, 
     if json {
         return GsOutput(status, pr_json(unit, name, args, checked, parameter, subset))
     }
-    var out = "Function " + name + "(" + gs_join(args, ", ") + ")\n" + vr_render_file(checked, report, filename)
+    var out = "Function " + name + "(" + text_join(args, ", ") + ")\n" + vr_render_file(checked, report, filename)
     var i = 0
     while i < len(subset.intervals) {
         interval = subset.intervals[i]

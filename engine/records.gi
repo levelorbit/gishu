@@ -49,7 +49,7 @@ fn gs_locals(unit: Unit, path: Path, scenario_name: Text) -> Text {
         }
         set k = k + 1
     }
-    return "{" + gs_join(parts, ",") + "}"
+    return "{" + text_join(parts, ",") + "}"
 }
 
 fn gs_reads(unit: Unit, values: List<EvRead>) -> Text {

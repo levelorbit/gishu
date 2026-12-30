@@ -10,7 +10,9 @@ _gi_count_start:
     stp x4, x5, [sp, #48]
     stp x6, x7, [sp, #64]
     bl _g_os_meter_start
-    cbz x0, Lcount_failed
+    cbnz x0, 1f
+    b meter_failed
+1:
     ldp x0, x1, [sp, #16]
     ldp x2, x3, [sp, #32]
     ldp x4, x5, [sp, #48]
@@ -24,7 +26,9 @@ _gi_count_stop:
     mov x29, sp
     str x0, [sp, #16]
     bl _g_os_meter_stop
-    tbnz x0, #63, Lcount_failed
+    tbz x0, #63, 1f
+    b meter_failed
+1:
     bl _gi_print_int
     bl _g_os_meter_bytes
     bl _gi_print_int
@@ -35,7 +39,7 @@ _gi_count_stop:
     ldr x0, [sp, #16]
     ldp x29, x30, [sp], #32
     ret
-Lcount_failed:
+meter_failed:
     mov w0, #1
     bl _exit
     brk #0

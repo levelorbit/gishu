@@ -74,7 +74,7 @@ fn sp_fields(unit: Unit, world: World, tag: Text) -> Text {
         }
         set i = i + 1
     }
-    return "{" + gs_join(fields, ",") + "}"
+    return "{" + text_join(fields, ",") + "}"
 }
 
 fn sp_reference(unit: Unit, scene: Decl, inputs: List<Int>, path: Path) -> Text {
@@ -132,7 +132,7 @@ fn sp_review(folder: Text, unit: Unit, request: SpRequest, limits: Limits) -> Sp
         if run.status < 0 {
             return SpAudit(count, [], "", run.diagnostic_text)
         }
-        if run.status != 0 or run.diagnostic_text != "" or run.output != gs_join(expected, "\n") + "\n" {
+        if run.status != 0 or run.diagnostic_text != "" or run.output != text_join(expected, "\n") + "\n" {
             var witness = first
             var i = 0
             while i < batch {

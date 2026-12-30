@@ -107,16 +107,15 @@ fn gs_shrink(unit: Unit, args: GsArgs, trace: Text, run: GsRun) -> GsOutput {
     }
     plan = gs_opt(args, "plan")
     search = j_get(trace, "search")
-    var settings = ex_failed_settings(gs_defaults(), gs_no_issue())
-    var inputs: List<ExInput> = []
     if search != "" and search != "null" {
         frozen = j_get(search, "settings")
         if plan != "" and plan != j_str(j_get(frozen, "plan")) {
             fail("PlanMismatch  The trace must be reduced under its original plan.")
         }
-        set settings = gs_frozen_settings(unit, frozen, j_get(search, "goal"))
-        set inputs = ex_inputs(j_get(search, "inputs"))
+        settings = gs_frozen_settings(unit, frozen, j_get(search, "goal"))
+        return gs_reduce_history(unit, args, settings, ex_inputs(j_get(search, "inputs")))
     } else if run.name == "" {
+        var inputs: List<ExInput> = []
         frames = gs_active(run).frames
         var i = 0
         while i < len(frames) {
@@ -131,10 +130,12 @@ fn gs_shrink(unit: Unit, args: GsArgs, trace: Text, run: GsRun) -> GsOutput {
         }
         base = gs_defaults()
         opts = Options(plan, horizon, base.budget, base.max_frontier, base.seed, base.max_text, base.max_list, base.models, base.required, base.limits)
-        set settings = ex_settings(unit, opts)
-    } else {
-        fail("UnsupportedHistory  Shrink a failing exploration trace or a single driver history. Scenario checks and forks cannot be dropped.")
+        return gs_reduce_history(unit, args, ex_settings(unit, opts), inputs)
     }
+    fail("UnsupportedHistory  Shrink a failing exploration trace or a single driver history. Scenario checks and forks cannot be dropped.")
+}
+
+fn gs_reduce_history(unit: Unit, args: GsArgs, settings: ExSettings, inputs: List<ExInput>) -> GsOutput {
     if settings.error.code != "" {
         fail(gs_fault(unit.file, settings.error))
     }

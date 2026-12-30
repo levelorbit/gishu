@@ -1,5 +1,5 @@
 fn gs_version() -> Text {
-    return "0.5.1-unstable"
+    return "0.6.0-unstable"
 }
 
 fn gs_id(source: Text) -> Text {
@@ -25,6 +25,17 @@ fn gs_limit(limits: Limits, attempts: Int, paths: Int) -> Text {
     return ""
 }
 
+fn gs_model_start(file: File, i: Int) -> Bool {
+    token = word(file, i)
+    if token == "=" or token == ":=" {
+        return true
+    }
+    if token != "state" and token != "scenario" and token != "step" and token != "simulate" and token != "invariant" {
+        return false
+    }
+    return word(file, i + 1) != ":" and (i == 0 or word(file, i - 1) != "fn")
+}
+
 fn gs_native(source: Text) -> Bool {
     file = syn_scan(source, true)
     var i = 0
@@ -41,7 +52,7 @@ fn gs_native(source: Text) -> Bool {
     while i + 1 < len(file.tokens) {
         token = word(file, i)
         following = word(file, i + 1)
-        if token == "state" or token == "scenario" or token == "step" or token == "simulate" or token == ":=" or token == "invariant" or braces == 0 and token == "=" {
+        if braces == 0 and gs_model_start(file, i) {
             return false
         }
         if token == "{" {
@@ -123,8 +134,7 @@ fn gs_span_json(file: File, start: Int, after: Int) -> Text {
     if start < 0 or start >= len(file.tokens) or after <= start or after > len(file.tokens) {
         return "null"
     }
-    last = file.tokens[after - 1]
-    return "{\"start\":" + text(file.tokens[start].offset) + ",\"end\":" + text(last.offset + byte_count(last.spelling)) + "}"
+    return "{\"start\":" + text(token_start(file, start)) + ",\"end\":" + text(gs_token_end(file, after)) + "}"
 }
 
 fn gs_issue(file: File, problem: Issue) -> Text {

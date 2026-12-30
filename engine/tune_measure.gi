@@ -187,7 +187,7 @@ fn tu_candidate(index: Int, size: Int, workload: TuWorkload, equivalent: Bool, c
     var reason = samples.reason
     if n == 1000 {
         set stats = gs_stats(samples.raw)
-        set mean = sum_ns / n
+        set mean = app_unit_time(sum_ns, n)
     } else if reason == "" {
         set reason = "The measurement ended early"
     }
@@ -200,7 +200,7 @@ fn tu_candidate(index: Int, size: Int, workload: TuWorkload, equivalent: Bool, c
     if reason == "" and workload.failure.code != "" {
         set reason = "Scenario failed on the timed input"
     }
-    return TuCandidate(tu_backend(index), tu_arena(index), equivalent, reason, checked, samples.pooled, mean, stats.p50, stats.p95, stats.p99, stats.maximum, sum_ns, tu_rate(1, n, sum_ns), tu_rate(workload.attempts, n, sum_ns), tu_rate(1, 1, stats.p50), tu_rate(workload.attempts, 1, stats.p50), samples.peak, size, samples.raw, 1, samples.allocations, samples.requested_bytes, samples.heap_allocations, samples.heap_requested_bytes)
+    return TuCandidate(tu_backend(index), tu_arena(index), equivalent, reason, checked, samples.pooled, mean, stats.p50, stats.p95, stats.p99, stats, stats.maximum, sum_ns, tu_rate(1, n, sum_ns), workload.attempts, tu_rate(workload.attempts, n, sum_ns), tu_rate(1, 1, stats.p50), tu_rate(workload.attempts, 1, stats.p50), samples.peak, size, AppImage(0, 0), samples.raw, 1, samples.allocations, samples.requested_bytes, samples.heap_allocations, samples.heap_requested_bytes)
 }
 
 fn tu_measure_limited(unit: Unit, name: Text, inputs: List<Int>, max_cases: Int, limits: Limits) -> TuReport {

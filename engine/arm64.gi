@@ -220,8 +220,9 @@ fn arm_operands(line: ArmLine) -> List<Text> {
 fn arm_memory(line: ArmLine, p: List<Text>) -> Int {
     rt = arm_reg(line, p[1], false)
     if len(p) == 4 {
-        if p[0] == "str" and p[2] == "[sp" and p[3] == "#-16]!" {
-            return arm_hex("F81F0FE0") + rt
+        if p[0] == "str" and p[2] == "[sp" and gs_ends(p[3], "]!") {
+            distance = arm_imm(line, slice(p[3], 0, byte_count(p[3]) - 2), -256, 255)
+            return arm_hex("F8000FE0") + arm_signed(line, distance, 512) * 4096 + rt
         }
         if p[0] == "ldr" and p[2] == "[sp]" and p[3] == "#16" {
             return arm_hex("F84107E0") + rt
@@ -247,6 +248,51 @@ fn arm_memory(line: ArmLine, p: List<Text>) -> Int {
         return arm_hex("F9000000") + offset / 8 * 1024 + fields
     }
     return arm_hex("F8000000") + arm_signed(line, offset, 512) * 4096 + fields
+}
+
+fn arm_data_load(line: ArmLine, p: List<Text>) -> Int {
+    op = p[0]
+    var scale = 1
+    var shift = 0
+    var target = p[1]
+    if op == "ldrh" or op == "ldrsh" {
+        set scale = 2
+        set shift = 1
+    } else if op == "ldr" and gs_starts(target, "x") {
+        set scale = 8
+        set shift = 3
+    } else if op == "ldr" or op == "ldrsw" {
+        set scale = 4
+        set shift = 2
+    }
+    rn = arm_reg(line, slice(p[2], 1, byte_count(p[2])), true)
+    var fields = shift * 1073741824 + rn * 32
+    if gs_starts(op, "ldrs") {
+        set fields = fields + 4194304
+    } else if shift != 3 {
+        if not gs_starts(target, "w") {
+            fail(arm_error(line, "Expected a 32-bit destination"))
+        }
+        set target = "x" + slice(target, 1, byte_count(target))
+    }
+    set fields = fields + arm_reg(line, target, false)
+    if gs_starts(p[3], "x") {
+        var index = p[3]
+        if len(p) == 5 {
+            if p[4] != "lsl #" + text(shift) + "]" {
+                fail(arm_error(line, "Invalid indexed load shift"))
+            }
+            set fields = fields + 4096
+        } else {
+            set index = slice(index, 0, byte_count(index) - 1)
+        }
+        return arm_hex("38606800") + fields + arm_reg(line, index, false) * 65536
+    }
+    offset = arm_imm(line, slice(p[3], 0, byte_count(p[3]) - 1), 0, 4095 * scale)
+    if offset % scale != 0 {
+        fail(arm_error(line, "Misaligned load offset"))
+    }
+    return arm_hex("39400000") + fields + offset / scale * 1024
 }
 
 fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
@@ -278,16 +324,46 @@ fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
         }
         return arm_hex("B5000000") + fields
     }
-    if line.source == "stp x29, x30, [sp, #-16]!" {
-        return arm_hex("A9BF7BFD")
+    post = op == "ldp" and n == 4 and p[3] == "[sp]"
+    if post or (op == "ldp" or op == "stp") and n == 4 and gs_starts(p[3], "[") and (gs_ends(p[4], "]") or op == "stp" and p[3] == "[sp" and gs_ends(p[4], "]!")) {
+        var rn = 31
+        var end = byte_count(p[4])
+        indexed = gs_ends(p[4], "]!")
+        if not post {
+            set rn = arm_reg(line, slice(p[3], 1, byte_count(p[3])), true)
+            set end = end - 1
+            if indexed {
+                set end = end - 1
+            }
+        }
+        offset = arm_imm(line, slice(p[4], 0, end), -512, 504)
+        if offset % 8 != 0 {
+            fail(arm_error(line, "Pair offset must be a multiple of eight"))
+        }
+        fields = arm_signed(line, offset / 8, 128) * 32768 + arm_reg(line, p[2], false) * 1024 + rn * 32 + arm_reg(line, p[1], false)
+        if post {
+            return arm_hex("A8C00000") + fields
+        }
+        if op == "ldp" {
+            return arm_hex("A9400000") + fields
+        }
+        if indexed {
+            return arm_hex("A9800000") + fields
+        }
+        return arm_hex("A9000000") + fields
     }
-    if line.source == "ldp x29, x30, [sp], #16" {
-        return arm_hex("A8C17BFD")
+    if (n == 3 or n == 4) and gs_starts(p[2], "[") and gs_ends(p[n], "]") {
+        address = gs_starts(p[3], "x")
+        if address or n == 3 and gs_starts(p[3], "#") {
+            if op == "ldrb" or op == "ldrh" or op == "ldrsb" or op == "ldrsh" or op == "ldrsw" or op == "ldr" and (address or gs_starts(p[1], "w")) {
+                return arm_data_load(line, p)
+            }
+        }
     }
     if (op == "str" or op == "ldr") and (n == 2 or n == 3) {
         return arm_memory(line, p)
     }
-    if (n == 2 or n == 3) and (op == "movz" or op == "movk" or op == "mov" and n == 2 and gs_starts(p[2], "#")) {
+    if (n == 2 or n == 3) and (op == "movz" or op == "movk" or op == "movn" or op == "mov" and n == 2 and gs_starts(p[2], "#")) {
         var shift = 0
         if n == 3 {
             if not gs_starts(p[3], "lsl #") {
@@ -302,6 +378,9 @@ fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
         if op == "movk" {
             return arm_hex("F2800000") + fields
         }
+        if op == "movn" {
+            return arm_hex("92800000") + fields
+        }
         return arm_hex("D2800000") + fields
     }
     if op == "mov" and n == 2 {
@@ -312,8 +391,14 @@ fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
         }
         return arm_hex("AA0003E0") + rn * 65536 + rd
     }
-    if n == 3 and (op == "add" or op == "sub") and gs_starts(p[3], "#") {
-        fields = arm_imm(line, p[3], 0, 4095) * 1024 + arm_reg(line, p[2], true) * 32 + arm_reg(line, p[1], true)
+    if n == 3 and (op == "add" or op == "sub" or op == "adds" or op == "subs") and gs_starts(p[3], "#") {
+        fields = arm_imm(line, p[3], 0, 4095) * 1024 + arm_reg(line, p[2], true) * 32 + arm_reg(line, p[1], op == "add" or op == "sub")
+        if op == "adds" {
+            return arm_hex("B1000000") + fields
+        }
+        if op == "subs" {
+            return arm_hex("F1000000") + fields
+        }
         if op == "add" {
             return arm_hex("91000000") + fields
         }
@@ -323,7 +408,14 @@ fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
         return arm_hex("EB0003E0") + arm_reg(line, p[2], false) * 65536 + arm_reg(line, p[1], false)
     }
     if op == "cmp" and n == 2 and gs_starts(p[2], "#") {
+        if gs_starts(p[1], "w") {
+            rn = arm_reg(line, "x" + slice(p[1], 1, byte_count(p[1])), false)
+            return arm_hex("7100001F") + arm_imm(line, p[2], 0, 4095) * 1024 + rn * 32
+        }
         return arm_hex("F100001F") + arm_imm(line, p[2], 0, 4095) * 1024 + arm_reg(line, p[1], true) * 32
+    }
+    if op == "cmp" and n == 2 and p[1] == "sp" {
+        return arm_hex("EB2063FF") + arm_reg(line, p[2], false) * 65536
     }
     if op == "cmp" and (n == 2 or n == 3 and p[3] == "asr #63") {
         fields = arm_reg(line, p[2], false) * 65536 + arm_reg(line, p[1], false) * 32
@@ -339,10 +431,62 @@ fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
         cond = arm_condition(line, p[2])
         return arm_hex("9A9F07E0") + (cond + 1 - 2 * (cond % 2)) * 4096 + arm_reg(line, p[1], false)
     }
+    if op == "cinc" and n == 3 {
+        cond = arm_condition(line, p[3])
+        base = arm_reg(line, p[2], false)
+        return arm_hex("9A800400") + base * 65568 + (cond + 1 - 2 * (cond % 2)) * 4096 + arm_reg(line, p[1], false)
+    }
+    if (op == "csel" or op == "csinv" or op == "csinc") and n == 4 {
+        var base = arm_hex("9A800000")
+        if op == "csinv" {
+            set base = arm_hex("DA800000")
+        } else if op == "csinc" {
+            set base = arm_hex("9A800400")
+        }
+        flags = arm_condition(line, p[4]) * 4096
+        var other = 31
+        if p[3] != "xzr" {
+            set other = arm_reg(line, p[3], false)
+        }
+        return base + other * 65536 + flags + arm_reg(line, p[2], false) * 32 + arm_reg(line, p[1], false)
+    }
     if op == "eor" and n == 3 and p[3] == "#1" {
         return arm_hex("D2400000") + arm_reg(line, p[2], false) * 32 + arm_reg(line, p[1], false)
     }
-    if n == 3 or n == 4 and op == "msub" {
+    if op == "asr" and n == 3 {
+        fields = arm_reg(line, p[2], false) * 32 + arm_reg(line, p[1], false)
+        return arm_hex("9340FC00") + arm_imm(line, p[3], 1, 63) * 65536 + fields
+    }
+    if (op == "lsl" or op == "lsr") and n == 3 {
+        fields = arm_reg(line, p[2], false) * 32 + arm_reg(line, p[1], false)
+        if gs_starts(p[3], "x") {
+            rm = arm_reg(line, p[3], false)
+            if op == "lsl" {
+                return arm_hex("9AC02000") + rm * 65536 + fields
+            }
+            return arm_hex("9AC02400") + rm * 65536 + fields
+        }
+        shift = arm_imm(line, p[3], 1, 63)
+        if op == "lsl" {
+            return arm_hex("D3400000") + (64 - shift) * 65536 + (63 - shift) * 1024 + fields
+        }
+        return arm_hex("D340FC00") + shift * 65536 + fields
+    }
+    if op == "and" and n == 3 and gs_starts(p[3], "#") {
+        var mask = arm_imm(line, p[3], 1, 9223372036854775807)
+        var width = 0
+        while mask % 2 == 1 {
+            set width = width + 1
+            set mask = mask / 2
+        }
+        if mask != 0 {
+            fail(arm_error(line, "Expected contiguous low bits"))
+        }
+        fields = arm_reg(line, p[2], false) * 32 + arm_reg(line, p[1], false)
+        return arm_hex("92400000") + (width - 1) * 1024 + fields
+    }
+    scaled = n == 4 and (op == "add" or op == "sub") and (gs_starts(p[4], "lsl #") or gs_starts(p[4], "lsr #"))
+    if n == 3 or scaled or n == 4 and (op == "msub" or op == "madd") {
         var base = 0
         if op == "sub" {
             set base = arm_hex("CB000000")
@@ -356,16 +500,27 @@ fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
             set base = arm_hex("8A000000")
         } else if op == "orr" {
             set base = arm_hex("AA000000")
+        } else if op == "umulh" {
+            set base = arm_hex("9BC07C00")
         } else if op == "smulh" {
             set base = arm_hex("9B407C00")
         } else if op == "mul" {
             set base = arm_hex("9B007C00")
         } else if op == "sdiv" {
             set base = arm_hex("9AC00C00")
-        } else if op == "msub" and n == 4 {
-            set base = arm_hex("9B008000") + arm_reg(line, p[4], false) * 1024
+        } else if (op == "msub" or op == "madd") and n == 4 {
+            set base = arm_hex("9B000000") + arm_reg(line, p[4], false) * 1024
+            if op == "msub" {
+                set base = base + 32768
+            }
         } else {
             fail(arm_error(line, "Unsupported operation or operands"))
+        }
+        if scaled {
+            if gs_starts(p[4], "lsr #") {
+                set base = base + 4194304
+            }
+            set base = base + arm_imm(line, slice(p[4], 4, byte_count(p[4])), 0, 63) * 1024
         }
         return base + arm_reg(line, p[3], false) * 65536 + arm_reg(line, p[2], false) * 32 + arm_reg(line, p[1], false)
     }

@@ -120,7 +120,7 @@ fn read_action(file: File, start: Int) -> Definition {
         }
     }
     body = need(file, i, ")")
-    return Definition(name, fields, "", false, start, body, after_body(file, body))
+    return Definition(name, fields, "", false, start, body, after_body(file, body), false)
 }
 
 fn gather_functions(file: File) -> Program {
@@ -132,11 +132,11 @@ fn gather_functions(file: File) -> Program {
             fail(diagnostic(file, i, "ReservedName  The native solver reserves the _gs_ prefix"))
         }
         if token == "fn" or token == "record" {
-            set declarations = append(declarations, definition_at(file, i))
+            set declarations = append(declarations, read_definition(file, i, false))
         }
         set i = i + 1
     }
-    return Program(file, declarations, native_slots(declarations))
+    return native_unit(file, declarations, native_slots(declarations))
 }
 
 fn scan_model(file: File) -> Model {
@@ -166,7 +166,7 @@ fn scan_model(file: File) -> Model {
         tag = native_binding(name, token, false, position)
         set seen = append(seen, tag)
         if token == "fn" or token == "record" {
-            set i = definition_at(file, i).end
+            set i = read_definition(file, i, false).end
         } else if is_type {
             set domains = append(domains, tag)
             set i = interval_at(file, need(file, i + 2, "=")).after
@@ -339,7 +339,7 @@ fn lower_globals(model: Model, closed: List<Closure>, fields: List<Binding>) -> 
     while i < len(model.unit.definitions) {
         item = model.unit.definitions[i]
         if item.shape {
-            set code = code + slice(file.source, file.tokens[item.start].offset, file.tokens[item.end].offset) + "\n"
+            set code = code + slice(file.source, file.offsets[item.start], file.offsets[item.end]) + "\n"
         } else {
             captures = capture_set(model, item)
             params = columns(captures, true, false)

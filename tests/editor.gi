@@ -279,7 +279,7 @@ fn et_definition_lookup() -> Bool {
         found = et_ok(native_lookup(program, name) == i and lookup(program.definitions, name) == i, "declaration order survives growth")
         set i = i + 1
     }
-    original = Program(program.file, program.definitions, [])
+    original = native_unit(program.file, program.definitions, [])
     return et_ok(native_lookup(program, "unknown") == -1 and compile_native(program, names[35]) == compile_native(original, names[35]), "identical entry and assembly with indexed and linear lookup")
 }
 

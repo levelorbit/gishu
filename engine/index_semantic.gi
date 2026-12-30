@@ -171,13 +171,14 @@ fn index_semantic(unit: Unit, symbols: SynIndex, native: Bool, params: Text, par
         style = styles[i]
         if style.class >= 0 {
             token = file.tokens[i]
-            while row + 1 < len(lines.offsets) and lines.offsets[row + 1] <= token.offset {
+            token_offset = token_start(file, i)
+            while row + 1 < len(lines.offsets) and lines.offsets[row + 1] <= token_offset {
                 set row = row + 1
                 set offset = lines.offsets[row]
                 set column = 0
             }
-            set column = column + index_units(file.source, offset, token.offset)
-            width = index_units(token.spelling, 0, byte_count(token.spelling))
+            set column = column + index_units(file.source, offset, token_offset)
+            width = index_units(token, 0, byte_count(token))
             if index_less(from, IndexPosition(row, column + width)) and index_less(IndexPosition(row, column), to) {
                 var shift = column
                 if row == last_row {
@@ -189,7 +190,7 @@ fn index_semantic(unit: Unit, symbols: SynIndex, native: Bool, params: Text, par
                 set last_col = column
             }
             set column = column + width
-            set offset = token.offset + byte_count(token.spelling)
+            set offset = token_offset + byte_count(token)
         }
         set i = i + 1
     }

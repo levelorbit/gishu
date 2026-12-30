@@ -1,5 +1,5 @@
 fn spd_list(parts: List<Text>) -> Text {
-    return "[" + gs_join(parts, ", ") + "]"
+    return "[" + text_join(parts, ", ") + "]"
 }
 
 fn spd_kind(kind: Text) -> Text {
@@ -99,9 +99,9 @@ fn spd_entries(scene: Decl) -> Text {
         set choices = append(choices, expr)
         set i = i + 1
     }
-    return gs_join([
-        "fn main(" + gs_join(fields, ", ") + ") -> Text {",
-        "    return render_result([" + gs_join(names, ", ") + "], sp_run(" + gs_join(names, ", ") + "))",
+    return text_join([
+        "fn main(" + text_join(fields, ", ") + ") -> Text {",
+        "    return render_result([" + text_join(names, ", ") + "], sp_run(" + text_join(names, ", ") + "))",
         "}",
         "",
         "fn batch(offset: Int, count: Int) -> Text {",
@@ -111,8 +111,8 @@ fn spd_entries(scene: Decl) -> Text {
         "    var ordinal = offset",
         "    var out = \"\"",
         "    while ordinal < " + size + " and ordinal - offset < count {",
-        "        inputs: List<Int> = [" + gs_join(choices, ", ") + "]",
-        "        words = sp_run(" + gs_join(args, ", ") + ")",
+        "        inputs: List<Int> = [" + text_join(choices, ", ") + "]",
+        "        words = sp_run(" + text_join(args, ", ") + ")",
         "        if ordinal > offset {",
         "            set out = out + \"\\n\"",
         "        }",
@@ -133,7 +133,7 @@ fn sp_driver(unit: Unit, scene: Decl, literals: List<Text>) -> Text {
         set strings = append(strings, spd_literal(literals[i]))
         set i = i + 1
     }
-    return gs_join([
+    return text_join([
         "",
         "record TranscriptField {",
         "    name: Text,",

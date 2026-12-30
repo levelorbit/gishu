@@ -90,19 +90,6 @@ fn gs_trim(s: Text) -> Text {
     return slice(s, start, i)
 }
 
-fn gs_join(values: List<Text>, separator: Text) -> Text {
-    var out = ""
-    var i = 0
-    while i < len(values) {
-        if i != 0 {
-            set out = out + separator
-        }
-        set out = out + values[i]
-        set i = i + 1
-    }
-    return out
-}
-
 fn gs_flag(args: GsArgs, key: Text) -> Bool {
     return gs_has(args.flags, key)
 }
@@ -276,13 +263,19 @@ fn gs_alias(key: Text) -> Text {
 
 fn gs_allowed(action: Text, key: Text) -> Bool {
     if key == "with" {
-        return gs_has(["check", "call", "run", "simulate", "verify", "explore", "solve", "optimize", "compare", "bench", "trace", "report", "probe", "replay"], action)
+        return gs_has(["check", "explain", "call", "run", "simulate", "verify", "explore", "solve", "optimize", "compare", "bench", "trace", "report", "probe", "replay"], action)
     }
     if key == "json" or key == "backend" or key == "help" {
         return true
     }
+    if action == "check" {
+        return gs_has(["entry", "strict", "no-alloc", "against", "no-new-hosts", "library"], key)
+    }
+    if action == "explain" {
+        return gs_has(["entry", "why", "library", "inputs", "challenge", "cases", "workloads", "arg", "timeout", "max-memory", "save-witnesses"], key)
+    }
     if action == "optimize" {
-        return gs_allowed("solve", key) or gs_has(["scenario", "inputs", "entry", "arg", "candidate", "cases", "samples", "save-builds", "specialize"], key)
+        return gs_allowed("solve", key) or gs_has(["scenario", "inputs", "entry", "arg", "candidate", "cases", "samples", "save-builds", "specialize", "workloads", "rounds", "allow-tradeoffs"], key)
     }
     if gs_has(["compare", "report", "explore", "solve"], action) and gs_has(["plan", "depth", "futures", "max-frontier", "max-text", "max-list", "model", "models", "require-model", "seed"], key) {
         return true
@@ -309,7 +302,7 @@ fn gs_allowed(action: Text, key: Text) -> Bool {
         return true
     }
     if action == "compare" {
-        return key == "without" or key == "save-witnesses"
+        return gs_has(["without", "save-witnesses", "entry", "candidate-entry", "arg", "cases", "inputs", "workloads", "challenge", "expect-difference", "max-slowdown-percent"], key)
     }
     if action == "fmt" {
         return key == "check" or key == "stdout"
@@ -349,11 +342,18 @@ fn gs_validate_args(args: GsArgs) -> GsArgs {
         if not gs_allowed(action, key) {
             fail("Arguments  Unknown option --" + key + " for " + action + ".")
         }
+        if gs_has(["why", "entry", "candidate-entry", "against", "no-alloc", "workloads"], key) and (args.values[i] == "" or gs_starts(args.values[i], "--")) {
+            fail("Arguments  Expected a value after --" + key + ".")
+        }
         set i = i + 1
     }
     if action == "call" {
         if len(args.extra) < 1 {
             fail("Arguments  Expected a function name.")
+        }
+    } else if action == "compare" and gs_flag(args, "candidate-entry") {
+        if len(args.extra) > 1 or gs_flag(args, "without") {
+            fail("Arguments  --candidate-entry accepts at most one candidate file and cannot be combined with --without.")
         }
     } else if action == "probe" or action == "compare" and not gs_flag(args, "without") or action == "trace" and not gs_flag(args, "outline") {
         if len(args.extra) != 1 {
@@ -365,8 +365,32 @@ fn gs_validate_args(args: GsArgs) -> GsArgs {
     if gs_flag(args, "check") and gs_flag(args, "stdout") or gs_flag(args, "driver") and gs_flag(args, "call") or gs_flag(args, "save-trace") and gs_flag(args, "save-failure") {
         fail("Arguments  These options cannot be used together.")
     }
-    if action == "compare" and (gs_flag(args, "without") and gs_flag(args, "save-witnesses") or gs_flag(args, "scenario") and not gs_flag(args, "without")) {
-        fail("Arguments  Use --scenario with --without, and --save-witnesses with a candidate file.")
+    if action == "check" and gs_flag(args, "no-new-hosts") and not gs_flag(args, "against") {
+        fail("Arguments  --no-new-hosts requires --against FILE or --against REVISION.")
+    }
+    if action == "explain" {
+        if not gs_flag(args, "why") {
+            fail("Arguments  Specify a function, binding or field with --why NAME.")
+        }
+        trial = gs_flag(args, "challenge") or gs_flag(args, "workloads") or gs_flag(args, "arg") or gs_flag(args, "inputs")
+        if trial and gs_flag(args, "library") {
+            fail("Arguments  Test a standalone entry. Use --library for static explanations.")
+        }
+        if not trial and (gs_flag(args, "cases") or gs_flag(args, "timeout") or gs_flag(args, "max-memory") or gs_flag(args, "save-witnesses")) {
+            fail("Arguments  Choose --challenge or supply inputs to test a change.")
+        }
+    }
+    if action == "compare" and gs_flag(args, "scenario") and not gs_flag(args, "without") {
+        fail("Arguments  Use --scenario with --without.")
+    }
+    if action == "compare" and gs_flag(args, "max-slowdown-percent") and (gs_flag(args, "challenge") or gs_flag(args, "expect-difference")) {
+        fail("Arguments  --max-slowdown-percent requires matching behavior on declared inputs. Remove --challenge and --expect-difference.")
+    }
+    if gs_flag(args, "rounds") {
+        rounds = gs_number(args, "rounds", 1)
+        if rounds > 9 or rounds % 2 == 0 {
+            fail("InvalidLimit  Use an odd number of timing rounds from 1 through 9.")
+        }
     }
     if action == "replay" and (gs_flag(args, "fork-at") != gs_flag(args, "call") or gs_flag(args, "save-trace") and not gs_flag(args, "fork-at")) {
         fail("Arguments  A continuation needs --fork-at and --call together.")
@@ -399,7 +423,7 @@ fn gs_arguments(raw: List<Text>) -> GsArgs {
                 set key = slice(item, 2, split_at)
             }
             set key = gs_alias(key)
-            if gs_has(["json", "help", "check", "stdout", "outline", "prove", "specialize"], key) {
+            if gs_has(["json", "help", "check", "stdout", "outline", "prove", "specialize", "allow-tradeoffs", "strict", "challenge", "expect-difference", "no-new-hosts", "library"], key) {
                 if split_at >= 2 {
                     fail("Arguments  --" + key + " does not take a value.")
                 }
@@ -411,7 +435,7 @@ fn gs_arguments(raw: List<Text>) -> GsArgs {
                 }
                 set value = raw[i]
             }
-            if gs_has(flags, key) and not gs_has(["arg", "call", "model", "require-model", "inspect", "inputs", "scenario", "candidate", "with"], key) {
+            if gs_has(flags, key) and not gs_has(["arg", "call", "model", "require-model", "inspect", "inputs", "scenario", "candidate", "with", "no-alloc"], key) {
                 fail("Arguments  --" + key + " was supplied twice.")
             }
             if key == "backend" {

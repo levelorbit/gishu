@@ -107,15 +107,22 @@ fn app_miss(reason: Text) -> AppMeasurement {
     return AppMeasurement(reason, "", [-1, -1, -1, -1], 0)
 }
 
-fn app_measure(folder: Text, index: Int, values: List<Text>, expected: AppObservation, limits: Limits) -> AppMeasurement {
+fn app_timed(folder: Text, index: Int, values: List<Text>, limits: Limits) -> AppMeasurement {
     timed = app_execute(folder, index, "timed", values, limits)
     if timed.status < 0 {
         return app_miss(timed.diagnostic_text)
     }
-    if timed.status != 0 {
+    if timed.status != 0 or timed.diagnostic_text != "" {
         return app_miss("Cannot complete measurement  " + gs_trim(timed.diagnostic_text))
     }
-    peak = os_trial_peak()
+    return AppMeasurement("", timed.output, [], os_trial_peak())
+}
+
+fn app_measure(folder: Text, index: Int, values: List<Text>, expected: AppObservation, limits: Limits) -> AppMeasurement {
+    timed = app_timed(folder, index, values, limits)
+    if timed.reason != "" {
+        return timed
+    }
     measured = app_execute(folder, index, "counted", values, limits)
     if measured.status < 0 {
         return app_miss(measured.diagnostic_text)
@@ -124,28 +131,30 @@ fn app_measure(folder: Text, index: Int, values: List<Text>, expected: AppObserv
     if len(counts) != 4 {
         return app_miss("The allocation run failed to reproduce the timed input")
     }
-    return AppMeasurement("", timed.output, counts, peak)
+    return AppMeasurement("", timed.samples, counts, timed.peak)
 }
 
-fn app_result(folder: Text, index: Int, matches: Bool, checked: Int, result: AppMeasurement, peak: Int, steps: Int) -> TuCandidate {
-    issue = result.reason
-    measurement = result.samples
-    counts = result.counts
-    prefix = folder + "/" + text(index)
-    label = os_read(prefix + ".name")
-    bytes = j_num(gs_trim(os_read(prefix + ".size")))
+record AppClock {
+    reason: Text,
+    batch: Int,
+    elapsed: Int,
+    stats: GsStats,
+    samples: List<Int>
+}
+
+fn app_clock_result(result: AppMeasurement) -> AppClock {
     var samples: List<Int> = []
     var batch = 1
     var elapsed = 0
     var stats = GsStats(0, 0, 0, 0)
-    var reason = issue
-    if matches and reason == "" {
-        values = gs_split(gs_trim(measurement), 10)
+    var reason = result.reason
+    if reason == "" {
+        values = gs_split(gs_trim(result.samples), 10)
         if len(values) != 1002 {
             set reason = "Incomplete measurement"
         } else {
             set batch = j_num(values[0])
-            if batch < 1 or batch > 4096 or j_num(values[1]) <= 0 or peak <= 0 {
+            if batch < 1 or batch > 4096 or j_num(values[1]) <= 0 or result.peak <= 0 {
                 fail("InvalidMeasurement  Invalid batch count or memory reading.")
             }
             var i = 2
@@ -161,120 +170,173 @@ fn app_result(folder: Text, index: Int, matches: Bool, checked: Int, result: App
             set stats = gs_stats(samples)
         }
     }
-    mean = app_unit_time(elapsed, 1000 * batch)
-    rate = tu_rate(batch, len(samples), elapsed)
+    return AppClock(reason, batch, elapsed, stats, samples)
+}
+
+fn app_result(folder: Text, index: Int, matches: Bool, checked: Int, result: AppMeasurement, peak: Int, steps: Int, image: AppImage) -> TuCandidate {
+    prefix = folder + "/" + text(index)
+    label = os_read(prefix + ".name")
+    bytes = j_num(gs_trim(os_read(prefix + ".size")))
+    counts = result.counts
+    clock = app_clock_result(result)
+    stats = clock.stats
+    batch = clock.batch
+    mean = app_unit_time(clock.elapsed, 1000 * batch)
+    rate = tu_rate(batch, len(clock.samples), clock.elapsed)
     median_rate = tu_rate(batch, 1, stats.p50)
-    return TuCandidate(label, false, matches, reason, checked, 0, mean, app_unit_time(stats.p50, batch), app_unit_time(stats.p95, batch), app_unit_time(stats.p99, batch), app_unit_time(stats.maximum, batch), elapsed, rate, tu_rate(steps * batch, len(samples), elapsed), median_rate, tu_rate(steps * batch, 1, stats.p50), peak, bytes, samples, batch, counts[0], counts[1], counts[2], counts[3])
+    return TuCandidate(label, false, matches, clock.reason, checked, 0, mean, app_unit_time(stats.p50, batch), app_unit_time(stats.p95, batch), app_unit_time(stats.p99, batch), stats, app_unit_time(stats.maximum, batch), clock.elapsed, rate, steps, tu_rate(steps * batch, len(clock.samples), clock.elapsed), median_rate, tu_rate(steps * batch, 1, stats.p50), peak, bytes, image, clock.samples, batch, counts[0], counts[1], counts[2], counts[3])
+}
+
+record AppBuilds {
+    folder: Text,
+    ids: List<Text>,
+    artifacts: List<Text>,
+    images: List<AppImage>,
+    entry: Definition,
+    case_limit: Int,
+    rounds: Int
+}
+
+fn app_trial(builds: AppBuilds, schedule: AppSchedule, checks: AppChecks, limits: Limits, index: Int, stopped: Text) -> Experiment {
+    count = len(builds.artifacts)
+    values = schedule.workloads[index]
+    var sample = AppInvocation(values, AppObservation(-1, "", ""), check_fill(count, 0))
+    var failure = gs_no_issue()
+    if index < len(checks.workloads) {
+        set sample = checks.workloads[index]
+        if sample.expected.status != 0 {
+            set failure = Issue("Execution", "WorkloadFailed", gs_trim(sample.expected.diagnostic_text), -1, -1, [])
+        }
+    }
+    var stop = stopped
+    var runs: List<AppRun> = []
+    var active: List<Int> = []
+    var differences: List<Text> = []
+    var i = 0
+    while i < count {
+        original = exp_duplicate(builds.artifacts, i)
+        var reason = app_change(checks.differences[i], builds.entry.result)
+        var equivalent = reason == "" and checks.checked[i] == schedule.count
+        if original >= 0 {
+            set reason = "Same executable as " + os_read(builds.folder + "/" + text(original) + ".name")
+            set differences = append(differences, differences[original])
+            set equivalent = runs[original].equivalent
+        } else {
+            set differences = append(differences, app_difference(checks.differences[i], builds.entry.result))
+            if reason == "" and stop != "" {
+                set reason = stop
+            } else if reason == "" and failure.code != "" {
+                set reason = "Baseline failed on the timed input"
+            }
+        }
+        if reason == "" {
+            set active = append(active, i)
+        }
+        set runs = append(runs, AppRun(equivalent, reason, []))
+        set i = i + 1
+    }
+    var order: List<List<Int>> = []
+    while len(order) < builds.rounds and stop == "" and len(active) > 0 {
+        sequence = app_round_order(active, index, len(order))
+        var attempted: List<Int> = []
+        set i = 0
+        while i < len(sequence) and stop == "" {
+            id = sequence[i]
+            if runs[id].reason == "" {
+                set attempted = append(attempted, id)
+                run = app_round_measure(builds, id, sample, checks.checked[id], runs[id], limits)
+                set runs = put(runs, id, run)
+                if tu_interrupted(run.reason) {
+                    set stop = run.reason
+                } else {
+                    set stop = gs_limit(limits, -1, -1)
+                }
+            }
+            set i = i + 1
+        }
+        set order = append(order, attempted)
+    }
+    var rows: List<TuCandidate> = []
+    var timed_peaks: List<Int> = []
+    var chosen: List<Int> = []
+    set i = 0
+    while i < count {
+        run = runs[i]
+        if len(run.blocks) == builds.rounds {
+            selected = app_representative(run.blocks, false)
+            set chosen = append(chosen, selected)
+            set timed_peaks = append(timed_peaks, run.blocks[selected].peak)
+            set rows = append(rows, app_median_row(run.blocks, selected))
+        } else {
+            var reason = run.reason
+            if reason == "" {
+                set reason = stop
+            }
+            set chosen = append(chosen, -1)
+            set timed_peaks = append(timed_peaks, 0)
+            row = app_result(builds.folder, i, run.equivalent, checks.checked[i], app_miss(reason), sample.peaks[i], 0, builds.images[i])
+            set rows = append(rows, row)
+        }
+        set i = i + 1
+    }
+    inputs = app_input_json(schedule.domain, values)
+    rounds = AppRounds(builds.rounds, order, runs, chosen)
+    return Experiment("native", builds.ids[0], builds.entry.name, inputs, schedule.total, checks.visits, text(checks.visits) == schedule.total, failure, rows, stop, builds.ids, app_parameters(schedule, values), builds.case_limit, differences, builds.artifacts, timed_peaks, rounds)
 }
 
 fn app_collect(raw: List<Text>) -> Int {
     folder = raw[1]
     args = app_arguments(raw, 3)
     source = os_read(folder + "/original.gi")
-    context = gs_filename(args.file, source)
+    if gs_flag(args, "with") and not gs_flag(args, "specialize") {
+        combined = gs_source_context(os_read(folder + "/original.parts"), source)
+    } else {
+        context = gs_filename(args.file, source)
+    }
     if gs_flag(args, "specialize") {
         return sp_collect(folder, syn_compile(source), args)
     }
     file = syn_scan(source, true)
     app = app_check(file, app_parts(file))
+    entry = app_target(app, args)
+    if args.action == "compare" or args.action == "explain" {
+        comparison = app_comparison_schedule(folder, app.program, entry, args)
+        output = app_compare(folder, entry, args, comparison)
+        if args.action == "explain" {
+            return gs_deliver(impact_output(folder, source, args, entry, output), args.json)
+        }
+        return gs_deliver(output, args.json)
+    }
+    schedule = app_schedule(folder, entry, args, false)
     plan = app_plan(app.rules, args)
-    entry = app_subject(app, plan, args)
-    domain = app_inputs(entry, args)
     count = j_num(os_read(folder + "/count"))
-    var reasons: List<Text> = []
-    var differences: List<Text> = []
     var ids: List<Text> = []
     var artifacts: List<Text> = []
-    var matches: List<Bool> = []
-    var checks = check_fill(count, 0)
-    var peaks = check_fill(count, 0)
-    var timed_peaks = check_fill(count, 0)
+    var images: List<AppImage> = []
     var i = 0
     while i < count {
-        set reasons = append(reasons, "")
-        set differences = append(differences, "null")
+        linked = size_map(os_read(folder + "/" + text(i) + ".map"))
+        set images = append(images, AppImage(linked.code, linked.constants))
         set ids = append(ids, os_read(folder + "/" + text(i) + ".identity"))
         set artifacts = append(artifacts, "sha256:" + gs_trim(os_read(folder + "/" + text(i) + ".digest")))
-        set matches = append(matches, exp_duplicate(artifacts, i) < 0)
         set i = i + 1
     }
-    var failed = gs_no_issue()
     limits = gs_limits(args)
-    var stop = gs_limit(limits, -1, -1)
-    var visits = 0
-    var expected = AppObservation(-1, "", "")
-    while visits < domain.count and stop == "" {
-        tuple = app_tuple(domain, visits)
-        baseline = app_execute(folder, 0, "application", tuple, limits)
-        if visits == 0 {
-            set expected = baseline
-            set peaks = put(peaks, 0, os_trial_peak())
-        }
-        if baseline.status < 0 {
-            set stop = baseline.diagnostic_text
-        } else {
-            set checks = put(checks, 0, checks[0] + 1)
-            if visits == 0 and baseline.status != 0 {
-                set failed = Issue("Execution", "WorkloadFailed", gs_trim(baseline.diagnostic_text), -1, -1, [])
-            }
-            set i = 1
-            while i < count and stop == "" {
-                if matches[i] {
-                    observed = app_execute(folder, i, "application", tuple, limits)
-                    if visits == 0 {
-                        set peaks = put(peaks, i, os_trial_peak())
-                    }
-                    if observed.status < 0 {
-                        set stop = observed.diagnostic_text
-                    } else {
-                        set checks = put(checks, i, checks[i] + 1)
-                        if observed != baseline {
-                            input = app_input_json(domain, tuple)
-                            difference = "{\"inputs\":" + input + ",\"expected\":" + app_observed(baseline, entry.result) + ",\"actual\":" + app_observed(observed, entry.result) + "}"
-                            set differences = put(differences, i, difference)
-                            set reasons = put(reasons, i, "Changed behavior on " + input + "   Expected " + app_display(baseline, entry.result) + "   Got " + app_display(observed, entry.result))
-                            set matches = put(matches, i, false)
-                        }
-                    }
-                }
-                set i = i + 1
-            }
-            if stop == "" {
-                set visits = visits + 1
-            }
-        }
-    }
-    var rows: List<TuCandidate> = []
+    builds = AppBuilds(folder, ids, artifacts, images, entry, gs_number(args, "cases", 100), gs_number(args, "rounds", 1))
+    checks = app_check_cases(folder, schedule, limits, artifacts, false, len(schedule.workloads))
+    var stopped = checks.stopped
+    var trials: List<Experiment> = []
     set i = 0
-    while i < count {
-        var reason = reasons[i]
-        original = exp_duplicate(artifacts, i)
-        if original >= 0 {
-            set reason = "Same executable as " + rows[original].backend
-            set differences = put(differences, i, differences[original])
-        } else if reason == "" and stop != "" {
-            set reason = stop
-        } else if reason == "" and failed.code != "" {
-            set reason = "Baseline failed on the timed input"
-        }
-        var result = app_miss(reason)
-        if reason == "" {
-            set result = app_measure(folder, i, domain.values, expected, limits)
-            if tu_interrupted(result.reason) {
-                set stop = result.reason
-            }
-            set timed_peaks = put(timed_peaks, i, result.peak)
-        }
-        var equivalent = matches[i] and checks[i] == domain.count
-        if original >= 0 {
-            set equivalent = rows[original].equivalent
-        }
-        row = app_result(folder, i, equivalent, checks[i], result, peaks[i], 0)
-        set rows = append(rows, row)
+    while i < len(schedule.workloads) {
+        trial = app_trial(builds, schedule, checks, limits, i, stopped)
+        set trials = append(trials, trial)
+        set stopped = trial.stopped_by
         set i = i + 1
     }
-    trial = Experiment("native", ids[0], entry.name, app_input_json(domain, domain.values), domain.total, visits, text(visits) == domain.total, failed, rows, stop, ids, domain.ranges, gs_number(args, "cases", 100), differences, artifacts, timed_peaks)
-    return gs_deliver(exp_output(app.rules, args, plan, trial, folder), args.json)
+    if gs_flag(args, "workloads") {
+        return gs_deliver(exp_suite(app.rules, args, plan, trials, schedule, folder), args.json)
+    }
+    return gs_deliver(exp_output(app.rules, args, plan, trials[0], folder), args.json)
 }
 
 fn app_save_builds(work: Text, folder: Text, trial: Experiment, result: ExpResult, report: Text) -> Text {
@@ -299,10 +361,14 @@ fn app_save_builds(work: Text, folder: Text, trial: Experiment, result: ExpResul
                 fail("FileError  Cannot save " + cp_filename(folder, name) + ".")
             }
             var file = "{\"id\":" + id + ",\"file\":" + j_quote(name) + ",\"executable_id\":" + j_quote(trial.artifacts[index]) + "}"
-            if trial.subject == "simulation" {
-                generated = os_read(work + "/generated.gi")
+            if trial.subject == "simulation" or app_source_variant(trial.candidates[index].backend) {
+                var path = work + "/" + id + ".gi"
+                if trial.subject == "simulation" {
+                    set path = work + "/generated.gi"
+                }
+                generated = os_read(path)
                 if gs_id(generated) != trial.source_ids[index] or not os_save(cp_filename(folder, name + ".gi"), generated, false) {
-                    fail("FileError  Cannot save the verified scenario source.")
+                    fail("FileError  Cannot save the measured source.")
                 }
                 set file = gs_extend(file, "\"source\":" + j_quote(name + ".gi") + ",\"program_id\":" + j_quote(trial.source_ids[index]))
             }

@@ -37,7 +37,7 @@ fn index_outline(unit: Unit, folds: Bool) -> Text {
     while i < len(unit.decls) {
         d = unit.decls[i]
         if folds {
-            start = index_line(lines, file.tokens[d.start].offset)
+            start = index_line(lines, token_start(file, d.start))
             end = index_line(lines, index_end(file, d.after))
             if end > start {
                 set items = append(items, "{\"kind\":\"region\",\"startLine\":" + text(start) + ",\"endLine\":" + text(end) + "}")
@@ -126,7 +126,7 @@ fn index_effects(file: File, lines: IndexLines, actions: List<Statement>) -> Tex
     var i = 0
     while i < len(actions) {
         action = actions[i]
-        row = index_line(lines, file.tokens[action.start].offset) + 1
+        row = index_line(lines, token_start(file, action.start)) + 1
         if action.tag == "next" {
             set out = out + "\nMay write " + action.name + " on line " + text(row)
         } else if action.tag == "emit" {
@@ -251,7 +251,7 @@ fn index_hover(unit: Unit, symbols: SynIndex, sym: SynSymbol, lines: IndexLines)
     while i < len(symbols.uses) {
         usage = symbols.uses[i]
         if usage.kind == "write" and watched[usage.target] == 1 {
-            row = index_line(lines, unit.file.tokens[usage.position].offset) + 1
+            row = index_line(lines, token_start(unit.file, usage.position)) + 1
             set out = out + "\n" + unit.decls[usage.owner].name + " writes " + word(unit.file, usage.target) + " on line " + text(row)
         }
         set i = i + 1

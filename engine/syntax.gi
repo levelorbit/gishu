@@ -129,13 +129,6 @@ fn syn_too_deep(file: File, start: Int, after: Int) -> Text {
     return syn_error(file, start, after, "NestingLimit", "syntax exceeds the depth limit of 128. Split it into smaller declarations")
 }
 
-fn syn_height(a: Int, b: Int) -> Int {
-    if a > b {
-        return a
-    }
-    return b
-}
-
 fn syn_items(file: File, open: Int, level: Int, close: Text) -> SynItems {
     var values: List<Term> = []
     var i = open + 1
@@ -150,7 +143,7 @@ fn syn_items(file: File, open: Int, level: Int, close: Text) -> SynItems {
     while more {
         item = syn_expression(file, i, 1, level)
         set values = append(values, item.node)
-        set height = syn_height(height, item.height)
+        set height = ir_max(height, item.height)
         set i = item.node.after
         set more = word(file, i) == ","
         if more {
@@ -206,7 +199,7 @@ fn syn_prefix(file: File, start: Int, level: Int) -> SynExpr {
     while word(file, left.node.after) == "[" {
         sub = syn_expression(file, left.node.after + 1, 1, level + 1)
         after = syn_need(file, sub.node.after, "]")
-        height = syn_height(left.height, sub.height) + 1
+        height = ir_max(left.height, sub.height) + 1
         if height > 128 {
             fail(syn_too_deep(file, start, after))
         }
@@ -225,7 +218,7 @@ fn syn_expression(file: File, start: Int, minimum_prec: Int, level: Int) -> SynE
         op = word(file, left.node.after)
         right = syn_expression(file, left.node.after + 1, power + 1, level + 1)
         after = right.node.after
-        height = syn_height(left.height, right.height) + 1
+        height = ir_max(left.height, right.height) + 1
         if height > 128 {
             fail(syn_too_deep(file, start, after))
         }

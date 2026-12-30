@@ -5,19 +5,20 @@ record IndexNative {
 
 fn index_native_document(file: File, checked: Bool) -> IndexNative {
     parts = app_parts(file)
-    var rules = parts.rules
-    var program = Program(file, [], [])
-    if checked and len(rules) == 0 {
-        set program = analyze(file)
-    } else {
-        if checked {
-            application = app_check(file, parts)
-            set rules = application.rules.decls
-        }
-        set program = fmt_native_parse(file, rules)
+    if not checked {
+        return index_native_declarations(fmt_native_parse(file, parts.rules), parts.rules, false)
     }
+    if len(parts.rules) == 0 {
+        return index_native_declarations(analyze_file(file, true), parts.rules, true)
+    }
+    application = app_validate(file, parts, analyze_file(parts.file, true))
+    rules = application.rules.decls
+    return index_native_declarations(fmt_native_parse(file, rules), rules, true)
+}
+
+fn index_native_declarations(program: Program, rules: List<Decl>, checked: Bool) -> IndexNative {
     if checked {
-        valid = index_native_check(program)
+        valid = native_validate(program)
     }
     var decls: List<Decl> = []
     var i = 0
@@ -46,19 +47,7 @@ fn index_native_document(file: File, checked: Bool) -> IndexNative {
         set decls = append(decls, rules[k])
         set k = k + 1
     }
-    return IndexNative(program, Unit(file, decls, [], [], [], ev_unprepared()))
-}
-
-fn index_native_check(program: Program) -> Bool {
-    var i = 0
-    while i < len(program.definitions) {
-        d = program.definitions[i]
-        if not d.shape {
-            verified = emit_function(program, d, false)
-        }
-        set i = i + 1
-    }
-    return true
+    return IndexNative(program, Unit(program.file, decls, [], [], [], ev_unprepared()))
 }
 
 record IndexReceiver {
@@ -148,7 +137,7 @@ fn index_native_symbols(document: IndexNative) -> SynIndex {
                 context = receivers[nesting]
                 set receiver = context.kind
                 if receiver == "" and (following == "." or following == "[") {
-                    set receiver = primary(program, locals, context.start, 0, "").kind
+                    set receiver = primary(program, locals, context.start, 0, "", false).kind
                 }
             } else if syn_is_name(s) and not reserved(s) {
                 if before == "." {
@@ -169,7 +158,7 @@ fn index_native_symbols(document: IndexNative) -> SynIndex {
                         set annotated = annotation.kind
                         set equals = annotation.after
                     }
-                    item = expression(program, locals, equals + 1, 1, 0, annotated)
+                    item = native_expression(program, locals, equals + 1, 1, 0, annotated, false)
                     mutable = before == "var"
                     var kind = "capture"
                     var start = j

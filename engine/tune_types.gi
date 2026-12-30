@@ -1,3 +1,8 @@
+record AppImage {
+    code: Int,
+    constants: Int
+}
+
 record TuCandidate {
     backend: Text,
     arena: Bool,
@@ -9,14 +14,17 @@ record TuCandidate {
     p50_ns: Int,
     p95_ns: Int,
     p99_ns: Int,
+    batch_stats: GsStats,
     max_ns: Int,
     total_ns: Int,
     paths_per_second: Int,
+    steps_per_call: Int,
     steps_per_second: Int,
     median_paths_per_second: Int,
     median_steps_per_second: Int,
     peak_bytes: Int,
     executable_bytes: Int,
+    image: AppImage,
     samples: List<Int>,
     batch_size: Int,
     allocations: Int,

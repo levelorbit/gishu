@@ -5,13 +5,6 @@ fn ex_seed(n: Int) -> Text {
     return text(n)
 }
 
-fn ex_optional(s: Text) -> Text {
-    if s == "" {
-        return "null"
-    }
-    return j_quote(s)
-}
-
 fn ex_limit_json(n: Int) -> Text {
     if n < 0 {
         return "null"
@@ -49,7 +42,7 @@ fn ex_json_event(unit: Unit, spec: ExEvent) -> Text {
         set i = i + 1
     }
     args = gs_strings(ex_parameters(unit.decls[spec.decl]))
-    filter = ex_optional(ex_source(unit, rule.condition))
+    filter = gs_optional(ex_source(unit, rule.condition))
     return "{\"step\":" + j_quote(rule.name) + ",\"parameters\":" + args + ",\"ranges\":" + j_join(ranges) + ",\"filter\":" + filter + ",\"sampled\":" + text(spec.sampled) + "}"
 }
 
@@ -61,7 +54,7 @@ fn ex_json_settings(unit: Unit, settings: ExSettings) -> Text {
         set events = append(events, ex_json_event(unit, settings.events[i]))
         set i = i + 1
     }
-    var out = "{\"plan\":" + ex_optional(settings.plan) + ",\"depth\":" + text(settings.horizon) + ",\"futures\":" + text(settings.budget)
+    var out = "{\"plan\":" + gs_optional(settings.plan) + ",\"depth\":" + text(settings.horizon) + ",\"futures\":" + text(settings.budget)
     set out = out + ",\"events\":" + j_join(events) + ",\"omitted_steps\":" + gs_strings(settings.omitted_steps) + ",\"checks\":" + gs_strings(settings.checks)
     set out = out + ",\"models\":" + ex_json_models(settings.models) + ",\"required_models\":" + gs_strings(opts.required)
     set out = out + ",\"generation\":{\"seed\":" + ex_seed(opts.seed) + ",\"max_text\":" + text(opts.max_text) + ",\"max_list\":" + text(opts.max_list) + "}"
@@ -103,7 +96,7 @@ fn ex_json_selections(items: List<ExSelection>) -> Text {
 fn ex_json_common(unit: Unit, settings: ExSettings, status: Text, complete: Bool, attempts: Int, deepest: Int, sampled: Bool, stop: Text) -> Text {
     var out = "{\"settings\":" + ex_json_settings(unit, settings) + ",\"program_id\":" + j_quote(gs_id(unit.file.source)) + ",\"language_version\":\"0.2\""
     set out = out + ",\"status\":" + j_quote(status) + ",\"complete\":" + text(complete) + ",\"attempts\":" + text(attempts)
-    return out + ",\"deepest_attempt\":" + text(deepest) + ",\"sampled\":" + text(sampled) + ",\"stopped_by\":" + ex_optional(stop)
+    return out + ",\"deepest_attempt\":" + text(deepest) + ",\"sampled\":" + text(sampled) + ",\"stopped_by\":" + gs_optional(stop)
 }
 
 fn ex_json_problems(unit: Unit, startup: Issue, configuration: Issue, invalid: List<ExInput>, failures: List<ExViolation>) -> Text {

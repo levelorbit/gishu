@@ -100,10 +100,10 @@ fn cp_term(term: Term, contract: Bool) -> Text {
         set i = i + 1
     }
     if term.tag == "list" {
-        return "[" + gs_join(parts, ", ") + "]"
+        return "[" + text_join(parts, ", ") + "]"
     }
     if term.tag == "call" {
-        return term.op + "(" + gs_join(parts, ", ") + ")"
+        return term.op + "(" + text_join(parts, ", ") + ")"
     }
     return ""
 }
@@ -112,7 +112,7 @@ fn cp_definition(decl: Decl) -> Text {
     if decl.tag == "capture" or decl.tag == "link" {
         return decl.tag + " " + cp_expression(decl.value)
     }
-    var out = "fn(" + gs_join(ex_parameters(decl), ", ") + ") -> " + decl.result
+    var out = "fn(" + text_join(ex_parameters(decl), ", ") + ") -> " + decl.result
     var i = 0
     while i < len(decl.body) {
         local = decl.body[i]
@@ -185,7 +185,7 @@ fn cp_event_json(rule: PlanEvent) -> Text {
         set ranges = append(ranges, "[" + text(bounds.low) + "," + text(bounds.high) + "]")
         set i = i + 1
     }
-    return "{\"step\":" + j_quote(rule.name) + ",\"ranges\":" + j_join(ranges) + ",\"filter\":" + ex_optional(cp_expression(rule.condition)) + "}"
+    return "{\"step\":" + j_quote(rule.name) + ",\"ranges\":" + j_join(ranges) + ",\"filter\":" + gs_optional(cp_expression(rule.condition)) + "}"
 }
 
 fn cp_contract(unit: Unit, settings: ExSettings) -> CpContract {
@@ -236,7 +236,7 @@ fn cp_contract(unit: Unit, settings: ExSettings) -> CpContract {
         set raw = raw + ",\"parameter_domains\":" + limits
     }
     set raw = raw + ",\"state\":" + schema + ",\"outputs\":\"all committed emissions in order\",\"invariants\":" + checks
-    set raw = raw + ",\"definitions\":" + cp_map(definitions) + ",\"plan\":" + ex_optional(settings.plan)
+    set raw = raw + ",\"definitions\":" + cp_map(definitions) + ",\"plan\":" + gs_optional(settings.plan)
     set raw = raw + ",\"depth\":" + text(settings.horizon) + ",\"futures\":" + text(settings.budget) + ",\"events\":" + j_join(events)
     if query != "" {
         set raw = raw + ",\"query\":" + query
@@ -275,7 +275,7 @@ fn cp_require_match(a: CpContract, b: CpContract, left: ExSettings, right: ExSet
     }
     var reason = "effective plans, event order, filters, input domains or limits differ"
     if a.checks != b.checks {
-        set reason = "invariant definitions or order differ (original [" + gs_join(left.checks, ", ") + "], candidate [" + gs_join(right.checks, ", ") + "]). Removing a check cannot resolve a failure"
+        set reason = "invariant definitions or order differ (original [" + text_join(left.checks, ", ") + "], candidate [" + text_join(right.checks, ", ") + "]). Removing a check cannot resolve a failure"
     } else if a.steps != b.steps {
         set reason = "step names or parameter signatures differ"
     } else if a.domains != b.domains {

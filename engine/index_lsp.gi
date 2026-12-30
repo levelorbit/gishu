@@ -47,6 +47,26 @@ fn index_diagnostics(unit: Unit, uri: Text) -> Text {
     return j_join(diagnostics)
 }
 
+fn index_influence(source: Text, uri: Text) -> Text {
+    file = syn_scan(source, true)
+    parts = app_parts(file)
+    program = app_validate(file, parts, analyze_file(parts.file, true)).program
+    audit = inf_analyze(program, "", byte_count(source), false, inf_imports(program), false)
+    lines = index_lines(source)
+    var diagnostics: List<Text> = []
+    var i = 0
+    while i < len(audit.lints) {
+        item = audit.lints[i]
+        var severity = 2
+        if not item.proven {
+            set severity = 3
+        }
+        set diagnostics = append(diagnostics, index_diagnostic(uri, lines, inf_lint_json(program.file, item), severity))
+        set i = i + 1
+    }
+    return j_join(diagnostics)
+}
+
 fn index_is_semantic(method: Text) -> Bool {
     return method == "textDocument/semanticTokens/full" or method == "textDocument/semanticTokens/range"
 }
@@ -90,9 +110,12 @@ fn index_lsp(source: Text, uri: Text, method: Text, params: Text, native: Bool) 
     if method == "textDocument/formatting" {
         return index_edits(source, native)
     }
+    if method == "diagnostics" and (native or inf_is_native(source)) {
+        return index_influence(source, uri)
+    }
     outline = method == "textDocument/documentSymbol" or method == "textDocument/foldingRange"
     var symbols = SynIndex([], [])
-    var unit = Unit(File("", []), [], [], [], [], ev_unprepared())
+    var unit = Unit(File("", [], []), [], [], [], [], ev_unprepared())
     if native {
         file = syn_scan(source, true)
         if index_is_semantic(method) {

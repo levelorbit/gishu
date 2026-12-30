@@ -86,7 +86,7 @@ fn gs_pack(raw: List<Text>) -> Int {
         fail("Arguments  Search limits and proof options do not apply to a measurement plan.")
     }
     var code = "\nfn gs_embedded() -> Int {\n    source = " + gs_quoted_source(source)
-    set code = code + "\n    return gs_launch(source, " + gs_quoted_source(raw[2]) + ", " + j_quote(command) + ", [" + gs_join(names, ", ") + "])\n}\n"
+    set code = code + "\n    return gs_launch(source, " + gs_quoted_source(raw[2]) + ", " + j_quote(command) + ", [" + text_join(names, ", ") + "])\n}\n"
     return os_print(1, code)
 }
 

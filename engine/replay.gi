@@ -79,6 +79,24 @@ fn gs_replay_search(unit: Unit, workload: Text, search: Text, expected: Text) ->
     return run
 }
 
+fn gs_original_run(unit: Unit, trace: Text, workload: Text, search: Text, verification: Text) -> GsRun {
+    if search != "null" {
+        return gs_replay_search(unit, workload, search, j_get(trace, "original"))
+    }
+    run = gs_replay_workload(unit, workload)
+    if run.paths[0].start.tick < 0 {
+        fail("ReplayMismatch  The recorded initial world could not be published.")
+    }
+    valid = gs_compare_record(unit, j_get(trace, "original"), run.paths[0], run.name, "original")
+    if verification != "null" {
+        mismatch = gs_verification_limits(unit, verification, run)
+        if mismatch != "" {
+            fail("ReplayMismatch  " + mismatch)
+        }
+    }
+    return run
+}
+
 fn gs_replay_record(unit: Unit, trace: Text) -> GsRun {
     identity = gs_check_identity(unit.file.source, trace)
     schema = gs_fields(trace, ["trace_version", "language_version", "program_id", "source", "workload", "original", "branches", "search", "verification"], 7)
@@ -91,22 +109,7 @@ fn gs_replay_record(unit: Unit, trace: Text) -> GsRun {
         }
         valid = gs_verification_matches(unit, verification, workload)
     }
-    var run = GsRun("", [], [])
-    if search != "null" {
-        set run = gs_replay_search(unit, workload, search, j_get(trace, "original"))
-    } else {
-        set run = gs_replay_workload(unit, workload)
-        if run.paths[0].start.tick < 0 {
-            fail("ReplayMismatch  The recorded initial world could not be published.")
-        }
-        valid = gs_compare_record(unit, j_get(trace, "original"), run.paths[0], run.name, "original")
-        if verification != "null" {
-            mismatch = gs_verification_limits(unit, verification, run)
-            if mismatch != "" {
-                fail("ReplayMismatch  " + mismatch)
-            }
-        }
-    }
+    var run = gs_original_run(unit, trace, workload, search, verification)
     if j_char(j_get(trace, "branches"), 0) != 91 {
         fail("InvalidTrace  Expected a branch sequence.")
     }

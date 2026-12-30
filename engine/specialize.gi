@@ -28,7 +28,7 @@ fn sp_header(name: Text, globals: List<Text>, params: List<Binding>, result: Tex
         set fields = append(fields, p.name + ": " + sp_native_type(p.kind))
         set i = i + 1
     }
-    return "fn " + name + "(" + gs_join(fields, ", ") + ") -> " + result + " {\n"
+    return "fn " + name + "(" + text_join(fields, ", ") + ") -> " + result + " {\n"
 }
 
 fn sp_bounds(name: Text, param: ParamSpec, code: Text) -> Text {
@@ -118,7 +118,7 @@ fn sp_shape(lines: List<Statement>) -> SpShape {
             set words = words + 2
         } else if line.tag == "capture" {
             set locals = locals + 1
-            set peak = syn_height(peak, locals)
+            set peak = ir_max(peak, locals)
         } else if line.tag == "if" {
             yes = sp_shape(line.yes)
             no = sp_shape(line.no)
@@ -126,7 +126,7 @@ fn sp_shape(lines: List<Statement>) -> SpShape {
                 return SpShape(-1, 0)
             }
             set words = words + yes.words
-            set peak = syn_height(peak, locals + syn_height(yes.live, no.live))
+            set peak = ir_max(peak, locals + ir_max(yes.live, no.live))
         }
         set i = i + 1
     }
@@ -144,7 +144,7 @@ fn sp_width(unit: Unit, scene: Decl) -> Int {
         if item.tag == "capture" {
             set words = words + 2
             set live = live + 1
-            set peak = syn_height(peak, live)
+            set peak = ir_max(peak, live)
         } else if item.tag == "do" {
             d = unit.decls[gs_lookup(unit, item.name)]
             shape = sp_shape(d.body)
@@ -164,7 +164,7 @@ fn sp_width(unit: Unit, scene: Decl) -> Int {
                 }
                 set k = k + 1
             }
-            set peak = syn_height(peak, needed)
+            set peak = ir_max(peak, needed)
         }
         set i = i + 1
     }
@@ -316,7 +316,7 @@ fn sp_kernel(unit: Unit, scene: Decl, literals: List<Text>) -> Text {
             set names = append(names, name)
         }
         set cursor = 0
-        set result = "[" + gs_join(names, ", ") + "]"
+        set result = "[" + text_join(names, ", ") + "]"
     }
     set source = source + sp_world(model, cursor)
     set cursor = sp_offset(cursor, len(unit.layout.owners))

@@ -3,13 +3,13 @@ sdk=$(xcrun --show-sdk-path)
 for part in host arena service measure trial; do
     xcrun as -arch arm64 "runtime/$part.s" -o "$sandbox/$part.o"
 done
-{ printf '.set GS_ARENA, 1\n'; cat runtime/values.s; } >"$sandbox/pooled.s"
+{ printf '.set GS_ARENA, 1\n'; cat runtime/values.s runtime/filter.s; } >"$sandbox/pooled.s"
 xcrun as -arch arm64 "$sandbox/pooled.s" -o "$sandbox/values.o"
 
 test_program() {
     target=$1
     shift
-    cat compiler/hellfire.gi engine/*.gi "$@" >"$sandbox/test.gi"
+    cat compiler/*.gi engine/*.gi "$@" >"$sandbox/test.gi"
     build/hellfirec - "@$target" <"$sandbox/test.gi" >"$sandbox/test.s"
     xcrun as -arch arm64 "$sandbox/test.s" -o "$sandbox/test.o"
     xcrun ld -arch arm64 -syslibroot "$sdk" -platform_version macos 14.0 14.0 -dead_strip -lSystem \
@@ -88,3 +88,4 @@ expect_status 0 '"passed":10050' ./hellfire examples/guarded.gi --json
 ./hellfire lsp </dev/null >"$sandbox/response"
 [ ! -s "$sandbox/response" ] || failed 'Expected an empty LSP result on EOF'
 passed
+. "$root/tests/snapshots.sh"

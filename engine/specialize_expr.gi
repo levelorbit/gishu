@@ -248,7 +248,7 @@ fn sp_expr(model: SpModel, locals: List<Binding>, node: Term, level: Int) -> Tex
         set i = i + 1
     }
     if tag == "list" {
-        return sp_checked("[" + gs_join(args, ", ") + "]")
+        return sp_checked("[" + text_join(args, ", ") + "]")
     }
-    return sp_checked(name + "(" + gs_join(args, ", ") + ")")
+    return sp_checked(name + "(" + text_join(args, ", ") + ")")
 }

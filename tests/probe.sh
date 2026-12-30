@@ -40,16 +40,40 @@ json_value verification.covered 2
 expect_status 1 '"covered":4' ./hellfire probe "$sandbox/tier.gi" tier --arg value=-100..100 --sample 4 --json
 json_value verification.complete false
 expect_status 0 '"complete":true' ./hellfire probe "$sandbox/tier.gi" tier --arg value=1..2 --json
-expect_status 3 timeout ./hellfire probe examples/handshakes.gi handshakes --arg guests=4000000000 --timeout 5ms --json
+cat >"$sandbox/limits.gi" <<'GI'
+fn iterate(count: Int) -> Int {
+    var pending = count
+    var cursor = 17
+    while pending > 0 {
+        set cursor = (cursor * 33 + pending) % 1000000007
+        set pending = pending - 1
+    }
+    return cursor
+}
+
+fn main(count: Int) -> Int {
+    var history: List<Int> = []
+    var cursor = 17
+    var step_number = 0
+    while step_number < count {
+        set cursor = (cursor * 33 + step_number) % 1000000007
+        set history = append(history, cursor)
+        set step_number = step_number + 1
+    }
+    return history[cursor % count]
+}
+GI
+expect_status 3 timeout ./hellfire probe "$sandbox/limits.gi" iterate --arg count=4000000000 --timeout 5ms --json
 json_value verification.failed 0
-expect_status 3 '"stopped_by":"memory limit"' ./hellfire probe examples/totals.gi total --arg count=4000000 --max-memory 24 --json
+expect_status 3 '"stopped_by":"memory limit"' ./hellfire probe "$sandbox/limits.gi" main --arg count=4000000 --max-memory 24 --json
 json_value verification.covered 0
 json_value verification.failed 0
-expect_status 3 '"stopped_by":"memory limit"' ./hellfire optimize examples/totals.gi --arg count=4000000 --max-memory 24 --json
+expect_status 3 '"stopped_by":"memory limit"' ./hellfire optimize "$sandbox/limits.gi" --arg count=4000000 --max-memory 24 --json
 json_value paths_tested 0
 json_value regressions_observed 0
 json_value candidates.0.samples 0
-expect_status 0 '"complete":true' ./hellfire probe examples/totals.gi total --arg count=40000 --max-memory 24 --json
+expect_status 0 '"complete":true' ./hellfire probe "$sandbox/limits.gi" main --arg count=40000 --max-memory 24 --json
+expect_status 1 AllocationPossible ./hellfire check "$sandbox/limits.gi" --no-alloc main --json
 expect_status 2 Arguments ./hellfire probe "$sandbox/tier.gi" tier --arg 'wrong' --json
 
 ./hellfire emit examples/totals.gi --variant stream --show-source >"$sandbox/stream.gi"

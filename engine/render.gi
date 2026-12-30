@@ -43,6 +43,13 @@ fn gs_inspect_names(unit: Unit, frames: List<Frame>, inspect: List<Text>) -> Lis
     return names
 }
 
+fn gs_inspected_field(unit: Unit, world: World, field: CpField) -> EvResult {
+    if field.index >= 0 {
+        return EvResult(world.values[field.index], [], gs_no_issue())
+    }
+    return ev_inspect(unit, world, field.name, false)
+}
+
 fn gs_inspection(unit: Unit, world: World, names: List<Text>, label: Text, json: Bool) -> Text {
     if world.tick < 0 {
         if json {
@@ -71,17 +78,10 @@ fn gs_inspection(unit: Unit, world: World, names: List<Text>, label: Text, json:
     set i = 0
     while i < len(ordered) {
         name = ordered[i].name
-        slot = ordered[i].index
         if i == 0 or name != ordered[i - 1].name {
-            var value = ev_none()
-            var issue = gs_no_issue()
-            if slot >= 0 {
-                set value = world.values[slot]
-            } else {
-                result = ev_inspect(unit, world, name, false)
-                set value = result.value
-                set issue = result.error
-            }
+            result = gs_inspected_field(unit, world, ordered[i])
+            value = result.value
+            issue = result.error
             if issue.code == "" {
                 if json {
                     set values = append(values, j_quote(name) + ":" + gs_val(value))
@@ -97,13 +97,13 @@ fn gs_inspection(unit: Unit, world: World, names: List<Text>, label: Text, json:
         set i = i + 1
     }
     if json {
-        set out = "{\"tick\":" + text(world.tick) + ",\"values\":{" + gs_join(values, ",") + "}"
+        set out = "{\"tick\":" + text(world.tick) + ",\"values\":{" + text_join(values, ",") + "}"
         if len(errors) != 0 {
-            set out = out + ",\"inspection_errors\":{" + gs_join(errors, ",") + "}"
+            set out = out + ",\"inspection_errors\":{" + text_join(errors, ",") + "}"
         }
         return out + "}"
     }
-    return out + gs_join(errors, "")
+    return out + text_join(errors, "")
 }
 
 fn gs_candidate(path: Path) -> World {
@@ -173,7 +173,7 @@ fn gs_origin(unit: Unit, file: Text, i: Int) -> Text {
     if i < 0 or i >= len(unit.file.tokens) {
         return file
     }
-    return gs_location(file, unit.file.source, unit.file.tokens[i].offset)
+    return gs_location(file, unit.file.source, token_start(unit.file, i))
 }
 
 fn gs_why(unit: Unit, file: Text, frame: Frame) -> Text {

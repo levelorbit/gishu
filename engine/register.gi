@@ -293,44 +293,30 @@ fn reg_function(program: Program, d: Definition, guard: Bool, inline: Bool, stoc
     symbol = "_g_" + d.name
     var code = ".p2align 2\n.globl " + symbol + "\n" + symbol + ":\n"
     if guard {
-        set code = code + "mov x9, sp\ncmp x9, x28\nb.hs 1f\nb _gi_stack\n1:\n"
+        set code = code + "cmp sp, x28\nb.hs 1f\nb _gi_stack\n1:\n"
     }
     return code + body.code + reg_move(0, body.slot) + "ret\n"
 }
 
 fn reg_assembly(program: Program, entry: Text, variant: Text) -> Text {
-    if variant == "series" or variant == "stream" {
-        stock = compile_native(program, entry)
-        candidate = app_rewrite(program, variant)
-        if candidate == "" {
-            return stock
-        }
+    if app_source_variant(variant) or gs_find(variant, "+") >= 0 {
+        valid = native_validate(program)
+        candidate = app_requested_rewrite(program, variant, "!")
         return compile_native(analyze(scan(candidate)), entry)
     }
     if variant != "register" and variant != "inline" {
         return compile_native(program, entry)
     }
-    var originals: List<Text> = []
+    originals = native_selected(program, entry, entry != "")
+    var bodies: List<Text> = []
     var i = 0
-    while i < len(program.definitions) {
-        d = program.definitions[i]
-        if not d.shape and d.body != d.end {
-            set originals = append(originals, emit_function(program, d, entry != ""))
-        } else {
-            set originals = append(originals, "")
-        }
-        set i = i + 1
-    }
-    var code = ".subsections_via_symbols\n.text\n"
-    set i = 0
     while i < len(originals) {
         if originals[i] != "" {
-            set code = code + reg_function(program, program.definitions[i], entry != "", variant == "inline", originals[i])
+            set bodies = append(bodies, reg_function(program, program.definitions[i], entry != "", variant == "inline", originals[i]))
+        } else {
+            set bodies = append(bodies, "")
         }
         set i = i + 1
     }
-    if entry != "" and entry != "!" {
-        set code = code + entry_code(program, entry)
-    }
-    return code
+    return native_assemble(program, entry, bodies)
 }

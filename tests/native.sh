@@ -8,9 +8,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 suite="$sandbox/Hellfire Native"
 mkdir -p "$suite/build"
-cp -R "$root/hellfire" "$root/std" "$root/compiler" "$root/runtime" "$root/engine" "$root/tools" "$root/examples" "$root/tests" "$suite"
+cp -R "$root/hellfire" "$root/README.md" "$root/std" "$root/compiler" "$root/runtime" "$root/engine" "$root/tools" "$root/examples" "$root/tests" "$suite"
 if [ ! -x "$root/build/hellfirec" ]; then "$root/hellfire" bootstrap; fi
 cp "$root/build/hellfirec" "$suite/build"
+cp -R "$root/bootstrap" "$sandbox/"
 cd "$suite"
 root=$suite
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -57,11 +58,41 @@ program() {
 
 LC_ALL=C ./hellfire rebuild
 passed
-build/hellfirec - main <compiler/hellfire.gi >"$sandbox/self.s"
-./hellfire emit compiler/hellfire.gi main >"$sandbox/public.s"
+LC_ALL=C; export LC_ALL
+version=$(./hellfire --version | awk '{ print $2 }')
+case "$version" in
+    *-unstable) ;;
+    *) failed "Unstable builds must identify themselves" ;;
+esac
+grep -Fq "return \"$version\"" engine/common.gi || failed "Compiler and command versions differ"
+grep -Fq "**$version**" "$suite/README.md" || failed "README and command versions differ"
+passed
+cat compiler/*.gi >"$sandbox/compiler.gi"
+build/hellfirec - main <"$sandbox/compiler.gi" >"$sandbox/self.s"
+./hellfire emit "$sandbox/compiler.gi" main >"$sandbox/public.s"
 cmp "$sandbox/self.s" "$sandbox/public.s" || failed "Driver changed compiler output"
 passed
+./hellfire check "$sandbox/compiler.gi" --entry main --strict --json >"$sandbox/compiler-audit.json"
+cat "$sandbox/compiler.gi" engine/*.gi >"$sandbox/tools.gi"
+./hellfire check "$sandbox/tools.gi" --library --strict --json >"$sandbox/tools-audit.json"
+passed
+
 cp build/hellfirec "$sandbox/previous"
+reject 'Missing or non-executable bootstrap/hellfirec' ./hellfire bootstrap
+mv "$sandbox/bootstrap" .
+mkdir "$sandbox/failed-digest"
+printf '%s\n' '#!/bin/sh' 'cat bootstrap/SHA256SUMS' 'exit 1' >"$sandbox/failed-digest/shasum"
+chmod +x "$sandbox/failed-digest/shasum"
+reject 'Cannot verify bootstrap/hellfirec' env PATH="$sandbox/failed-digest:$PATH" ./hellfire bootstrap
+reject 'Refusing to overwrite the bootstrap compiler' ./hellfire build examples/add.gi --entry add -o bootstrap/hellfirec
+chmod -x bootstrap/hellfirec
+reject 'Missing or non-executable bootstrap/hellfirec' ./hellfire bootstrap
+chmod +x bootstrap/hellfirec
+printf 'changed' >>bootstrap/hellfirec
+reject 'Cannot verify bootstrap/hellfirec' ./hellfire bootstrap
+cmp build/hellfirec "$sandbox/previous" || failed "Failed bootstrap damaged the installed compiler"
+passed
+
 cp compiler/hellfire.gi "$sandbox/source"
 printf '\nfn broken() -> Int { return false }\n' >>compiler/hellfire.gi
 if ./hellfire rebuild >"$sandbox/log" 2>&1; then failed "Installed an invalid compiler"; fi
@@ -179,6 +210,12 @@ equal 5 "$calc" '2 + 3'
 printf 'fn main() -> Int {return 1}\n' >"$sandbox/program.gi"
 printf 'fn oops() -> Text {\n    return 32\n}\n' >"$sandbox/broken library.gi"
 reject 'broken library.gi:2:12' ./hellfire check --with std/core.gi --with "$sandbox/broken library.gi" "$sandbox/program.gi"
+reject 'broken library.gi:2:12' ./hellfire check "$sandbox/program.gi" --std --with "$sandbox/broken library.gi" --strict
+reject 'broken library.gi:2:12' ./hellfire check --std --with "$sandbox/broken library.gi" - <"$sandbox/program.gi"
+if ./hellfire check --std --with "$sandbox/broken library.gi" "$sandbox/program.gi" --json >"$sandbox/locations.json"; then
+    failed 'Expected an invalid shared definition to fail'
+fi
+equal "$sandbox/broken library.gi:2:12" plutil -extract location raw -o - "$sandbox/locations.json"
 
 program 720 'fn main() -> Int { return factorial(6) }
 fn factorial(n: Int) -> Int { if n <= 1 {return 1} return n * factorial(n - 1) }'
@@ -224,6 +261,8 @@ invalid UnknownType 'fn main(x: Ghost) -> Int { return 1 }'
 invalid DuplicateName 'fn x()->Int{return 1} fn x()->Int{return 2}'
 invalid Shadowing 'fn main()->Int{a=1 a=2 return a}'
 invalid ReservedName 'fn main()->Int{ state=3 return state }'
+invalid ReservedName 'record Count { n:Int } fn read(state:Count)->Int{return state.n}'
+reject ReservedName ./hellfire fmt "$sandbox/bad.gi" --stdout
 invalid TypeMismatch 'fn main()->Int{return true}'
 invalid TypeMismatch 'fn main()->Int{ xs=[1,"a"] return len(xs) }'
 invalid TypeMismatch 'fn main()->Int{ if 1 { return 2 } return 3 }'
@@ -249,9 +288,27 @@ printf '%s\n' 'fn main()->Int{return main()}' >"$sandbox/program.gi"
 reject StackLimit ./hellfire run "$sandbox/program.gi"
 . "$root/tests/plans.sh"
 . "$root/tests/spec.sh"
+. "$root/tests/backend.sh"
 . "$root/tests/memory.sh"
 . "$root/tests/experiments.sh"
+. "$root/tests/storage.sh"
+. "$root/tests/builders.sh"
+. "$root/tests/transfer.sh"
+. "$root/tests/unicode.sh"
+. "$root/tests/workloads.sh"
+. "$root/tests/filter.sh"
+. "$root/tests/lowering.sh"
+. "$root/tests/arithmetic.sh"
+. "$root/tests/counters.sh"
+. "$root/tests/reductions.sh"
+. "$root/tests/tables.sh"
+. "$root/tests/size.sh"
+. "$root/tests/portable.sh"
+. "$root/tests/influence.sh"
+. "$root/tests/explore_native.sh"
 . "$root/tests/specialize.sh"
+. "$root/tests/specialization.sh"
+. "$root/tests/layout.sh"
 . "$root/tests/probe.sh"
 . "$root/tests/lsp.sh"
 printf 'PASS     %s native checks\n' "$checks"

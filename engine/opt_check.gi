@@ -19,7 +19,7 @@ fn opt_metric_scope(scope: CheckScope, position: Int) -> CheckScope {
 
 fn opt_metric_valid(scope: CheckScope, expr: Term) -> Bool {
     if expr.tag == "name" and slot_of(scope.locals, expr.op) < 0 {
-        fail(syn_error(scope.program.unit.file, expr.start, expr.after, "UnknownMetric", "unknown measurement " + expr.op + ". Choose " + gs_join(opt_metric_names(), ", ") + " or a baseline_ value"))
+        fail(syn_error(scope.program.unit.file, expr.start, expr.after, "UnknownMetric", "unknown measurement " + expr.op + ". Choose " + text_join(opt_metric_names(), ", ") + " or a baseline_ value"))
     }
     if expr.tag == "call" {
         fail(syn_error(scope.program.unit.file, expr.start, expr.after, "InvalidMetric", "use an expression over the measured values"))

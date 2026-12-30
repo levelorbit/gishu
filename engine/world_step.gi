@@ -32,7 +32,7 @@ fn ev_step(unit: Unit, world: World, call: Call, trace: Bool) -> Frame {
     }
     d = unit.decls[slot]
     if d.tag != "step" {
-        message = ev_label(d.tag) + " `" + call.name + "` is not a step"
+        message = check_label(d.tag) + " `" + call.name + "` is not a step"
         error = Issue("Driver", "NotAStep", message, position, position + 1, [])
         return ev_reject(world, call, position, [], [], ev_no_world(), error)
     }
@@ -62,7 +62,6 @@ fn ev_actions(unit: Unit, world: World, d: Decl, call: Call, trace: Bool) -> Fra
     var outputs: List<Val> = []
     var values = world.values
     var cache = unit.layout.empty
-    blank = unit.layout.blank
     while pc < end or level > 0 {
         if pc >= end {
             set level = level - 1
@@ -74,7 +73,7 @@ fn ev_actions(unit: Unit, world: World, d: Decl, call: Call, trace: Bool) -> Fra
         } else {
             var opcode = 0
             var operand = 0
-            var site = blank
+            var site = unit.layout.blank
             if compiled {
                 instruction = code[pc]
                 set opcode = instruction.opcode

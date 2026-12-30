@@ -15,13 +15,6 @@ fn ev_type_error(term: Term, expected: Text) -> Issue {
     return Issue("Driver", "TypeMismatch", "the supplied expression inputs must match " + expected, term.start, term.after, [])
 }
 
-fn ev_label(tag: Text) -> Text {
-    if tag == "fn" {
-        return "function"
-    }
-    return tag
-}
-
 fn ev_kind(v: Val) -> Text {
     if v.tag == 1 {
         return "Int"

@@ -113,7 +113,7 @@ fn pr_literal(s: Text, pos: Int, kind: Text) -> PrLiteral {
             set entries = append(entries, value.source)
             set i = j_ws(s, value.after)
             if j_char(s, i) == 93 {
-                return PrLiteral("[" + gs_join(entries, ", ") + "]", i + 1)
+                return PrLiteral("[" + text_join(entries, ", ") + "]", i + 1)
             }
             if j_char(s, i) != 44 {
                 return bad

@@ -37,17 +37,21 @@ model="$sandbox/measure.gi"
 cat examples/guarded.gi >"$model"
 printf '\n%s\n' 'optimize simulation { target = 1000000000x preserve = behavior }' >>"$model"
 samples="$sandbox/measurements.json"
-expect_status 3 TARGET_UNMET ./hellfire optimize "$model" --scenario two_draws --inputs 40,51 --cases 20 --samples "$samples" --json
+expect_status 3 INCOMPLETE ./hellfire optimize "$model" --scenario two_draws --inputs 40,51 --cases 20 --samples "$samples" --json
 cmp "$sandbox/report.json" "$samples" || failed "The saved measurements differ from the displayed results"
 passed
 json_value parameters.0.name first
 json_value parameters.1.high 99
-json_value target_met false
+json_value stopped_by 'case limit'
+json_value candidates.0.eligible false
+json_value candidates.0.feasible false
+grep -Fq '"target_met":null' "$samples" && grep -Fq '"fastest":null' "$samples" && grep -Fq '"frontier":[]' "$samples" || failed "Selected a strategy after partial scenario coverage"
+passed
 json_value compiler "Hellfire $(./hellfire --version | awk '{ print $2 }')"
 json_value paths_tested 20
 status=0
-./hellfire optimize "$model" --scenario two_draws --inputs 40,51 --cases 20 >"$sandbox/ambition" || status=$?
-[ "$status" = 3 ] && grep -Fq 'To reach 1,000,000,000× on this input' "$sandbox/ambition" || failed "Missing speedup shortfall"
+./hellfire optimize "$model" --scenario exact_limit >"$sandbox/ambition" || status=$?
+[ "$status" = 3 ] && grep -Fq TARGET_UNMET "$sandbox/ambition" && grep -Fq 'To reach 1,000,000,000× on this input' "$sandbox/ambition" || failed "Missing speedup shortfall"
 passed
 status=0
 ./hellfire optimize examples/handshakes.gi --plan smaller --arg guests=5 >"$sandbox/memory-gap" || status=$?
@@ -112,6 +116,58 @@ json_value candidates.3.counterexample.expected.result 27
 json_value candidates.3.counterexample.actual.result 31
 json_value candidates.3.on_frontier false
 json_value candidates.3.samples 0
+printf '%s\n' '[[2],[3]]' >"$sandbox/rounds.json"
+expect_status 0 MEASURED ./hellfire optimize "$poly" --candidate "$sandbox/same.gi" --candidate "$poly" --candidate "$sandbox/wrong.gi" --rounds 3 --workloads "$sandbox/rounds.json" --samples "$sandbox/rounds-data.json" --json
+cmp "$sandbox/report.json" "$sandbox/rounds-data.json" || failed "Lost timing rounds from the saved evidence"
+json_value workloads.0.requested_rounds 3
+json_value workloads.0.behavior_complete true
+json_value workloads.0.candidates.0.allocation_samples 1
+json_value workloads.0.candidates.3.duplicate_of 0
+json_value workloads.0.candidates.4.counterexample.inputs.0 2
+json_value workloads.0.candidates.4.samples 0
+json_value workloads.1.candidates.2.rounds.2.samples 1000
+grep -Fq '"round_order":[[0,1,2],[2,1,0],[1,2,0]]' "$sandbox/report.json" || failed "Expected reversal and rotation, omitting duplicate and rejected programs"
+grep -Fq '"round_order":[[1,2,0],[0,2,1],[2,0,1]]' "$sandbox/report.json" || failed "Expected an independent first candidate on the next workload"
+grep -Fq '"representative_round":null,"rounds":[]' "$sandbox/report.json" || failed "Missing unmeasured round evidence"
+passed
+round_path=workloads.0.candidates.0
+round_value() {
+    /usr/bin/plutil -extract "$round_path.$1" raw -o - "$sandbox/report.json"
+}
+representative=$(round_value representative_round)
+elapsed=$(round_value total_ns)
+batch=$(round_value batch_size)
+json_value "$round_path.rounds.$representative.total_ns" "$elapsed"
+json_value "$round_path.rounds.$representative.batch_size" "$batch"
+/usr/bin/plutil -extract "$round_path.raw_ns" json -o "$sandbox/selected.json" "$sandbox/report.json"
+/usr/bin/plutil -extract "$round_path.rounds.$representative.raw_ns" json -o "$sandbox/block.json" "$sandbox/report.json"
+cmp "$sandbox/selected.json" "$sandbox/block.json" || failed "Representative observations came from a different round"
+below=0
+above=0
+for round in 0 1 2; do
+    duration=$(round_value "rounds.$round.total_ns")
+    width=$(round_value "rounds.$round.batch_size")
+    if [ "$((duration * batch))" -lt "$((elapsed * width))" ]; then below=$((below + 1)); fi
+    if [ "$((duration * batch))" -gt "$((elapsed * width))" ]; then above=$((above + 1)); fi
+done
+[ "$below" -le 1 ] && [ "$above" -le 1 ] || failed "Expected the median of normalized round means"
+passed
+expect_status 0 MEASURED ./hellfire optimize examples/add.gi --inputs 1,2 --rounds 1 --json
+json_value candidates.0.samples 1000
+expect_status 3 INCOMPLETE ./hellfire optimize examples/add.gi --inputs 1,2 --rounds 9 --timeout 0ms --save-builds "$sandbox/aborted-rounds" --json
+json_value stopped_by timeout
+json_value requested_rounds 9
+json_value complete false
+grep -Fq '"fastest":null' "$sandbox/report.json" && grep -Fq '"builds":[]' "$sandbox/report.json" || failed "Accepted a partially timed build"
+passed
+for rounds in 0 2 11; do
+    expect_status 2 InvalidLimit ./hellfire optimize examples/add.gi --inputs 1,2 --rounds "$rounds" --json
+done
+expect_status 2 Arguments ./hellfire optimize examples/add.gi --inputs 1,2 --rounds -1 --json
+expect_status 2 Arguments ./hellfire compare "$poly" "$poly" --inputs 1 --rounds 3 --json
+expect_status 2 Arguments ./hellfire optimize examples/routes.gi --rounds 3 --json
+expect_status 2 Arguments ./hellfire optimize "$model" --scenario exact_limit --rounds 3 --json
+expect_status 2 Arguments ./hellfire optimize "$model" --scenario exact_limit --specialize --rounds 3 --json
 expect_status 0 '"mode":"native"' ./hellfire report "$poly" --json
 expect_status 0 '"mode":"native"' ./hellfire report --std examples/calculator.gi --json
 expect_status 0 '"inputs":["6 * 7"]' ./hellfire optimize --std examples/calculator.gi --arg 'expression=6 * 7' --json
@@ -152,6 +208,19 @@ equal 7 "$exported/candidate-0" 4 3
 expect_status 2 Arguments ./hellfire optimize examples/routes.gi --save-builds "$sandbox/not-built" --json
 expect_status 3 INCOMPLETE ./hellfire optimize examples/add.gi --inputs 1,2 --timeout 0ms --save-builds "$sandbox/partial" --json
 [ -f "$sandbox/partial/report.json" ] && [ ! -e "$sandbox/partial/candidate-0" ] || failed "Exported a candidate without completed evidence"
+passed
+expect_status 3 INCOMPLETE ./hellfire optimize "$poly" --candidate "$sandbox/wrong.gi" --arg x=0..5 --inputs 0 --cases 1 --save-builds "$sandbox/sampled" --json
+json_value complete false
+json_value paths_tested 1
+json_value total_paths 6
+json_value stopped_by 'case limit'
+json_value candidates.0.samples 1000
+json_value candidates.0.eligible false
+json_value candidates.0.on_frontier false
+[ "$(/usr/bin/plutil -extract candidates.0.peak_process_bytes raw -o - "$sandbox/report.json")" -gt 0 ] || failed "Lost sampled memory data"
+grep -Fq '"fastest":null' "$sandbox/report.json" && grep -Fq '"builds":[]' "$sandbox/report.json" || failed "Accepted a build from a sampled range"
+cmp "$sandbox/report.json" "$sandbox/sampled/report.json" || failed "Lost the sampled build report"
+[ ! -e "$sandbox/sampled/candidate-0" ] || failed "Exported an incompletely checked executable"
 passed
 reject 'Remove --entry' ./hellfire emit examples/totals.gi --variant stream --show-source nonexistent
 expect_status 0 '"result":42' ./hellfire run --std examples/calculator.gi '6 * 7' --json
@@ -239,7 +308,7 @@ scenario charge_once { expect true }
 scenario twice { expect false }
 optimize charge_once { maximize throughput preserve behavior }
 GI
-expect_status 0 '"mode":"measurement"' ./hellfire optimize --with examples/experiments.gi examples/guarded.gi --plan storage --scenario two_draws --inputs 40,51 --cases 20 --json
+expect_status 3 INCOMPLETE ./hellfire optimize --with examples/experiments.gi examples/guarded.gi --plan storage --scenario two_draws --inputs 40,51 --cases 20 --json
 json_value candidates.3.heap_allocations 0
 json_value candidates.3.allocation_samples 1
 json_value candidates.2.requested_bytes "$(/usr/bin/plutil -extract candidates.3.requested_bytes raw -o - "$sandbox/report.json")"

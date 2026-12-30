@@ -72,6 +72,17 @@ fn qa_arm_hosted() -> Bool {
     if page != 1 or pageoff != 1 or qa_arm_u32(bytes, 340) == 0 {
         fail("EncoderFailed  Missing text address relocations or runtime imports")
     }
+    key = ".subsections_via_symbols\n.text\n.globl _g_read\n_g_read:\n"
+    address_load = native_address(native_table_bytes([255, 17, 93], 0), 11)
+    raw = arm_native_object(key + address_load + "ldrb w0, [x11, x0]\nret\n")
+    offset = qa_arm_u32(raw, 232)
+    if qa_arm_u32(raw, 224) != 3 or offset % 8 != 0 or raw[offset] != 255 or raw[offset + 1] != 17 or raw[offset + 2] != 93 {
+        fail("EncoderFailed  Private tables must contain only their indexed bytes")
+    }
+    start = qa_arm_u32(raw, 152)
+    if qa_arm_u32(raw, start) != 2415919115 or qa_arm_u32(raw, start + 4) != 2432696683 {
+        fail("EncoderFailed  Literal relocations must preserve the destination register")
+    }
     return true
 }
 
@@ -102,6 +113,29 @@ fn gs_encoder_tests() -> Text {
         41, 1, 0, 203, 32, 1, 64, 249, 191, 3, 0, 145, 253, 123, 193, 168,
         192, 3, 95, 214, 96, 0, 32, 212
     ])
+    loads = qa_arm_bytes("indexed table loads", "ldrb w0, [x1, x2]\nldrsb x3, [x4, x5]\nldrh w6, [x7, x8, lsl #1]\nldrsh x9, [x10, x11, lsl #1]\nldr w12, [x13, x14, lsl #2]\nldrsw x15, [x16, x17, lsl #2]\nldr x0, [x1, x2, lsl #3]\n", [
+        32, 104, 98, 56, 131, 104, 165, 56, 230, 120, 104, 120, 73, 121, 171, 120,
+        172, 121, 110, 184, 15, 122, 177, 184, 32, 120, 98, 248
+    ])
+    staging = qa_arm_bytes("pre-indexed stack stores", "stp x0, x7, [sp, #-32]!\nstp x3, x23, [sp, #-512]!\nstr x20, [sp, #-256]!\nstr x3, [sp, #-48]!\n", [
+        224, 31, 190, 169, 227, 95, 160, 169, 244, 15, 16, 248, 227, 15, 29, 248
+    ])
+    restoring = qa_arm_bytes("post-indexed stack loads", "ldp x19, x20, [sp], #16\nldp x21, x22, [sp], #496\nldp x1, x28, [sp], #504\nldp x0, x7, [sp], #-512\n", [
+        243, 83, 193, 168, 245, 91, 223, 168, 225, 243, 223, 168, 224, 31, 224, 168
+    ])
+    compact = IrAllocation([], 80, true)
+    limit = IrAllocation([], 81, true)
+    wide = IrAllocation([], 83, true)
+    if not native_has(ir_frame(compact, false), "ldr x27, [sp, #64]\nldp x19, x20, [sp], #496\nldp x29, x30, [sp], #16") {
+        fail("EncoderFailed  Restore saved registers before releasing the frame")
+    }
+    if not native_has(ir_frame(limit, true), "stp x19, x20, [sp, #-512]!") or not native_has(ir_frame(limit, false), "add sp, sp, #512") or not native_has(ir_frame(wide, true), "sub sp, sp, #528") {
+        fail("EncoderFailed  The negative and positive pair offsets have different limits")
+    }
+    checked_stack = qa_arm_bytes("compare stack pointer", "cmp sp, x28\ncmp sp, x0\n", [255, 99, 60, 235, 255, 99, 32, 235])
+    counted = qa_arm_bytes("conditional increments", "cinc x0, x9, ne\ncinc x14, x19, gt\n", [32, 5, 137, 154, 110, 214, 147, 154])
+    shifted = qa_arm_bytes("scaled table steps", "sub x0, x1, x0, lsl #4\nadd x2, x10, x12, lsl #33\n", [32, 16, 0, 203, 66, 133, 12, 139])
+    divide = qa_arm_bytes("constant division", "umulh x9, x3, x9\nasr x9, x9, #62\nadd x4, x9, x15, lsr #63\n", [105, 124, 201, 155, 41, 253, 126, 147, 36, 253, 79, 139])
     object = qa_arm_object()
     hosted = qa_arm_hosted()
     return "PASS  ARM64 scalar operations, traps, branches, calls, stack addressing and Mach-O objects"
