@@ -89,7 +89,7 @@ fn gs_native_trace(source: Text, args: GsArgs) -> GsOutput {
     unit = document.unit
     if outline {
         if args.json {
-            return GsOutput(0, "{\"status\":\"PASS\",\"outline\":" + tr_json_outline(unit) + "}")
+            return GsOutput(0, tr_json_document(unit))
         }
         return GsOutput(0, tr_outline(unit, args.file, tr_lines(source)))
     }

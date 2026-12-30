@@ -1,3 +1,35 @@
+fn tr_json_signature(d: Decl) -> Text {
+    if d.tag == "type" {
+        return ",\"range\":{\"low\":" + text(d.ranges[0].low) + ",\"high\":" + text(d.ranges[0].high) + "}"
+    }
+    if d.tag != "fn" and d.tag != "step" and d.tag != "record" {
+        if d.result != "" {
+            return ",\"type\":" + gs_type_json(d.result)
+        }
+        return ""
+    }
+    var items: List<Text> = []
+    var i = 0
+    while i < len(d.params) {
+        p = d.params[i]
+        item = "{\"name\":" + j_quote(p.name) + ",\"type\":" + gs_type_json(index_input_type(p, false)) + "}"
+        set items = append(items, item)
+        set i = i + 1
+    }
+    if d.tag == "record" {
+        return ",\"fields\":" + j_join(items)
+    }
+    var out = ",\"parameters\":" + j_join(items)
+    if d.tag == "fn" {
+        set out = out + ",\"result\":" + gs_type_json(d.result)
+    }
+    return out
+}
+
+fn tr_json_document(unit: Unit) -> Text {
+    return "{\"status\":\"PASS\",\"compiler_version\":" + j_quote(gs_version()) + ",\"program_id\":" + j_quote(gs_id(unit.file.source)) + ",\"outline\":" + tr_json_outline(unit) + "}"
+}
+
 fn tr_json_outline(unit: Unit) -> Text {
     var items: List<Text> = []
     var i = 0
@@ -5,7 +37,7 @@ fn tr_json_outline(unit: Unit) -> Text {
         d = unit.decls[i]
         name = gs_span_json(unit.file, d.position, d.position + 1)
         extent = gs_span_json(unit.file, d.start, d.after)
-        set items = append(items, "{\"title\":" + j_quote(d.name) + ",\"kind\":" + j_quote(check_label(d.tag)) + ",\"level\":1,\"span\":" + name + ",\"extent\":" + extent + "}")
+        set items = append(items, "{\"title\":" + j_quote(d.name) + ",\"kind\":" + j_quote(check_label(d.tag)) + ",\"level\":1,\"span\":" + name + ",\"extent\":" + extent + tr_json_signature(d) + "}")
         set i = i + 1
     }
     return j_join(items)

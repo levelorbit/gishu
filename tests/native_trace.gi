@@ -25,7 +25,15 @@ fn gs_native_trace_tests() -> Text {
     set source = source + "    var total: Int = 0\n    var i = 0\n    while i < len(row.cells) {\n"
     set source = source + "        set total = total + triple(row.cells[i].value)\n        unrelated = other.value\n        set i = i + 1\n    }\n    return total\n}\n"
     set source = source + "fn main() -> Int { return sum(Row([Cell(3)]), Label(\"λ\")) }\n"
-    outline = j_array(j_get(nt_report(source, "--outline"), "outline"))
+    document = nt_report(source, "--outline")
+    identified = nt_assert(j_str(j_get(document, "compiler_version")) == gs_version() and j_str(j_get(document, "program_id")) == gs_id(source), "outline provenance")
+    outline = j_array(j_get(document, "outline"))
+    fields = j_array(j_get(outline[2], "fields"))
+    record_type = nt_assert(j_str(j_get(fields[0], "name")) == "cells" and j_str(j_get(j_get(fields[0], "type"), "List")) == "Cell", "record fields in declaration order")
+    params = j_array(j_get(outline[4], "parameters"))
+    signature = nt_assert(len(params) == 2 and j_str(j_get(params[0], "name")) == "row" and j_str(j_get(params[1], "type")) == "Label" and j_str(j_get(outline[4], "result")) == "Int", "checked function signature")
+    listing = gs_native_trace(source, gs_arguments(["trace", "cells.gi", "--outline"]))
+    readable = nt_assert(gs_find(listing.body, "sum(row: Row, other: Label) -> Int") >= 0, "readable function signature")
     ordered = nt_assert(len(outline) == 6 and j_str(j_get(outline[0], "kind")) == "record" and j_str(j_get(outline[5], "title")) == "main", "declaration order")
     spans = nt_assert(nt_excerpt(source, j_get(outline[4], "span")) == "sum" and gs_ends(nt_excerpt(source, j_get(outline[4], "extent")), "return total\n}"), "UTF-8 declaration range")
     fn_info = nt_report(source, "sum")

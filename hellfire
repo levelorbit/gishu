@@ -65,6 +65,7 @@ Hellfire   Apple Silicon
   hellfire compare FILE --without HELPER --entry NAME --challenge
   hellfire compare FILE --without INVARIANT
   hellfire probe FILE FUNCTION [--arg NAME=VALUE]
+  hellfire docs [FILE] [--json]          Show the standard library API or a file’s declarations
   hellfire trace FILE NAME
   hellfire trace FILE --outline
   hellfire report FILE
@@ -914,7 +915,7 @@ for argument do
                 esac ;;
             --std)
                 case "$requested" in
-                    trace|optimize|compare|report|probe|replay|explain|check) set -- "$@" --with "$root/std/core.gi" ;;
+                    docs|trace|optimize|compare|report|probe|replay|explain|check) set -- "$@" --with "$root/std/core.gi" ;;
                     *) set -- "$@" "$argument" ;;
                 esac ;;
             --variant) [ -z "$variant" ] || die "Duplicate --variant option."; reading_variant=yes ;;
@@ -991,6 +992,14 @@ case "$action" in
     test)
         [ "$#" -eq 1 ] || die "Usage  hellfire test"
         exec /bin/sh "$root/tests/native.sh"
+        ;;
+    docs)
+        shift
+        if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --json ]; }; then
+            cd "$root"
+            set -- std/core.gi "$@"
+        fi
+        use_engine trace --outline "$@"
         ;;
     explain)
         for argument do

@@ -25,7 +25,7 @@ fn tr_outline(unit: Unit, path: Text, lines: IndexLines) -> Text {
         while byte_count(kind) < 10 {
             set kind = kind + " "
         }
-        set out = out + "\n  " + row + "  " + kind + " " + d.name
+        set out = out + "\n  " + row + "  " + kind + " " + index_signature(d)
         set i = i + 1
     }
     return out
@@ -145,7 +145,7 @@ fn tr_run(unit: Unit, name: Text, outline: Bool, run: GsRun, json: Bool) -> Text
             fail(gs_fault(unit.file, ev_driver_error("ConflictingInputs", "An outline does not take runtime inputs.")))
         }
         if json {
-            return "{\"status\":\"PASS\",\"outline\":" + tr_json_outline(unit) + "}"
+            return tr_json_document(unit)
         }
         return tr_outline(unit, file, tr_lines(unit.file.source))
     }

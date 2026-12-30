@@ -194,6 +194,31 @@ fn index_capture_tag(tag: Text) -> Text {
     return tag
 }
 
+fn index_signature(d: Decl) -> Text {
+    var out = d.name
+    if d.tag == "fn" or d.tag == "step" or d.tag == "record" {
+        set out = out + "("
+        var i = 0
+        while i < len(d.params) {
+            if i > 0 {
+                set out = out + ", "
+            }
+            p = d.params[i]
+            set out = out + p.name + ": " + index_input_type(p, false)
+            set i = i + 1
+        }
+        set out = out + ")"
+        if d.tag == "fn" {
+            set out = out + " -> " + d.result
+        }
+    } else if d.tag == "type" {
+        set out = out + " = " + text(d.ranges[0].low) + ".." + text(d.ranges[0].high)
+    } else if d.result != "" {
+        set out = out + "  " + d.result
+    }
+    return out
+}
+
 fn index_hover(unit: Unit, symbols: SynIndex, sym: SynSymbol, lines: IndexLines) -> Text {
     d = unit.decls[sym.owner]
     var i = 0
@@ -209,27 +234,8 @@ fn index_hover(unit: Unit, symbols: SynIndex, sym: SynSymbol, lines: IndexLines)
         }
         return index_capture_tag(sym.tag) + " " + d.name + "." + sym.name + "  " + kind
     }
-    var out = check_label(d.tag) + " " + d.name
-    if d.tag == "fn" or d.tag == "step" or d.tag == "record" {
-        set out = out + "("
-        while i < len(d.params) {
-            if i > 0 {
-                set out = out + ", "
-            }
-            p = d.params[i]
-            set out = out + p.name + ": " + index_input_type(p, false)
-            set i = i + 1
-        }
-        set out = out + ")"
-        if d.tag == "fn" {
-            set out = out + " -> " + d.result
-        }
-    } else if d.result != "" {
-        set out = out + "  " + d.result
-    }
-    if d.tag == "type" {
-        set out = out + " = " + text(d.ranges[0].low) + ".." + text(d.ranges[0].high)
-    } else if d.tag == "invariant" {
+    var out = check_label(d.tag) + " " + index_signature(d)
+    if d.tag == "invariant" {
         set out = out + "\nRequires " + gs_span(unit.file, d.value.start, d.value.after) + " at tick 0 and before each commit"
     } else if d.tag == "step" {
         set out = out + index_effects(unit.file, lines, d.body)
