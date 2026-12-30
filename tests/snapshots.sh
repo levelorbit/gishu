@@ -1,6 +1,6 @@
 snapdir="$sandbox/snapshots"
 mkdir "$snapdir"
-cat >"$snapdir/stocks.gi" <<'GI'
+cat >"$snapdir/stocks.hellfire" <<'GI'
 record Lot { to: Int, counts: List<Int>, from: Int }
 fn main(n: Int) -> Int {
     var counts = [2, 3, 7]
@@ -28,14 +28,14 @@ fn main(n: Int) -> Int {
     return score
 }
 GI
-./hellfire emit "$snapdir/stocks.gi" --variant snapshots --show-source >"$snapdir/projected.gi"
-expect_status 0 PASS ./hellfire check "$snapdir/projected.gi" --entry main --strict --json
-expect_status 0 MATCH ./hellfire compare "$snapdir/stocks.gi" "$snapdir/projected.gi" --arg n=-1..31 --json
-expect_status 0 '"name":"snapshots"' ./hellfire optimize "$snapdir/stocks.gi" --arg n=0..4 --inputs 4 --json
-sed 's/log\[cursor\]/log[0]/' "$snapdir/stocks.gi" >"$snapdir/order.gi"
-sed 's/return score/return score + counts[1]/' "$snapdir/stocks.gi" >"$snapdir/escape.gi"
+./hellfire emit "$snapdir/stocks.hellfire" --variant snapshots --show-source >"$snapdir/projected.hellfire"
+expect_status 0 PASS ./hellfire check "$snapdir/projected.hellfire" --entry main --strict --json
+expect_status 0 MATCH ./hellfire compare "$snapdir/stocks.hellfire" "$snapdir/projected.hellfire" --arg n=-1..31 --json
+expect_status 0 '"name":"snapshots"' ./hellfire optimize "$snapdir/stocks.hellfire" --arg n=0..4 --inputs 4 --json
+sed 's/log\[cursor\]/log[0]/' "$snapdir/stocks.hellfire" >"$snapdir/order.hellfire"
+sed 's/return score/return score + counts[1]/' "$snapdir/stocks.hellfire" >"$snapdir/escape.hellfire"
 for negative in order escape; do
-    reject NoTransformation ./hellfire emit "$snapdir/$negative.gi" --variant snapshots --show-source
+    reject NoTransformation ./hellfire emit "$snapdir/$negative.hellfire" --variant snapshots --show-source
 done
 sed '
     s/var cursor = len(log) - 1/var cursor = len(log)/
@@ -43,15 +43,15 @@ sed '
     /^        set cursor = cursor - 1$/d
     s/set i = i + 1/set counts = append(counts, i) set i = i + 1/
     s/return score/return score + len(counts)/
-' "$snapdir/stocks.gi" >"$snapdir/reverse.gi"
-./hellfire emit "$snapdir/reverse.gi" --variant snapshots --show-source >"$snapdir/previous.gi"
-expect_status 0 MATCH ./hellfire compare "$snapdir/reverse.gi" "$snapdir/previous.gi" --arg n=-1..31 --json
+' "$snapdir/stocks.hellfire" >"$snapdir/reverse.hellfire"
+./hellfire emit "$snapdir/reverse.hellfire" --variant snapshots --show-source >"$snapdir/previous.hellfire"
+expect_status 0 MATCH ./hellfire compare "$snapdir/reverse.hellfire" "$snapdir/previous.hellfire" --arg n=-1..31 --json
 
-printf '%s\n' 'fn exported(item: Lot) -> Int { return item.counts[item.to] }' >>"$snapdir/stocks.gi"
-./hellfire emit "$snapdir/stocks.gi" --library --variant snapshots --show-source >"$snapdir/lib.gi"
-equal 1 grep -c '^record Lot {' "$snapdir/lib.gi"
+printf '%s\n' 'fn exported(item: Lot) -> Int { return item.counts[item.to] }' >>"$snapdir/stocks.hellfire"
+./hellfire emit "$snapdir/stocks.hellfire" --library --variant snapshots --show-source >"$snapdir/lib.hellfire"
+equal 1 grep -c '^record Lot {' "$snapdir/lib.hellfire"
 
-cat >"$snapdir/deferred.gi" <<'GI'
+cat >"$snapdir/deferred.hellfire" <<'GI'
 record Entry { cells: List<Int>, key: Int, score: Int }
 fn main(n: Int) -> Int {
     var xs = [3, 8]
@@ -65,8 +65,8 @@ fn main(n: Int) -> Int {
     return item.cells[item.key] + item.score
 }
 GI
-./hellfire build "$snapdir/deferred.gi" --variant snapshots -o "$snapdir/arm" >/dev/null
-./hellfire emit "$snapdir/deferred.gi" --entry main --variant snapshots --target windows-x64 >"$snapdir/portable.c"
+./hellfire build "$snapdir/deferred.hellfire" --variant snapshots -o "$snapdir/arm" >/dev/null
+./hellfire emit "$snapdir/deferred.hellfire" --entry main --variant snapshots --target windows-x64 >"$snapdir/portable.c"
 xcrun clang -Os -std=c11 -I "$root/runtime" "$snapdir/portable.c" -licucore -o "$snapdir/portable"
 for snapshot_program in "$snapdir/arm" "$snapdir/portable"; do
     equal 3 "$snapshot_program" 0
@@ -79,7 +79,7 @@ for snapshot_program in "$snapdir/arm" "$snapdir/portable"; do
 done
 
 # An update in the other branch cannot prove a captured index valid.
-cat >"$snapdir/mixed.gi" <<'GI'
+cat >"$snapdir/mixed.hellfire" <<'GI'
 record Flag { bits: List<Bool>, at: Int }
 record Count { values: List<Int>, at: Int }
 fn changed(n: Int) -> Int {
@@ -111,25 +111,25 @@ fn main(n: Int) -> Int {
     return changed(n) + row.values[row.at] + xs[0]
 }
 GI
-./hellfire emit "$snapdir/mixed.gi" --variant snapshots --show-source >"$snapdir/mixed-result.gi"
-if grep -Eq '^record (Flag|Count) ' "$snapdir/mixed-result.gi"; then failed "Missed a scalar history"; fi
-expect_status 0 MATCH ./hellfire compare "$snapdir/mixed.gi" "$snapdir/mixed-result.gi" --arg n=-1..8 --json
-equal 48 ./hellfire run "$snapdir/mixed.gi" --variant snapshots 8
-reject Bounds ./hellfire run "$snapdir/mixed.gi" --variant snapshots 2
+./hellfire emit "$snapdir/mixed.hellfire" --variant snapshots --show-source >"$snapdir/mixed-result.hellfire"
+if grep -Eq '^record (Flag|Count) ' "$snapdir/mixed-result.hellfire"; then failed "Missed a scalar history"; fi
+expect_status 0 MATCH ./hellfire compare "$snapdir/mixed.hellfire" "$snapdir/mixed-result.hellfire" --arg n=-1..8 --json
+equal 48 ./hellfire run "$snapdir/mixed.hellfire" --variant snapshots 8
+reject Bounds ./hellfire run "$snapdir/mixed.hellfire" --variant snapshots 2
 
-cp "$snapdir/mixed.gi" "$snapdir/names.gi"
+cp "$snapdir/mixed.hellfire" "$snapdir/names.hellfire"
 for snapshot_suffix in '' xx x xxxx xxx; do
-    printf 'fn hellfire_cache_%sBool_probe() -> Bool { return false }\n' "$snapshot_suffix" >>"$snapdir/names.gi"
+    printf 'fn hellfire_cache_%sBool_probe() -> Bool { return false }\n' "$snapshot_suffix" >>"$snapdir/names.hellfire"
 done
-equal 48 ./hellfire run "$snapdir/names.gi" --variant snapshots 8
+equal 48 ./hellfire run "$snapdir/names.hellfire" --variant snapshots 8
 snapshot_suffix=$(printf '%04096d' 0 | tr 0 x)
-printf 'fn hellfire_cache_%s() -> Bool { return false }\n' "$snapshot_suffix" >>"$snapdir/names.gi"
-equal 48 ./hellfire run "$snapdir/names.gi" 8
-reject NoTransformation ./hellfire emit "$snapdir/names.gi" --variant snapshots --show-source
+printf 'fn hellfire_cache_%s() -> Bool { return false }\n' "$snapshot_suffix" >>"$snapdir/names.hellfire"
+equal 48 ./hellfire run "$snapdir/names.hellfire" 8
+reject NoTransformation ./hellfire emit "$snapdir/names.hellfire" --variant snapshots --show-source
 
 # A mutable record initialized from history owns its fields. Updating either
 # field must leave subsequent reads of the snapshot and current row unchanged.
-cat >"$snapdir/independent.gi" <<'GI'
+cat >"$snapdir/independent.hellfire" <<'GI'
 record Entry { cells: List<Int>, key: Int }
 record Pair { old: Int, current: Int }
 fn main(n: Int, key: Int) -> Int {
@@ -154,10 +154,10 @@ fn main(n: Int, key: Int) -> Int {
     return score
 }
 GI
-./hellfire emit "$snapdir/independent.gi" main >"$snapdir/independent.s"
+./hellfire emit "$snapdir/independent.hellfire" main >"$snapdir/independent.s"
 grep -q '^bl _gi_probe$' "$snapdir/independent.s" || failed "Missed a verified history"
-./hellfire build "$snapdir/independent.gi" -o "$snapdir/independent" >/dev/null
-./hellfire emit "$snapdir/independent.gi" --target windows-x64 --entry main >"$snapdir/independent.c"
+./hellfire build "$snapdir/independent.hellfire" -o "$snapdir/independent" >/dev/null
+./hellfire emit "$snapdir/independent.hellfire" --target windows-x64 --entry main >"$snapdir/independent.c"
 xcrun clang -Os -std=c11 -I "$root/runtime" "$snapdir/independent.c" -licucore -o "$snapdir/independent-portable"
 for snapshot_program in "$snapdir/independent" "$snapdir/independent-portable"; do
     equal 0 "$snapshot_program" 0 -1
@@ -169,7 +169,7 @@ done
 
 # Two direct captures use the same original key and a changing selected key.
 # The first row has no predecessor. Both keys must retain their captured values.
-cat >"$snapdir/direct.gi" <<'GI'
+cat >"$snapdir/direct.hellfire" <<'GI'
 record Snap { cells: List<Int>, selected: Int, original: Int }
 fn main(key: Int) -> Int {
     var cells = [2, 3]
@@ -191,9 +191,9 @@ fn main(key: Int) -> Int {
     return total
 }
 GI
-./hellfire emit "$snapdir/direct.gi" --variant snapshots --show-source >"$snapdir/direct-result.gi"
-expect_status 0 PASS ./hellfire check "$snapdir/direct-result.gi" --entry main --strict --json
-expect_status 0 MATCH ./hellfire compare "$snapdir/direct.gi" "$snapdir/direct-result.gi" --arg key=-2..3 --json
-sed 's/^    set history = append.*/    if selected != 1 { & }/' "$snapdir/direct.gi" >"$snapdir/optional.gi"
-./hellfire emit "$snapdir/optional.gi" --variant snapshots --show-source >"$snapdir/optional-result.gi"
-expect_status 0 MATCH ./hellfire compare "$snapdir/optional.gi" "$snapdir/optional-result.gi" --arg key=-2..3 --json
+./hellfire emit "$snapdir/direct.hellfire" --variant snapshots --show-source >"$snapdir/direct-result.hellfire"
+expect_status 0 PASS ./hellfire check "$snapdir/direct-result.hellfire" --entry main --strict --json
+expect_status 0 MATCH ./hellfire compare "$snapdir/direct.hellfire" "$snapdir/direct-result.hellfire" --arg key=-2..3 --json
+sed 's/^    set history = append.*/    if selected != 1 { & }/' "$snapdir/direct.hellfire" >"$snapdir/optional.hellfire"
+./hellfire emit "$snapdir/optional.hellfire" --variant snapshots --show-source >"$snapdir/optional-result.hellfire"
+expect_status 0 MATCH ./hellfire compare "$snapdir/optional.hellfire" "$snapdir/optional-result.hellfire" --arg key=-2..3 --json

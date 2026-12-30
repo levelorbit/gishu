@@ -77,7 +77,8 @@ Hellfire   Apple Silicon
 
 Use --json for machine-readable results and --backend interpreter|bytecode
 for model execution. Use --std or --with PATH before a native source file.
-Use - to read standard input. To save a run, use --save-trace PATH.
+Use .hellfire for source files and - for standard input.
+To save a run, use --save-trace PATH.
 For a failure, use --save-failure PATH. For a solution, use --save-solution PATH.
 Use build --profile bare FILE --entry NAME --format flat to write raw ARM64.
 Native variants include register, inline, reuse, chunks64, chunks512, series, stream, memo, adaptive, lookup, indexed, postings, unpack, fused, specialize, capacity, compact and snapshots.
@@ -230,18 +231,18 @@ engine_link() {
 
 compiler_sources() (
     export LC_ALL=C
-    cat "$root"/compiler/*.gi
+    cat "$root"/compiler/*.hellfire
 )
 
 engine_sources() (
     export LC_ALL=C
     compiler_sources
-    cat "$root"/engine/*.gi "$@"
+    cat "$root"/engine/*.hellfire "$@"
 )
 
 build_assembler() {
-    engine_sources >"$work/engine.gi"
-    "$1" - @gs_assemble <"$work/engine.gi" >"$work/assembler.s"
+    engine_sources >"$work/engine.hellfire"
+    "$1" - @gs_assemble <"$work/engine.hellfire" >"$work/assembler.s"
     assemble_program "$work/assembler.s" "$work/assembler.o"
     link_libraries "$work/assembler.s"
     mkdir "$work/direct"
@@ -260,11 +261,11 @@ build_assembler() {
 }
 
 build_engine() {
-    "$1" - '@!gs_tool,gs_error' <"$work/engine.gi" >"$work/engine.s"
+    "$1" - '@!gs_tool,gs_error' <"$work/engine.hellfire" >"$work/engine.s"
     engine_link "$work/engine.s" "$work/hellfire-engine" gs_tool
-    [ "$("$work/hellfire-engine" call "$root/examples/add.gi" add 2 3)" = 5 ] ||
+    [ "$("$work/hellfire-engine" call "$root/examples/add.hellfire" add 2 3)" = 5 ] ||
         die "The model engine failed its function test."
-    "$work/hellfire-engine" run "$root/examples/swap.gi" --call 'swap()' --backend bytecode --json |
+    "$work/hellfire-engine" run "$root/examples/swap.hellfire" --call 'swap()' --backend bytecode --json |
         grep -Fq '"outputs":[1]' || die "The model engine failed its state test."
 }
 
@@ -290,11 +291,22 @@ use_engine() {
     exec "$engine" "$@"
 }
 
+require_source_path() {
+    case "$1" in
+        *.hellfire|-) ;;
+        *) die "Expected a .hellfire source file or - for standard input." ;;
+    esac
+}
+
 resolve_baseline() {
     export GIT_NO_LAZY_FETCH=1
     baseline=$1
     revision=
-    if [ -f "$baseline" ] || [ "$baseline" = - ]; then return; fi
+    require_source_path "$2"
+    if [ -f "$baseline" ] || [ "$baseline" = - ]; then
+        require_source_path "$baseline"
+        return
+    fi
     [ "$2" != - ] && [ -f "$2" ] || die "A Git baseline needs a source file."
     dir=$(dirname "$(realpath "$2")")
     file=$(basename "$(realpath "$2")")
@@ -303,9 +315,9 @@ resolve_baseline() {
     baseline_root=$(git -C "$dir" rev-parse --show-toplevel)
     prefix=$(git -C "$dir" rev-parse --show-prefix)
     if [ -z "$work" ]; then workspace; fi
-    git -C "$dir" cat-file blob "$revision:$prefix$file" >"$work/baseline.gi" 2>/dev/null ||
+    git -C "$dir" cat-file blob "$revision:$prefix$file" >"$work/baseline.hellfire" 2>/dev/null ||
         die "Cannot read $prefix$file at $baseline"
-    baseline=$work/baseline.gi
+    baseline=$work/baseline.hellfire
 }
 
 baseline_library() {
@@ -313,7 +325,7 @@ baseline_library() {
     old_library=$1
     [ -n "$revision" ] || return 0
     location=$(realpath "$1")
-    old_library=$baseline.with.$2
+    old_library=$baseline.with.$2.hellfire
     case "$location" in
         "$baseline_root"/*)
             relative=${location#"$baseline_root"/}
@@ -338,12 +350,12 @@ size_report() (
         if [ "$shown" = "<stdin>" ] && [ ! -f "$against" ]; then die "A Git baseline needs a source file."; fi
         resolve_baseline "$against" "$input"
         set -- size
-        old_std=$root/std/core.gi
+        old_std=$root/std/core.hellfire
         part=0
         while [ "$part" -lt "$libraries" ]; do
             current_library=$(cat "$work/path.$part")
             baseline_library "$current_library" "$part"
-            if [ "$current_library" = "$root/std/core.gi" ]; then old_std=$old_library; fi
+            if [ "$current_library" = "$root/std/core.hellfire" ]; then old_std=$old_library; fi
             set -- "$@" --with "$old_library"
             part=$((part + 1))
         done
@@ -364,7 +376,7 @@ size_report() (
     fi
     bytes=$(stat -f '%z' "$target")
     set -- @size "$map_file" "$bytes" "$max_bytes" "$max_code" "$max_growth" "$old" "$json" "$shown" "$against" \
-        "${platform:-macos-arm64}" "$mode" "$variant" "$input" "${HELLFIRE_SIZE_STD:-$root/std/core.gi}"
+        "${platform:-macos-arm64}" "$mode" "$variant" "$input" "${HELLFIRE_SIZE_STD:-$root/std/core.hellfire}"
     part=0
     while [ "$part" -lt "$libraries" ]; do
         set -- "$@" "$(cat "$work/path.$part")"
@@ -442,7 +454,7 @@ bootstrap() {
     toolchain
     runtime
     for stage in 1 2 3; do mkdir "$work/stage$stage"; done
-    source_code="$work/compiler.gi"
+    source_code="$work/compiler.hellfire"
     compiler_sources >"$source_code"
     for stage in 1 2 3; do
         current="$work/stage$stage/hellfirec"
@@ -456,11 +468,11 @@ bootstrap() {
         die "Assembly differs between stages 2 and 3. Kept the previous compiler."
     cmp -s "$work/stage2/hellfirec" "$work/stage3/hellfirec" ||
         die "Native compiler binaries differ. Kept the previous compiler."
-    "$previous" - add <"$root/examples/add.gi" >"$work/add.s"
+    "$previous" - add <"$root/examples/add.hellfire" >"$work/add.s"
     link "$work/add.s" "$work/add"
     [ "$("$work/add" 2 3)" = 5 ] || die "The newly compiled add function returned an incorrect result."
     build_engine "$previous"
-    if [ -f "$root/tools/plan.gi" ]; then
+    if [ -f "$root/tools/plan.hellfire" ]; then
         build_planner "$previous"
         mv -f "$work/hellfire-plan" "$planner"
     fi
@@ -471,15 +483,15 @@ bootstrap() {
 }
 
 build_planner() {
-    { compiler_sources; cat "$root/tools/plan.gi"; } >"$work/planner.gi"
-    "$1" - compile_query <"$work/planner.gi" >"$work/planner.s"
+    { compiler_sources; cat "$root/tools/plan.hellfire"; } >"$work/planner.hellfire"
+    "$1" - compile_query <"$work/planner.hellfire" >"$work/planner.s"
     link "$work/planner.s" "$work/hellfire-plan"
 }
 
 prepare_plan() {
-    [ -f "$root/tools/search.gi" ] || die "Native search needs tools/search.gi."
+    [ -f "$root/tools/search.hellfire" ] || die "Native search needs tools/search.hellfire."
     stale=no
-    for source in "$root"/compiler/*.gi "$root/tools/plan.gi"; do
+    for source in "$root"/compiler/*.hellfire "$root/tools/plan.hellfire"; do
         if [ "$source" -nt "$planner" ]; then stale=yes; fi
     done
     if [ ! -x "$planner" ] || [ "$stale" = yes ]; then
@@ -488,16 +500,16 @@ prepare_plan() {
         build_planner "$compiler"
         planner="$work/hellfire-plan"
     fi
-    if ! "$planner" - "$plan" "$horizon" "$budget" "$attempts" <"$unit" >"$work/model.gi" 2>"$work/diagnostic"; then
+    if ! "$planner" - "$plan" "$horizon" "$budget" "$attempts" <"$unit" >"$work/model.hellfire" 2>"$work/diagnostic"; then
         report_error >&2
         exit 2
     fi
-    cat "$root/tools/search.gi" >>"$work/model.gi"
+    cat "$root/tools/search.hellfire" >>"$work/model.hellfire"
     if [ "$show_source" = yes ]; then
-        cat "$work/model.gi"
+        cat "$work/model.hellfire"
         exit 0
     fi
-    if ! "$compiler" - _gs_solve <"$work/model.gi" >"$work/unit.s" 2>"$work/diagnostic"; then
+    if ! "$compiler" - _gs_solve <"$work/model.hellfire" >"$work/unit.s" 2>"$work/diagnostic"; then
         printf '%s  Error in the generated model. Inspect with solve --show-source.\n' "$shown" >&2
         cat "$work/diagnostic" >&2
         exit 2
@@ -505,6 +517,7 @@ prepare_plan() {
 }
 
 include_file() {
+    require_source_path "$1"
     [ -f "$1" ] && [ -r "$1" ] || die "Cannot read $1"
     printf '%s\n' "$1" >"$work/path.$libraries"
     libraries=$((libraries + 1))
@@ -556,8 +569,8 @@ check_build() {
     if [ -n "$against" ]; then
         if [ "$against" = - ]; then
             [ "$shown" != "<stdin>" ] || die "Each baseline needs its own source."
-            cat >"$work/before.gi"
-            against="$work/before.gi"
+            cat >"$work/before.hellfire"
+            against="$work/before.hellfire"
         fi
         set -- "$@" --against "$against"
     fi
@@ -574,8 +587,8 @@ check_build() {
 
 compile_source() {
     if [ "$input" = - ]; then
-        cat >"$work/stdin.gi"
-        input="$work/stdin.gi"
+        cat >"$work/stdin.hellfire"
+        input="$work/stdin.hellfire"
         shown="<stdin>"
     else
         shown=$input
@@ -586,7 +599,7 @@ compile_source() {
     fi
     unit=$input
     if [ "$libraries" -gt 0 ]; then
-        unit="$work/unit.gi"
+        unit="$work/unit.hellfire"
         cat <"$input" >"$unit"
         part=0
         while [ "$part" -lt "$libraries" ]; do
@@ -603,8 +616,8 @@ compile_source() {
             "$engine" @rewrite "$unit" "$variant" "$shown" "$exported"
             exit 0
         fi
-        "$engine" @rewrite "$unit" "$variant" "$shown" "$exported" >"$work/variant.gi"
-        unit="$work/variant.gi"
+        "$engine" @rewrite "$unit" "$variant" "$shown" "$exported" >"$work/variant.hellfire"
+        unit="$work/variant.hellfire"
     fi
     if [ "$platform" = windows-x64 ]; then
         require_engine
@@ -724,9 +737,9 @@ package() {
     if [ "$attempts" != -1 ]; then set -- "$@" --max-steps "$attempts"; fi
     if [ "$algorithm" != "" ]; then set -- "$@" --algorithm "$algorithm"; fi
     if [ "$prove" = yes ]; then set -- "$@" --prove; fi
-    "$engine" @pack "$@" >"$work/program.gi"
-    engine_sources "$work/program.gi" >"$work/combined.gi"
-    "$compiler" - '@!gs_embedded,gs_error' <"$work/combined.gi" >"$work/unit.s"
+    "$engine" @pack "$@" >"$work/program.hellfire"
+    engine_sources "$work/program.hellfire" >"$work/combined.hellfire"
+    "$compiler" - '@!gs_embedded,gs_error' <"$work/combined.hellfire" >"$work/unit.s"
 }
 
 evidence() {
@@ -782,27 +795,27 @@ compare_against() {
     [ "$against" != - ] || [ "$changed_source" != - ] || die "Each baseline needs its own source."
     resolve_baseline "$against" "$changed_source"
     if [ "$changed_source" = - ]; then
-        cat >"$work/current.gi"
-        changed_source=$work/current.gi
+        cat >"$work/current.hellfire"
+        changed_source=$work/current.hellfire
     fi
     if [ "$baseline" = - ]; then
-        cat >"$work/baseline.gi"
-        baseline=$work/baseline.gi
+        cat >"$work/baseline.hellfire"
+        baseline=$work/baseline.hellfire
     fi
     [ -f "$changed_source" ] && [ -r "$changed_source" ] || die "Cannot read $changed_source"
     if [ "$libraries" -gt 0 ]; then
-        cat <"$baseline" >"$work/old-unit.gi"
-        cat <"$changed_source" >"$work/new-unit.gi"
+        cat <"$baseline" >"$work/old-unit.hellfire"
+        cat <"$changed_source" >"$work/new-unit.hellfire"
         part=0
         while [ "$part" -lt "$libraries" ]; do
             current_library=$(cat "$work/path.$part")
             baseline_library "$current_library" "$part"
-            { printf '\n'; cat <"$old_library"; } >>"$work/old-unit.gi"
-            { printf '\n'; cat <"$current_library"; } >>"$work/new-unit.gi"
+            { printf '\n'; cat <"$old_library"; } >>"$work/old-unit.hellfire"
+            { printf '\n'; cat <"$current_library"; } >>"$work/new-unit.hellfire"
             part=$((part + 1))
         done
-        baseline=$work/old-unit.gi
-        changed_source=$work/new-unit.gi
+        baseline=$work/old-unit.hellfire
+        changed_source=$work/new-unit.hellfire
     fi
     run_experiment compare "$@" -- "$baseline" "$changed_source"
 }
@@ -915,7 +928,7 @@ for argument do
                 esac ;;
             --std)
                 case "$requested" in
-                    docs|trace|optimize|compare|report|probe|replay|explain|check) set -- "$@" --with "$root/std/core.gi" ;;
+                    docs|trace|optimize|compare|report|probe|replay|explain|check) set -- "$@" --with "$root/std/core.hellfire" ;;
                     *) set -- "$@" "$argument" ;;
                 esac ;;
             --variant) [ -z "$variant" ] || die "Duplicate --variant option."; reading_variant=yes ;;
@@ -966,7 +979,7 @@ case "$variant" in
     *) die "Use --variant register, inline, reuse, chunks64, chunks512, series, stream, memo, adaptive, lookup, indexed, postings, unpack, fused, specialize, capacity, compact or snapshots." ;;
 esac
 if [ -n "$variant" ]; then
-    case "$requested" in run|call|build|emit|size|*.gi) ;; *) die "Choose a native command to select a variant." ;; esac
+    case "$requested" in run|call|build|emit|size|*.hellfire) ;; *) die "Choose a native command to select a variant." ;; esac
     [ "$profile" != bare ] && [ "$profile" != simulate ] && [ "$routing" = no ] && { [ "$json" = no ] || [ "$requested" = size ]; } || die "Use --variant with a native function."
 fi
 case "$profile" in auto|bare|native|simulate) ;; *) die "Use bare, native or simulate." ;; esac
@@ -997,7 +1010,7 @@ case "$action" in
         shift
         if [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --json ]; }; then
             cd "$root"
-            set -- std/core.gi "$@"
+            set -- std/core.hellfire "$@"
         fi
         use_engine trace --outline "$@"
         ;;
@@ -1028,10 +1041,10 @@ case "$action" in
         case "$profile" in bare|native) die "Use the simulate profile for solve." ;; esac
         ;;
     check) check_route "$@" ;;
-    run|call|*.gi)
+    run|call|*.hellfire)
         if [ "$routing" = yes ]; then use_engine "$@"; fi
         if [ "$json" = yes ]; then
-            case "$action" in *.gi) use_engine "$@" ;; esac
+            case "$action" in *.hellfire) use_engine "$@" ;; esac
             read_flags=yes
             for argument do
                 shift
@@ -1059,18 +1072,19 @@ case "$action" in
     *) die "Unknown command '$action'. Run hellfire --help." ;;
 esac
 shift
-case "$action" in *.gi) set -- "$action" "$@"; action=run; implicit=yes ;; esac
+case "$action" in *.hellfire) set -- "$action" "$@"; action=run; implicit=yes ;; esac
 workspace
 libraries=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --std) include_file "$root/std/core.gi"; shift ;;
+        --std) include_file "$root/std/core.hellfire"; shift ;;
         --with) [ "$#" -gt 1 ] || die "Expected a path after --with."; include_file "$2"; shift 2 ;;
         *) break ;;
     esac
 done
 [ "$#" -ge 1 ] || die "Expected a source file. Run hellfire --help."
 input=$1
+require_source_path "$input"
 shift
 mode=$action
 entry=main
@@ -1107,7 +1121,7 @@ case "$action" in
                     seen="$seen$1 " ;;
             esac
             case "$1" in
-                --std) include_file "$root/std/core.gi"; shift ;;
+                --std) include_file "$root/std/core.hellfire"; shift ;;
                 --with) [ "$#" -gt 1 ] || die "Expected a path after --with."; include_file "$2"; shift 2 ;;
                 --plan|--depth|--futures|--max-steps|--algorithm|--entry|--format|-o|--max-bytes|--max-code-bytes|--max-growth|--against)
                     [ "$#" -ge 2 ] && [ -n "$2" ] || die "Expected a value after $1."
@@ -1195,8 +1209,8 @@ case "$action" in
             esac
             if [ -z "$output" ]; then
                 [ "$input" != - ] || die "Specify an executable with -o FILE."
-                output=${input%.gi}
-                [ "$output" != "$input" ] || die "Specify an executable with -o FILE."
+                output=${input%.hellfire}
+                [ -n "$output" ] || die "Specify an executable with -o FILE."
                 if [ "$platform" = windows-x64 ]; then
                     if [ "$as_library" = yes ]; then output=$output.obj; else output=$output.exe; fi
                 elif [ "$as_library" = yes ]; then output=$output.o

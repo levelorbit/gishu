@@ -1,6 +1,6 @@
 counters="$sandbox/counters"
 mkdir -p "$counters"
-cat >"$counters/counters.gi" <<'GI'
+cat >"$counters/counters.hellfire" <<'GI'
 fn tally(n: Int, limit: Int) -> Int {
     var below = 0
     var above = 0
@@ -78,9 +78,9 @@ fn main() -> Bool {
     return tally(7, 3) == 34 and tally(7, low) == 7 and tally(7, high) == 70 and consume(5, 2) == 37 and consume(3, -2) == 46 and consume(0, low) == low and consume(1, high) == high and classify(7, true) == 34 and classify(7, false) == 7 and restart(2, 4) == 4
 }
 GI
-equal true ./hellfire run "$counters/counters.gi"
+equal true ./hellfire run "$counters/counters.hellfire"
 for item in tally consume classify restart faults; do
-    ./hellfire emit "$counters/counters.gi" --library --entry "$item" >"$counters/$item.s"
+    ./hellfire emit "$counters/counters.hellfire" --library --entry "$item" >"$counters/$item.s"
 done
 for item in tally consume faults; do
     equal 2 grep -c '^cinc ' "$counters/$item.s"
@@ -88,13 +88,13 @@ done
 for item in classify restart; do
     if grep -q '^cinc ' "$counters/$item.s"; then failed "Unsafe conditional counts in $item"; fi
 done
-reject Overflow ./hellfire call "$counters/counters.gi" restart 2 9223372036854775807
-reject Overflow ./hellfire call "$counters/counters.gi" faults 1 -9223372036854775808
-reject DivideByZero ./hellfire call "$counters/counters.gi" faults 1 0
-reject Overflow ./hellfire call "$counters/counters.gi" consume 1 -9223372036854775808
+reject Overflow ./hellfire call "$counters/counters.hellfire" restart 2 9223372036854775807
+reject Overflow ./hellfire call "$counters/counters.hellfire" faults 1 -9223372036854775808
+reject DivideByZero ./hellfire call "$counters/counters.hellfire" faults 1 0
+reject Overflow ./hellfire call "$counters/counters.hellfire" consume 1 -9223372036854775808
 
 for extra in 'set yes = yes + 1' 'set i = i + 1' 'var j = 0 while j < i { set yes = yes + 1 set j = j + 1 }'; do
-    cat >"$counters/change.gi" <<GI
+    cat >"$counters/change.hellfire" <<GI
 fn change(n: Int) -> Int {
     var yes = 0
     var no = 0
@@ -108,11 +108,11 @@ fn change(n: Int) -> Int {
     return yes - no
 }
 GI
-    ./hellfire emit "$counters/change.gi" --library >"$counters/change.s"
+    ./hellfire emit "$counters/change.hellfire" --library >"$counters/change.s"
     if grep -q '^cinc ' "$counters/change.s"; then failed "Counter proof ignored $extra"; fi
 done
 
-cat >"$counters/hits.gi" <<'GI'
+cat >"$counters/hits.hellfire" <<'GI'
 fn hits(n: Int, seed: Int) -> Int {
     var amount = seed
     var i = 0
@@ -171,9 +171,9 @@ fn main() -> Bool {
     return hits(-1, 4) == 4 and hits(27, 0) == -3 and shifted(17) == 56 and skipped(16) == 21 and changed(16) == 8 and signed(9) == 10
 }
 GI
-./hellfire emit "$counters/hits.gi" --library >"$counters/hits.s"
+./hellfire emit "$counters/hits.hellfire" --library >"$counters/hits.s"
 if sed -n '/^_g_hits:/,/^_g_skipped:/p' "$counters/hits.s" | grep -q '^sdiv '; then
     failed 'Expected unit-step periodic tests to avoid division'
 fi
-equal true ./hellfire run "$counters/hits.gi"
-reject Overflow ./hellfire call "$counters/hits.gi" hits 1 9223372036854775807
+equal true ./hellfire run "$counters/hits.hellfire"
+reject Overflow ./hellfire call "$counters/hits.hellfire" hits 1 9223372036854775807

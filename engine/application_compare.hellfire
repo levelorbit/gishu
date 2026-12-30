@@ -58,7 +58,7 @@ fn app_prepare_compare(folder: Text, program: Program, entry: Definition, args: 
         set candidate = app_replace_body(program, entry, helper, forwarded)
         marked = app_save(folder + "/forwarded", forwarded)
     } else if len(args.extra) == 0 {
-        set candidate = os_read(folder + "/original.gi")
+        set candidate = os_read(folder + "/original.hellfire")
     } else {
         set path = args.extra[0]
         set candidate = app_source(GsArgs("compare", path, [], args.flags, args.values, args.json, false))
@@ -75,8 +75,8 @@ fn app_compare_traces(work: Text, folder: Text, entry: Definition, difference: A
     if not os_mkdir(folder) {
         fail("FileError  Choose a new directory for the comparison. " + folder)
     }
-    original = app_call_record(os_read(work + "/original.gi"), entry.name, entry.result, difference.inputs, difference.expected)
-    candidate = app_call_record(os_read(work + "/1.gi"), os_read(work + "/1.entry"), entry.result, difference.inputs, difference.actual)
+    original = app_call_record(os_read(work + "/original.hellfire"), entry.name, entry.result, difference.inputs, difference.expected)
+    candidate = app_call_record(os_read(work + "/1.hellfire"), os_read(work + "/1.entry"), entry.result, difference.inputs, difference.actual)
     a = gs_save(cp_filename(folder, "original.gtrace"), original)
     b = gs_save(cp_filename(folder, "candidate.gtrace"), candidate)
     return "{\"original\":" + a + ",\"candidate\":" + b + "}"

@@ -1,6 +1,6 @@
 portable_dir="$sandbox/portable C"
 mkdir -p "$portable_dir"
-portable_source="$portable_dir/program.gi"
+portable_source="$portable_dir/program.hellfire"
 portable_c="$portable_dir/program.c"
 portable_bin="$portable_dir/program"
 
@@ -57,7 +57,7 @@ reject 'Expected Int' "$portable_bin" 0 9223372036854775808 0
 reject 'Expected Int' "$portable_bin" 0 -9223372036854775809 0
 reject Arity "$portable_bin" 0 0
 reject MissingEntry ./hellfire emit "$portable_source" --target windows-x64 --entry missing
-reject UnsupportedTarget ./hellfire emit examples/battery.gi --target windows-x64
+reject UnsupportedTarget ./hellfire emit examples/battery.hellfire --target windows-x64
 reject UnknownName ./hellfire emit - --target windows-x64 --entry main <<'GI'
 fn main() -> Int { return 1 }
 fn hidden() -> Int { return unknown }
@@ -822,8 +822,8 @@ reject Bounds "$portable_bin" 257
 reject DivideByZero "$portable_bin" -2
 reject Overflow "$portable_bin" 9223372036854775807
 reject Overflow "$portable_bin" -9223372036854775808
-sed 's/if n == -2/if n == -1 { return byte_count(data) } if n == -2/' "$portable_source" >"$portable_dir/mixed.gi"
-cp "$portable_dir/mixed.gi" "$portable_source"
+sed 's/if n == -2/if n == -1 { return byte_count(data) } if n == -2/' "$portable_source" >"$portable_dir/mixed.hellfire"
+cp "$portable_dir/mixed.hellfire" "$portable_source"
 portable_entry main
 if grep -q ' = gi_compact_at(' "$portable_c"; then failed 'Duplicated a live literal'; fi
 equal 1028 "$portable_bin" -1

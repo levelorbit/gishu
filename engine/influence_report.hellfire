@@ -162,7 +162,7 @@ fn inf_baseline(audit: InfAudit, args: GsArgs) -> InfAudit {
         var i = 0
         while i < len(args.flags) {
             if args.flags[i] == "with" {
-                set libraries = put(libraries, i, path + ".with." + text(index))
+                set libraries = put(libraries, i, path + ".with." + text(index) + ".hellfire")
                 set index = index + 1
             }
             set i = i + 1

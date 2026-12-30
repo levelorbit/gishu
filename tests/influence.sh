@@ -1,6 +1,6 @@
-influence_source="$sandbox/influence.gi"
-influence_old="$sandbox/influence baseline.gi"
-influence_library="$sandbox/influence library.gi"
+influence_source="$sandbox/influence.hellfire"
+influence_old="$sandbox/influence baseline.hellfire"
+influence_library="$sandbox/influence library.hellfire"
 
 cat >"$influence_source" <<'GI'
 record Pair { first: Int, spare: Int }
@@ -83,7 +83,7 @@ expect_status 2 UnreachableHelper ./hellfire explain "$influence_source" --why u
 expect_status 2 Arguments ./hellfire explain "$influence_source" --why Pair.spare --challenge --library --json
 expect_status 2 Arguments ./hellfire explain "$influence_source" --why Pair.spare --cases 1 --json
 expect_status 2 Arguments ./hellfire explain "$influence_source" --why Pair.spare --challenge --arg value=1 --json
-expect_status 2 Arguments ./hellfire explain examples/battery.gi --why charge --challenge --json
+expect_status 2 Arguments ./hellfire explain examples/battery.hellfire --why charge --challenge --json
 
 cat >"$influence_source" <<'GI'
 fn one(n: Int) -> Int { return n + 1 }
@@ -492,8 +492,8 @@ json_value analysis.resources.1.path.0 caption
 json_value analysis.resources.1.path.1 render
 json_value analysis.unverified 1
 expect_status 1 AllocationPossible ./hellfire check "$influence_source" --no-alloc grouped --json
-expect_status 0 '"allocation_free":true' ./hellfire check examples/handshakes.gi --no-alloc handshakes --strict --json
-expect_status 0 '"allocation_free":true' ./hellfire check examples/totals.gi --no-alloc total --strict --json
+expect_status 0 '"allocation_free":true' ./hellfire check examples/handshakes.hellfire --no-alloc handshakes --strict --json
+expect_status 0 '"allocation_free":true' ./hellfire check examples/totals.hellfire --no-alloc total --strict --json
 expect_status 0 '"allocation_free":true' ./hellfire check - --no-alloc empty --no-alloc lookup --strict --json <<'GI'
 fn empty() -> List<Int> { return [] }
 fn lookup(key: Text) -> Int {
@@ -569,8 +569,8 @@ expect_status 1 '"introduced":1' ./hellfire check "$influence_source" --against 
 printf 'fn main(_x:Int)->Text{return "steady"}\n' >"$influence_old"
 printf 'fn main(_x:Int)->Text{return text(_x)}\n' >"$influence_source"
 expect_status 1 AllocationRegression ./hellfire check "$influence_source" --against "$influence_old" --json
-expect_status 2 Arguments ./hellfire check "$influence_source" --against examples/battery.gi --json
-expect_status 2 Arguments ./hellfire check examples/battery.gi --no-alloc main --json
+expect_status 2 Arguments ./hellfire check "$influence_source" --against examples/battery.hellfire --json
+expect_status 2 Arguments ./hellfire check examples/battery.hellfire --no-alloc main --json
 # Compare distinct emitted sites, including a helper reached on a loop path.
 cat >"$influence_old" <<'GI'
 fn render(n: Int) -> Text { if n < 0 { return "" } return text(n) }
@@ -671,7 +671,7 @@ json_value lints.0.symbol extra
 expect_status 0 '"lints":[]' ./hellfire check --std - --entry exposed --strict --json <<'GI'
 fn exposed(a: Text, b: Text) -> Bool { return starts_with(a, b) }
 GI
-expect_status 0 '"lints":[]' ./hellfire check --std examples/calculator.gi --strict --json
+expect_status 0 '"lints":[]' ./hellfire check --std examples/calculator.hellfire --strict --json
 expect_status 1 DuplicateFunction ./hellfire check --std - --strict --json <<'GI'
 fn lesser(x: Int, y: Int) -> Int {
     if x < y { return x }
@@ -726,7 +726,7 @@ json_value lints.0.symbol read_block
 json_value lints.0.blocking true
 expect_status 2 Arguments ./hellfire check "$influence_source" --library --no-new-hosts --json
 expect_status 2 Arguments ./hellfire check "$influence_source" --library --against "$influence_old" --no-new-hosts=false --json
-expect_status 2 Arguments ./hellfire check examples/battery.gi --against examples/battery.gi --no-new-hosts --json
+expect_status 2 Arguments ./hellfire check examples/battery.hellfire --against examples/battery.hellfire --no-new-hosts --json
 expect_status 2 Arguments ./hellfire explain "$influence_source" --why main --no-new-hosts --json
 expect_status 0 '"new_hosts":[]' ./hellfire check - --library --against "$influence_old" --no-new-hosts --strict --json <<'GI'
 fn main(field: Text) -> Int {
@@ -808,7 +808,7 @@ json_value analysis.resources.0.path.1 publish
 json_value analysis.resources.0.path.2 'host implementation'
 expect_status 2 MissingEntry ./hellfire check "$influence_source" --library --entry publish --json
 expect_status 0 '"lints":[]' ./hellfire check "$influence_source" --library --against "$influence_source" --json
-expect_status 2 Arguments ./hellfire check examples/battery.gi --library --json
+expect_status 2 Arguments ./hellfire check examples/battery.hellfire --library --json
 cat >"$influence_source" <<'GI'
 fn main(x: Int) -> Int { return x }
 fn alternate() -> Int { return 11 }
@@ -882,7 +882,7 @@ json_value timing.measured 1
 expect_status 2 IncompatibleCandidate ./hellfire compare "$influence_source" --entry bound --candidate-entry larger --challenge --json
 expect_status 2 Arguments ./hellfire compare "$influence_source" --candidate-entry smaller --without larger --challenge --json
 expect_status 2 MissingEntry ./hellfire compare "$influence_source" --entry bound --candidate-entry missing --challenge --json
-expect_status 2 Arguments ./hellfire compare examples/battery.gi --candidate-entry missing --json
+expect_status 2 Arguments ./hellfire compare examples/battery.hellfire --candidate-entry missing --json
 printf 'fn low(x: Int, y: Int) -> Int { if x < y { return x } return y }\n' >"$influence_old"
 expect_status 0 MATCH ./hellfire compare "$influence_old" "$influence_source" --entry low --candidate-entry smaller --inputs 42,-7 --json
 expect_status 0 MATCH ./hellfire compare "$influence_source" --against "$influence_old" --entry low --candidate-entry smaller --inputs 42,-7 --json
@@ -960,7 +960,7 @@ expect_status 1 AllocationPossible ./hellfire check - --no-alloc main --json <<'
 fn main(n: Int) -> Bool { if n < 0 { fail(text(n)) } return n > 0 }
 GI
 json_value analysis.resources.0.path.1 _gi_text_int
-expect_status 0 '"kind":"impact"' ./hellfire explain examples/search.gi --why main.rename --workloads examples/search.json --json
+expect_status 0 '"kind":"impact"' ./hellfire explain examples/search.hellfire --why main.rename --workloads examples/search.json --json
 json_value experiment.checked 3
 json_value experiment.counterexample.expected.result 219033562
 json_value experiment.counterexample.actual.result 851945223
@@ -973,9 +973,9 @@ influence_packet() {
 {
     influence_packet '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
     influence_packet '{"jsonrpc":"2.0","method":"initialized","params":{}}'
-    influence_packet '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///influence.gi","text":"fn main(noise:Int)->Int{return noise-noise}","version":1}}}'
-    influence_packet '{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///influence.gi","version":2},"contentChanges":[{"text":"fn main(x:Int)->Int{ignore=1/x return 2}"}]}}'
-    influence_packet '{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///influence.gi","version":3},"contentChanges":[{"text":"fn main(x:Int)->Int{return x}"}]}}'
+    influence_packet '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///influence.hellfire","text":"fn main(noise:Int)->Int{return noise-noise}","version":1}}}'
+    influence_packet '{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///influence.hellfire","version":2},"contentChanges":[{"text":"fn main(x:Int)->Int{ignore=1/x return 2}"}]}}'
+    influence_packet '{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///influence.hellfire","version":3},"contentChanges":[{"text":"fn main(x:Int)->Int{return x}"}]}}'
     influence_packet '{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}'
     influence_packet '{"jsonrpc":"2.0","method":"exit"}'
 } | ./hellfire lsp >"$sandbox/influence-lsp"

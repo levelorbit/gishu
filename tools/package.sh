@@ -44,6 +44,9 @@ else
 fi
 tar -xf "$work/source.tar" -C "$bundle"
 [ -s "$bundle/LICENSE" ] || die 'The license is required.'
+for page in README.md docs/guide.md docs/development.md; do
+    [ -s "$bundle/$page" ] || die "Missing required documentation file $page."
+done
 manifest "$bundle" SOURCE.sha256
 if [ -z "$revision" ]; then
     cmp SOURCE.sha256 "$bundle/SOURCE.sha256" || die 'Source inventory changed.'

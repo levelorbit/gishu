@@ -117,9 +117,16 @@ fn app_arguments(raw: List<Text>, first: Int) -> GsArgs {
     return gs_arguments(flags)
 }
 
+fn app_read_source(path: Text) -> Text {
+    if path != "-" and not gs_source_path(path) {
+        fail("Arguments  Expected a .hellfire source file or - for standard input.")
+    }
+    reading = gs_filename(path, "")
+    return os_read(path)
+}
+
 fn app_source(args: GsArgs) -> Text {
-    reading = gs_filename(args.file, "")
-    var source = os_read(args.file)
+    var source = app_read_source(args.file)
     libraries = gs_many(args, "with")
     if len(libraries) == 0 {
         plain = gs_filename(args.file, source)
@@ -128,9 +135,8 @@ fn app_source(args: GsArgs) -> Text {
     var units = [gs_source_part(args.file, 0, byte_count(source))]
     var i = 0
     while i < len(libraries) {
-        library = gs_filename(libraries[i], "")
         start = byte_count(source) + 1
-        set source = source + "\n" + os_read(libraries[i])
+        set source = source + "\n" + app_read_source(libraries[i])
         set units = append(units, gs_source_part(libraries[i], start, byte_count(source)))
         set i = i + 1
     }

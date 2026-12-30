@@ -1,6 +1,6 @@
 tables="$sandbox/table proofs"
 mkdir -p "$tables"
-table_source="$tables/program.gi"
+table_source="$tables/program.hellfire"
 
 table_build() {
     ./hellfire emit "$table_source" --entry main >"$tables/macos.s"
@@ -42,10 +42,10 @@ for app in "$tables/macos" "$tables/portable"; do
     equal -1 "$app" '!'
     equal -1 "$app" 'a much longer key'
 done
-sed 's/return 32767/return 32768/' "$table_source" >"$tables/wide.gi"
-equal 32768 ./hellfire run "$tables/wide.gi" A
-sed 's/return -5/return 9 \/ len(key)/' "$table_source" >"$tables/checked.gi"
-reject DivideByZero ./hellfire run "$tables/checked.gi" ''
+sed 's/return 32767/return 32768/' "$table_source" >"$tables/wide.hellfire"
+equal 32768 ./hellfire run "$tables/wide.hellfire" A
+sed 's/return -5/return 9 \/ len(key)/' "$table_source" >"$tables/checked.hellfire"
+reject DivideByZero ./hellfire run "$tables/checked.hellfire" ''
 
 cat >"$table_source" <<'GI'
 fn active(key: Int) -> Bool {
@@ -72,10 +72,10 @@ GI
 expect_status 1 RedundantCase ./hellfire check "$table_source" --strict --json
 json_value analysis.proven 4
 expect_status 1 'key == 9' ./hellfire check "$table_source" --strict
-sed '/if key == 1 {/d; /if key == 9 {/d' "$table_source" >"$tables/fewer.gi"
-expect_status 0 '"introduced":0' ./hellfire check "$tables/fewer.gi" --against "$table_source" --strict --json
-expect_status 1 '"introduced":2' ./hellfire check "$table_source" --against "$tables/fewer.gi" --strict --json
-cat >"$tables/reference.gi" <<'GI'
+sed '/if key == 1 {/d; /if key == 9 {/d' "$table_source" >"$tables/fewer.hellfire"
+expect_status 0 '"introduced":0' ./hellfire check "$tables/fewer.hellfire" --against "$table_source" --strict --json
+expect_status 1 '"introduced":2' ./hellfire check "$table_source" --against "$tables/fewer.hellfire" --strict --json
+cat >"$tables/reference.hellfire" <<'GI'
 fn main(key: Int) -> Int {
     if key == 0 or key == 2 or key == 3 or key == 62 { return 17 }
     if key == 4 { return 77 }
@@ -83,7 +83,7 @@ fn main(key: Int) -> Int {
     return -42
 }
 GI
-expect_status 0 MATCH ./hellfire compare "$table_source" "$tables/reference.gi" --arg key=-2..70 --json
+expect_status 0 MATCH ./hellfire compare "$table_source" "$tables/reference.hellfire" --arg key=-2..70 --json
 table_build
 grep -q 'lsr x8, x8, x0' "$tables/macos.s" || failed 'Missing compact membership test'
 grep -q 'UINT64_C(4611686018427387917)' "$tables/windows.c" || failed 'Missing portable membership test'
@@ -250,16 +250,16 @@ grep -q ' = gi_rank_series(' "$tables/windows.c" || failed 'Missing portable reg
 passed
 equal true "$tables/macos"
 equal true "$tables/portable"
-sed 's/00000000/99990000/' "$table_source" >"$tables/unsorted.gi"
-./hellfire emit "$tables/unsorted.gi" --entry main >"$tables/fallback.s"
+sed 's/00000000/99990000/' "$table_source" >"$tables/unsorted.hellfire"
+./hellfire emit "$tables/unsorted.hellfire" --entry main >"$tables/fallback.s"
 if grep -q '_gi_rank_pages' "$tables/fallback.s"; then failed 'Indexed an unsorted literal'; fi
 passed
 
-cp "$table_source" "$tables/repeated.gi"
+cp "$table_source" "$tables/repeated.hellfire"
 
 # Unsorted rows may advance the lower bound past an earlier exact hit.
 # Keep the last comparison that moved it and ignore incomplete rows.
-sed '/^fn table()/,$d' "$tables/repeated.gi" >"$table_source"
+sed '/^fn table()/,$d' "$tables/repeated.hellfire" >"$table_source"
 cat >>"$table_source" <<'GI'
 fn main(data: Text, key: Int) -> Int {
     slot = count_to(data, key) - 1
@@ -284,8 +284,8 @@ for app in "$tables/macos" "$tables/portable"; do
 done
 
 # A distinct text argument must still be checked by the original decoder.
-sed -e 's/main(data: Text, key/main(data: Text, other: Text, key/' -e 's/decode(data, slot)/decode(other, slot)/' "$table_source" >"$tables/different.gi"
-cp "$tables/different.gi" "$table_source"
+sed -e 's/main(data: Text, key/main(data: Text, other: Text, key/' -e 's/decode(data, slot)/decode(other, slot)/' "$table_source" >"$tables/different.hellfire"
+cp "$tables/different.hellfire" "$table_source"
 table_build
 for app in "$tables/macos" "$tables/portable"; do
     equal 1 "$app" 000100020005 12340004 4
@@ -294,12 +294,12 @@ done
 
 # A read of the original digits and a guaranteed search can share one
 # representation. Both reads still enforce the source's exact byte bounds.
-sed '/^fn table()/,$d' "$tables/repeated.gi" >"$tables/records.gi"
-awk 'BEGIN { printf "fn table() -> Text { return \""; for (i=0;i<511;i++) printf "%04d",i*3+int(i/5); print "\" }" }' >>"$tables/records.gi"
-cat >>"$tables/records.gi" <<'GI'
+sed '/^fn table()/,$d' "$tables/repeated.hellfire" >"$tables/records.hellfire"
+awk 'BEGIN { printf "fn table() -> Text { return \""; for (i=0;i<511;i++) printf "%04d",i*3+int(i/5); print "\" }" }' >>"$tables/records.hellfire"
+cat >>"$tables/records.hellfire" <<'GI'
 fn search(key: Int) -> Int { return count_to(table(), key) }
 GI
-cp "$tables/records.gi" "$table_source"
+cp "$tables/records.hellfire" "$table_source"
 cat >>"$table_source" <<'GI'
 fn main(key: Int, at: Int) -> Int { return search(key) * 1000 + byte_at(table(), at) }
 GI
@@ -322,7 +322,7 @@ if grep -q '_gi_rank_' "$tables/public.s"; then failed 'A public provider still 
 passed
 
 # Immutable aliases share one lookup across equivalent parameter orders.
-cp "$tables/records.gi" "$table_source"
+cp "$tables/records.hellfire" "$table_source"
 cat >>"$table_source" <<'GI'
 fn reordered(key: Int, bytes: Text) -> Int {
     var lo = 0
@@ -351,15 +351,15 @@ for app in "$tables/macos" "$tables/portable"; do
     equal 51 "$app" 4 2
     reject DivideByZero "$app" 3 0
 done
-sed 's/alias = rows/var alias = rows if key == 3 { set alias = "00010005" }/' "$table_source" >"$tables/changed.gi"
-cp "$tables/changed.gi" "$table_source"
+sed 's/alias = rows/var alias = rows if key == 3 { set alias = "00010005" }/' "$table_source" >"$tables/changed.hellfire"
+cp "$tables/changed.hellfire" "$table_source"
 table_build
 if grep -q '_gi_rank_' "$tables/macos.s" || grep -q ' = gi_rank_' "$tables/windows.c"; then failed 'A mutable alias escaped the table proof'; fi
 equal 53 "$tables/macos" 3 2
 equal 53 "$tables/portable" 3 2
 
 # A second reader may fall back to ordinary calls when building a large list.
-cp "$tables/records.gi" "$table_source"
+cp "$tables/records.hellfire" "$table_source"
 cat >>"$table_source" <<'GI'
 fn collect(key: Int, at: Int) -> List<Int> {
     rows = table()
@@ -379,7 +379,7 @@ equal 55 "$tables/portable" 3 7
 # A helper can be called more frequently than the lookup. A conditional
 # search may not run at all.
 for form in loop conditional; do
-    cp "$tables/records.gi" "$table_source"
+    cp "$tables/records.hellfire" "$table_source"
     if [ "$form" = loop ]; then
         cat >>"$table_source" <<'GI'
 fn read(i: Int) -> Int { return byte_at(table(), i) }
@@ -429,7 +429,7 @@ for app in "$tables/macos" "$tables/portable"; do
     reject Bounds "$app" 4
 done
 
-cat >"$tables/fold.gi" <<'GI'
+cat >"$tables/fold.hellfire" <<'GI'
 fn decode(data: Text, slot: Int) -> Int {
     base: Int = 4 * slot
     a = byte_at(data, base) - 48
@@ -443,8 +443,8 @@ fn main(data: Text, index: Int, search: Bool) -> Int {
     return decode(data, index)
 }
 GI
-sed -n '/^fn count_to(/,/^}/p' "$tables/repeated.gi" >>"$tables/fold.gi"
-cp "$tables/fold.gi" "$table_source"
+sed -n '/^fn count_to(/,/^}/p' "$tables/repeated.hellfire" >>"$tables/fold.hellfire"
+cp "$tables/fold.hellfire" "$table_source"
 table_build
 grep -q '^b _gi_digits4' "$tables/macos.s" || failed 'Horner decoder was missed'
 grep -q '^b _gi_digit_bound4' "$tables/macos.s" || failed 'Dynamic packed search was missed'
@@ -462,7 +462,7 @@ for app in "$tables/macos" "$tables/portable"; do
     reject Overflow "$app" 1234 2305843009213693952 false
     reject Overflow "$app" 1234 -2305843009213693953 false
 done
-sed 's/10 \*/16 */g; s/ - 48//g' "$tables/fold.gi" >"$table_source"
+sed 's/10 \*/16 */g; s/ - 48//g' "$tables/fold.hellfire" >"$table_source"
 table_build
 if grep -q '^b _gi_digits4' "$tables/macos.s"; then failed 'Replaced direct shifted adds by general multiplication'; fi
 grep -q '^b _gi_digit_bound4' "$tables/macos.s" || failed 'Power-of-two search lost its fast path'
@@ -471,7 +471,7 @@ for app in "$tables/macos" "$tables/portable"; do
     equal 2 "$app" 1111123422223333 214372 true
 done
 for change in 's/3 + base/2 + base/' 's/d + 10/d + 11/' 's/return d +/return a * b - a * b + d +/' 's/return d +/return d + 1 +/'; do
-    sed "$change" "$tables/fold.gi" >"$table_source"
+    sed "$change" "$tables/fold.hellfire" >"$table_source"
     ./hellfire emit "$table_source" --entry main >"$tables/not-packed.s"
     if grep -Eq '^b _gi_(digits4|digit_bound4)' "$tables/not-packed.s"; then failed "Unsafe four-byte decoder for $change"; fi
     passed
@@ -481,7 +481,7 @@ for fault in Overflow Bounds; do
         Overflow) bad='byte_at(data, base) * 1000000000 * 1000000000' ;;
         Bounds) bad='byte_at(data, base + 4)' ;;
     esac
-    sed "s|return d +|extra = $bad return (extra - extra) + d +|" "$tables/fold.gi" >"$table_source"
+    sed "s|return d +|extra = $bad return (extra - extra) + d +|" "$tables/fold.hellfire" >"$table_source"
     table_build
     reject "$fault" "$tables/macos" 1234 0 false
     reject "$fault" "$tables/portable" 1234 0 false
@@ -506,7 +506,7 @@ fn main(s: Text, k: Int, search: Bool) -> Int {
     return digits(k, s)
 }
 GI
-cp "$table_source" "$tables/three.gi"
+cp "$table_source" "$tables/three.hellfire"
 table_build
 grep -q '^b _gi_digits3' "$tables/macos.s" || failed 'Three-byte decoder was missed'
 grep -q '^b _gi_digit_bound3' "$tables/macos.s" || failed 'Reversed search was missed'
@@ -519,7 +519,7 @@ for app in "$tables/macos" "$tables/portable"; do
     equal 0 "$app" 00 8 true
     reject Bounds "$app" 123 3074457345618258602 false
 done
-sed 's/return (byte_at/last = byte_at(bytes, base + 2) return (byte_at/;s/+ byte_at(bytes, base + 2) - 48/+ last - 48/;s/bytes) \/ 3/bytes) \/ 2/' "$tables/three.gi" >"$table_source"
+sed 's/return (byte_at/last = byte_at(bytes, base + 2) return (byte_at/;s/+ byte_at(bytes, base + 2) - 48/+ last - 48/;s/bytes) \/ 3/bytes) \/ 2/' "$tables/three.hellfire" >"$table_source"
 table_build
 for app in "$tables/macos" "$tables/portable"; do
     reject Overflow "$app" 123 3074457345618258602 false
@@ -594,13 +594,13 @@ for app in "$tables/macos" "$tables/portable"; do
     reject Bounds "$app" -1
     reject Bounds "$app" 162
 done
-cp "$table_source" "$tables/expressions.gi"
+cp "$table_source" "$tables/expressions.hellfire"
 for fault in Overflow DivideByZero; do
     case "$fault" in
         Overflow) bad='9223372036854775807 + 1' ;;
         DivideByZero) bad='1 / 0' ;;
     esac
-    sed "s|55 % 7|$bad|" "$tables/expressions.gi" >"$table_source"
+    sed "s|55 % 7|$bad|" "$tables/expressions.hellfire" >"$table_source"
     table_build
     reject "$fault" "$tables/macos" 0
     reject "$fault" "$tables/portable" 0
@@ -635,11 +635,11 @@ for app in "$tables/macos" "$tables/portable"; do
     reject Bounds "$app" 1 2
     reject Bounds "$app" 8 3
 done
-cp "$tables/repeated.gi" "$table_source"
+cp "$tables/repeated.hellfire" "$table_source"
 
-sed '/^fn table()/,$d' "$table_source" >"$tables/ordered.gi"
-awk 'BEGIN { printf "fn table() -> Text { return \""; for (i=0;i<777;i++) printf "%04d",(i<256 ? i*2+1 : i*3+513); print "\" }" }' >>"$tables/ordered.gi"
-cat >>"$tables/ordered.gi" <<'GI'
+sed '/^fn table()/,$d' "$table_source" >"$tables/ordered.hellfire"
+awk 'BEGIN { printf "fn table() -> Text { return \""; for (i=0;i<777;i++) printf "%04d",(i<256 ? i*2+1 : i*3+513); print "\" }" }' >>"$tables/ordered.hellfire"
+cat >>"$tables/ordered.hellfire" <<'GI'
 fn member(x: Int) -> Int {
     pos = count_to(table(), x) - 1
     marker = x / 2
@@ -683,7 +683,7 @@ fn main() -> Bool {
     return member(-9223372036854775807 - 1) == -1 and member(9223372036854775807) == -1 and count_to(table(), 9223372036854775807) == 777
 }
 GI
-cp "$tables/ordered.gi" "$table_source"
+cp "$tables/ordered.hellfire" "$table_source"
 table_build
 # Other reachable calls still need the original bytes. Do not retain both
 # a decoded index and the original table in the same executable.
@@ -702,7 +702,7 @@ equal 256 ./hellfire call "$table_source" member 1281
 equal -1 ./hellfire call "$table_source" member 1282
 expect_status 0 '"allocation_free":true' ./hellfire check "$table_source" --no-alloc member --json
 
-cat >"$tables/upper.gi" <<'GI'
+cat >"$tables/upper.hellfire" <<'GI'
 fn upper(data: Text, key: Int) -> Int {
     var low: Int = 0
     var high: Int = byte_count(data) / WIDTH
@@ -754,30 +754,30 @@ fn code(data: Text, slot: Int) -> Int {
 }
 GI
     fi
-    sed "s/WIDTH/$width/" "$tables/upper.gi" >>"$table_source"
+    sed "s/WIDTH/$width/" "$tables/upper.hellfire" >>"$table_source"
     table_build
     if grep -Eq '(_gi_rank_|_gi_digit|,960,960|,1440,1440)' "$tables/macos.s"; then failed "Regular $width-byte keys retained a table"; fi
     grep -q ' = gi_rank_series(' "$tables/windows.c" || failed "Missing portable regular $width-byte keys"
     equal true "$tables/macos"
     equal true "$tables/portable"
-    ./hellfire emit "$table_source" --variant lookup --show-source >"$tables/lookup.gi"
-    equal true ./hellfire run "$tables/lookup.gi"
+    ./hellfire emit "$table_source" --variant lookup --show-source >"$tables/lookup.hellfire"
+    equal true ./hellfire run "$tables/lookup.hellfire"
 done
-cp "$table_source" "$tables/catalog.gi"
+cp "$table_source" "$tables/catalog.hellfire"
 for fault in Overflow DivideByZero Bounds; do
     case "$fault" in
         Overflow) bad='9223372036854775807 + slot' ;;
         DivideByZero) bad='1 / (slot - 240)' ;;
         Bounds) bad='byte_at(data, slot - 241)' ;;
     esac
-    sed "s|return value$|probe = $bad return value + (probe - probe)|" "$tables/catalog.gi" >"$table_source"
+    sed "s|return value$|probe = $bad return value + (probe - probe)|" "$tables/catalog.hellfire" >"$table_source"
     table_build
     reject "$fault" "$tables/macos"
     reject "$fault" "$tables/portable"
     reject NoTransformation ./hellfire emit "$table_source" --variant lookup --show-source
 done
 for change in 'value - 2' 'value % 3'; do
-    sed "s|return value$|return $change|" "$tables/catalog.gi" >"$table_source"
+    sed "s|return value$|return $change|" "$tables/catalog.hellfire" >"$table_source"
     ./hellfire emit "$table_source" --entry member >"$tables/fallback.s"
     if ! grep -q '^_g_upper:' "$tables/fallback.s"; then failed "Unsafe rank for $change"; fi
     passed
@@ -791,7 +791,7 @@ sed -e '/^fn main(/,$d' -e 's/return value$/return value \/ 4/' \
     -e 's/code(data, mid) <= key/key >= code(mid, data)/' \
     -e 's/upper(catalog(), key)/upper(key, catalog())/' \
     -e 's/slot >= 0 and code(catalog(), slot) == key/0 <= slot and key == code(slot, catalog())/' \
-    "$tables/catalog.gi" >"$table_source"
+    "$tables/catalog.hellfire" >"$table_source"
 cat >>"$table_source" <<'GI'
 fn main() -> Bool {
     var i = 0
@@ -810,9 +810,9 @@ equal true "$tables/portable"
 
 # Source variants use the same ordinal proof for reversed arguments,
 # grouping, literal providers and nested search keys.
-./hellfire emit "$table_source" --variant lookup --show-source >"$tables/lookup.gi"
-grep -q '_data = "' "$tables/lookup.gi" || failed 'Reversed ordinal kept its decoder'
-equal true ./hellfire run "$tables/lookup.gi"
+./hellfire emit "$table_source" --variant lookup --show-source >"$tables/lookup.hellfire"
+grep -q '_data = "' "$tables/lookup.hellfire" || failed 'Reversed ordinal kept its decoder'
+equal true ./hellfire run "$tables/lookup.hellfire"
 cat >"$table_source" <<'GI'
 record Note { rank: Int }
 fn unpack(pos: Int, data: Text) -> Int { return byte_at(data, pos) }
@@ -847,19 +847,19 @@ fn main(key: Int) -> Int {
     return inside * 1000 + exact(key) * 100 + insertion(key) * 10 + changed(key)
 }
 GI
-./hellfire emit "$table_source" --variant lookup --show-source >"$tables/lookup.gi"
-equal 1 grep -c '_data = "' "$tables/lookup.gi"
-equal 2 grep -c '== unpack(' "$tables/lookup.gi"
-equal 1 grep -c 'fn hellfire_cache_lookup_' "$tables/lookup.gi"
-equal 1 grep -c ' rank(' "$tables/lookup.gi"
-expect_status 0 '"status":"MATCH"' ./hellfire compare "$table_source" "$tables/lookup.gi" --arg key=88..128 --json
-sed 's/rank(key, "abbdxy") + 96/rank(key \/ (key - 98), "abbdxy") + 96/' "$table_source" >"$tables/key-fault.gi"
-./hellfire emit "$tables/key-fault.gi" --variant lookup --show-source >"$tables/lookup.gi"
-reject DivideByZero ./hellfire run "$tables/lookup.gi" 98
+./hellfire emit "$table_source" --variant lookup --show-source >"$tables/lookup.hellfire"
+equal 1 grep -c '_data = "' "$tables/lookup.hellfire"
+equal 2 grep -c '== unpack(' "$tables/lookup.hellfire"
+equal 1 grep -c 'fn hellfire_cache_lookup_' "$tables/lookup.hellfire"
+equal 1 grep -c ' rank(' "$tables/lookup.hellfire"
+expect_status 0 '"status":"MATCH"' ./hellfire compare "$table_source" "$tables/lookup.hellfire" --arg key=88..128 --json
+sed 's/rank(key, "abbdxy") + 96/rank(key \/ (key - 98), "abbdxy") + 96/' "$table_source" >"$tables/key-fault.hellfire"
+./hellfire emit "$tables/key-fault.hellfire" --variant lookup --show-source >"$tables/lookup.hellfire"
+reject DivideByZero ./hellfire run "$tables/lookup.hellfire" 98
 
 # The final group can be partial. A single irregular run needs a directory.
 for change in 'value / 14' 'value / 4 + value / 9' 'value * 30000' 'value - value'; do
-    sed -e '/^fn main(/,$d' -e "s|return value$|return $change|" "$tables/catalog.gi" >"$table_source"
+    sed -e '/^fn main(/,$d' -e "s|return value$|return $change|" "$tables/catalog.hellfire" >"$table_source"
     cat >>"$table_source" <<'GI'
 fn main() -> Bool {
     var i = 0
@@ -884,7 +884,7 @@ GI
     fi
 done
 
-sed -e '/^fn main(/,$d' -e 's/return value$/return value * 10000/' "$tables/catalog.gi" >"$table_source"
+sed -e '/^fn main(/,$d' -e 's/return value$/return value * 10000/' "$tables/catalog.hellfire" >"$table_source"
 cat >>"$table_source" <<'GI'
 fn main() -> Bool {
     var i = 0
@@ -900,7 +900,7 @@ GI
 table_build
 equal true "$tables/macos"
 equal true "$tables/portable"
-sed 's/) <= key/) < key/' "$tables/catalog.gi" >"$table_source"
+sed 's/) <= key/) < key/' "$tables/catalog.hellfire" >"$table_source"
 equal -1 ./hellfire call "$table_source" member 1
 reject NoTransformation ./hellfire emit "$table_source" --variant lookup --show-source
 
@@ -990,8 +990,8 @@ equal 1 grep -c '^.quad -1,0,' "$tables/only-slices.s"
 
 # An unreachable raw use must not disable encoding in the closed program.
 sed -e 's/raw = retained(0)/raw = text_repeat("aé🤍yz\\t\\n", 1000)/' \
-    -e '/if prefix() !=/d' "$table_source" >"$tables/packed.gi"
-mv "$tables/packed.gi" "$table_source"
+    -e '/if prefix() !=/d' "$table_source" >"$tables/packed.hellfire"
+mv "$tables/packed.hellfire" "$table_source"
 table_build
 equal 1 grep -c '^b _gi_pair_slice$' "$tables/macos.s"
 equal 2 grep -c ' = gi_pair_slice(' "$tables/windows.c"
@@ -1007,7 +1007,7 @@ for app in "$tables/macos" "$tables/portable"; do
     reject Utf8Boundary "$app" 4 7
 done
 
-cat >"$tables/library.gi" <<'GI'
+cat >"$tables/library.hellfire" <<'GI'
 host fn host_add(x: Int, y: Int) -> Int
 fn answer(n: Int) -> Int { return host_add(n, 5) }
 fn private(n: Int) -> Int { return n * 2 }
@@ -1018,16 +1018,16 @@ extern int64_t g_answer(int64_t);
 int64_t g_host_add(int64_t x, int64_t y) { return x + y; }
 int main(void) { return g_answer(37) != 42; }
 C
-./hellfire build "$tables/library.gi" --library --entry answer -o "$tables/library.o"
+./hellfire build "$tables/library.hellfire" --library --entry answer -o "$tables/library.o"
 xcrun nm -g "$tables/library.o" >"$tables/symbols"
 grep -q ' T _g_answer$' "$tables/symbols" || failed 'Missing library entry'
 if grep -E ' (_g_private|_main)$' "$tables/symbols"; then failed 'Library exported unreachable symbols or a main driver'; fi
 xcrun clang -Wl,-dead_strip "$tables/driver.c" "$tables/library.o" build/runtime-arm64-macos14/host.o build/runtime-arm64-macos14/values.o -o "$tables/client"
 "$tables/client" || failed 'Native host call returned an incorrect result'
 passed
-reject MissingEntry ./hellfire emit "$tables/library.gi" --library --entry host_add
-cat examples/totals.gi >>"$tables/library.gi"
-./hellfire build "$tables/library.gi" --library --entry answer -o "$tables/library.o"
+reject MissingEntry ./hellfire emit "$tables/library.hellfire" --library --entry host_add
+cat examples/totals.hellfire >>"$tables/library.hellfire"
+./hellfire build "$tables/library.hellfire" --library --entry answer -o "$tables/library.o"
 xcrun clang -Wl,-dead_strip "$tables/driver.c" "$tables/library.o" build/runtime-arm64-macos14/host.o build/runtime-arm64-macos14/values.o -o "$tables/client"
 "$tables/client" || failed 'An optimization declaration changed the native host ABI'
 passed
@@ -1044,9 +1044,9 @@ int main(void) {
 C
 for plan in native stream series; do
     if [ "$plan" = native ]; then
-        ./hellfire build examples/totals.gi --library --entry total -o "$tables/total.o"
+        ./hellfire build examples/totals.hellfire --library --entry total -o "$tables/total.o"
     else
-        ./hellfire build examples/totals.gi --library --entry total --variant "$plan" -o "$tables/total.o"
+        ./hellfire build examples/totals.hellfire --library --entry total --variant "$plan" -o "$tables/total.o"
     fi
     xcrun clang -Wl,-dead_strip "$tables/total.c" "$tables/total.o" build/runtime-arm64-macos14/host.o build/runtime-arm64-macos14/values.o -o "$tables/client"
     "$tables/client" || failed "Unexpected $plan result from a native library"

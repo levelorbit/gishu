@@ -93,7 +93,7 @@ fn app_refine(folder: Text) -> Int {
     set i = 0
     while i < len(queue) and count - total < 6 {
         seed = queue[i]
-        program = app_rewritten(os_read(seed.path + ".gi"), "!")
+        program = app_rewritten(os_read(seed.path + ".hellfire"), "!")
         next_passes = app_extensions(seed.name)
         var j = seed.position
         before = count
@@ -106,7 +106,7 @@ fn app_refine(folder: Text) -> Int {
                     code = compile_native(other, target)
                     key = gs_id(code)
                     if not gs_has(emitted, key) {
-                        saved = app_save(folder + "/" + text(count) + ".gi", source)
+                        saved = app_save(folder + "/" + text(count) + ".hellfire", source)
                         generated = app_variant(folder, app_entry(other, target), code, seed.name + "+" + pass, count, gs_id(source))
                         set emitted = append(emitted, key)
                         set count = count + 1

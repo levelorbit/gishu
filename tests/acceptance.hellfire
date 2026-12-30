@@ -10,7 +10,7 @@ fn qa_unit(source: Text, bytecode: Bool) -> Unit {
 }
 
 fn qa_example(name: Text, bytecode: Bool) -> Unit {
-    return qa_unit(os_read("examples/" + name + ".gi"), bytecode)
+    return qa_unit(os_read("examples/" + name + ".hellfire"), bytecode)
 }
 
 fn qa_value(unit: Unit, world: World, name: Text) -> Val {
@@ -178,7 +178,7 @@ fn qa_stream(bytecode: Bool) -> Text {
     paused = ev_play(unit, ev_history(unit), calls, 1)
     done = ev_play(unit, paused.history, calls, -1)
     stopped = qa_check(paused.consumed == 1 and done.consumed == 2 and ev_outputs(done.history) == [ev_int(1), ev_int(2)] and len(done.history.nodes[2].rejected) == 1, "Pause, resume and rejected output isolation")
-    args = gs_arguments(["run", "counter.gi", "--call", "go()", "--call", "go()", "--call", "go()", "--inspect", "missing", "--json"])
+    args = gs_arguments(["run", "counter.hellfire", "--call", "go()", "--call", "go()", "--call", "go()", "--inspect", "missing", "--json"])
     streamed = gs_stream(unit, args)
     full = gs_execute(unit, args)
     same = qa_check(len(streamed.frames) == 1 and gs_render_json(unit, streamed, -1, false) == gs_view_json(unit, full, ["missing"], -1, false), "Streaming preserves calls, emissions, inspection and failed proposals")

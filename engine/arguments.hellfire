@@ -67,6 +67,10 @@ fn gs_ends(s: Text, suffix: Text) -> Bool {
     return true
 }
 
+fn gs_source_path(path: Text) -> Bool {
+    return gs_ends(path, ".hellfire")
+}
+
 fn gs_split(s: Text, delimiter: Int) -> List<Text> {
     var values: List<Text> = []
     var i = 0
@@ -447,7 +451,7 @@ fn gs_arguments(raw: List<Text>) -> GsArgs {
             set flags = append(flags, key)
             set values = append(values, value)
         } else if action == "" {
-            if gs_ends(item, ".gi") {
+            if gs_source_path(item) {
                 set action = "report"
                 set file = item
             } else {

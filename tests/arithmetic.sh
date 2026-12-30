@@ -1,6 +1,6 @@
 arithmetic="$sandbox/arithmetic"
 mkdir -p "$arithmetic"
-cat >"$arithmetic/loops.gi" <<'GI'
+cat >"$arithmetic/loops.hellfire" <<'GI'
 fn bounded(n: Int) -> Int {
     var x = 1
     var i = 0
@@ -56,18 +56,18 @@ fn main() -> Bool {
     return bounded(8192) == 55932 and reset(-1) == -5254 and alias(189, 10) == 1 and alias(200, -1) == 100
 }
 GI
-./hellfire emit "$arithmetic/loops.gi" --library >"$arithmetic/loops.s"
+./hellfire emit "$arithmetic/loops.hellfire" --library >"$arithmetic/loops.s"
 sed -n '/^_g_bounded:/,/^ret$/p' "$arithmetic/loops.s" >"$arithmetic/fast.s"
 grep -q '^umulh ' "$arithmetic/fast.s" || failed "Missing nonnegative reciprocal"
 if grep -Eq '^(smulh|sdiv|b\.vs) ' "$arithmetic/fast.s"; then failed "Missed a proven loop bound"; fi
-equal true ./hellfire run "$arithmetic/loops.gi"
-reject Overflow ./hellfire call "$arithmetic/loops.gi" reset 9223372036854775807
-equal -2 ./hellfire call "$arithmetic/loops.gi" crossed -1000
-reject Overflow ./hellfire call "$arithmetic/loops.gi" crossed 9223372036854775807
-reject Overflow ./hellfire call "$arithmetic/loops.gi" faults 9223372036854775807 0
-reject DivideByZero ./hellfire call "$arithmetic/loops.gi" faults 0 0
+equal true ./hellfire run "$arithmetic/loops.hellfire"
+reject Overflow ./hellfire call "$arithmetic/loops.hellfire" reset 9223372036854775807
+equal -2 ./hellfire call "$arithmetic/loops.hellfire" crossed -1000
+reject Overflow ./hellfire call "$arithmetic/loops.hellfire" crossed 9223372036854775807
+reject Overflow ./hellfire call "$arithmetic/loops.hellfire" faults 9223372036854775807 0
+reject DivideByZero ./hellfire call "$arithmetic/loops.hellfire" faults 0 0
 
-cat >"$arithmetic/period.gi" <<'GI'
+cat >"$arithmetic/period.hellfire" <<'GI'
 fn calendar(limit: Int, penalty: Int) -> Int {
     var day = -limit
     var total = 0
@@ -114,17 +114,17 @@ fn main() -> Bool {
     return calendar(8, 2) == 16 and calendar(0, 7) == 0 and aligned(19) == 3 and captures(-10) == 1 and residue(22) == 39
 }
 GI
-./hellfire emit "$arithmetic/period.gi" --library --entry calendar >"$arithmetic/period.s"
+./hellfire emit "$arithmetic/period.hellfire" --library --entry calendar >"$arithmetic/period.s"
 grep -Eq '^and x[0-9]+, x[0-9]+, #7$' "$arithmetic/period.s" || failed 'Missing signed divisibility mask'
-./hellfire emit "$arithmetic/period.gi" --library --entry aligned >"$arithmetic/aligned.s"
+./hellfire emit "$arithmetic/period.hellfire" --library --entry aligned >"$arithmetic/aligned.s"
 if grep -q 'rare:' "$arithmetic/aligned.s"; then failed 'An invariant remainder was treated as infrequent'; fi
-./hellfire emit "$arithmetic/period.gi" --library --entry residue >"$arithmetic/residue.s"
+./hellfire emit "$arithmetic/period.hellfire" --library --entry residue >"$arithmetic/residue.s"
 grep -Eq '^and x[0-9]+, x[0-9]+, #7$' "$arithmetic/residue.s" || failed 'Missing nonnegative remainder mask'
-equal true ./hellfire run "$arithmetic/period.gi"
-reject Overflow ./hellfire call "$arithmetic/period.gi" calendar 8 9223372036854775807
+equal true ./hellfire run "$arithmetic/period.hellfire"
+reject Overflow ./hellfire call "$arithmetic/period.hellfire" calendar 8 9223372036854775807
 
 for divisor in 3 8 1009 2147483647 4611686018427387905 9223372036854775807; do
-    cat >"$arithmetic/limits.gi" <<GI
+    cat >"$arithmetic/limits.hellfire" <<GI
 fn check_pair(n: Int, d: Int) -> Bool {
     var q = n
     var r = n
@@ -143,10 +143,10 @@ fn main() -> Bool {
     return check_pair(-high - 1, d) and check_pair(high, d) and check_pair(-d, d) and check_pair(-d + 1, d) and check_pair(d - 1, d) and check_pair(d, d)
 }
 GI
-    equal true ./hellfire run "$arithmetic/limits.gi"
+    equal true ./hellfire run "$arithmetic/limits.hellfire"
 done
 
-cat >"$arithmetic/count.gi" <<'GI'
+cat >"$arithmetic/count.hellfire" <<'GI'
 fn periodic(n: Int) -> Int {
     var count = 0
     var i = 0
@@ -249,26 +249,26 @@ fn main() -> Bool {
     return overread(4) == 204 and invalid(0, 0) == 0
 }
 GI
-./hellfire emit "$arithmetic/count.gi" --library >"$arithmetic/count.s"
+./hellfire emit "$arithmetic/count.hellfire" --library >"$arithmetic/count.s"
 sed -n '/^_g_periodic:/,/^_g_matches:/p' "$arithmetic/count.s" >"$arithmetic/formulas.s"
 if grep -q '^Lir' "$arithmetic/formulas.s"; then failed "Periodic count unexpectedly emitted a loop"; fi
 sed -n '/^_g_matches:/,/^_g_unsafe_seed:/p' "$arithmetic/count.s" >"$arithmetic/tallies.s"
 equal 2 grep -c '^cinc ' "$arithmetic/tallies.s"
-equal true ./hellfire run "$arithmetic/count.gi"
-equal 1317624576693539401 ./hellfire call "$arithmetic/count.gi" periodic 9223372036854775807
-equal 7546395302881180205 ./hellfire call "$arithmetic/count.gi" inverted 9223372036854775807
-reject DivideByZero ./hellfire call "$arithmetic/count.gi" unused 3
-reject Overflow ./hellfire call "$arithmetic/count.gi" unsafe_seed 9223372036854775807
-reject DivideByZero ./hellfire call "$arithmetic/count.gi" invalid 1 0
-reject Bounds ./hellfire call "$arithmetic/count.gi" overread 5
-./hellfire emit "$arithmetic/count.gi" --target windows-x64 --library >"$arithmetic/count.c"
+equal true ./hellfire run "$arithmetic/count.hellfire"
+equal 1317624576693539401 ./hellfire call "$arithmetic/count.hellfire" periodic 9223372036854775807
+equal 7546395302881180205 ./hellfire call "$arithmetic/count.hellfire" inverted 9223372036854775807
+reject DivideByZero ./hellfire call "$arithmetic/count.hellfire" unused 3
+reject Overflow ./hellfire call "$arithmetic/count.hellfire" unsafe_seed 9223372036854775807
+reject DivideByZero ./hellfire call "$arithmetic/count.hellfire" invalid 1 0
+reject Bounds ./hellfire call "$arithmetic/count.hellfire" overread 5
+./hellfire emit "$arithmetic/count.hellfire" --target windows-x64 --library >"$arithmetic/count.c"
 equal 4 grep -c '^ *GiWord matches = ' "$arithmetic/count.c"
 printf '\nint main(void) { return !g_main() || g_periodic(INT64_MAX) != INT64_C(1317624576693539401) || g_inverted(INT64_MAX) != INT64_C(7546395302881180205); }\n' >>"$arithmetic/count.c"
 xcrun clang -O2 -Wall -Wextra -Werror -pedantic -std=c11 "$arithmetic/count.c" -licucore -o "$arithmetic/count"
 "$arithmetic/count" || failed "Portable periodic count differs"
 passed
 
-cat >"$arithmetic/checked.gi" <<'GI'
+cat >"$arithmetic/checked.hellfire" <<'GI'
 fn restore(x: Int) -> Int { return (x * 8) / 8 }
 fn reverse(x: Int) -> Int { return x / -1 }
 fn first(x: Int, d: Int) -> Int { return x % -1 + (x / d) * 0 }
@@ -290,20 +290,20 @@ fn saved(n: Int) -> Int {
     return total
 }
 GI
-./hellfire emit "$arithmetic/checked.gi" --library --entry restore >"$arithmetic/restore.s"
+./hellfire emit "$arithmetic/checked.hellfire" --library --entry restore >"$arithmetic/restore.s"
 if grep -Eq '^(mul|smulh|sdiv) ' "$arithmetic/restore.s"; then failed 'Redundant arithmetic in checked round trip'; fi
-equal -1152921504606846976 ./hellfire call "$arithmetic/checked.gi" restore -1152921504606846976
-equal 7 ./hellfire call "$arithmetic/checked.gi" reverse -7
-equal -4 ./hellfire call "$arithmetic/checked.gi" signed 6
-equal 15 ./hellfire call "$arithmetic/checked.gi" saved 2
-reject Overflow ./hellfire call "$arithmetic/checked.gi" restore 1152921504606846976
-reject Overflow ./hellfire call "$arithmetic/checked.gi" restore -1152921504606846977
-reject Overflow ./hellfire call "$arithmetic/checked.gi" reverse -9223372036854775808
-reject Overflow ./hellfire call "$arithmetic/checked.gi" first -9223372036854775808 0
-reject DivideByZero ./hellfire call "$arithmetic/checked.gi" last -9223372036854775808 0
-reject DivideByZero ./hellfire call "$arithmetic/checked.gi" first 7 0
+equal -1152921504606846976 ./hellfire call "$arithmetic/checked.hellfire" restore -1152921504606846976
+equal 7 ./hellfire call "$arithmetic/checked.hellfire" reverse -7
+equal -4 ./hellfire call "$arithmetic/checked.hellfire" signed 6
+equal 15 ./hellfire call "$arithmetic/checked.hellfire" saved 2
+reject Overflow ./hellfire call "$arithmetic/checked.hellfire" restore 1152921504606846976
+reject Overflow ./hellfire call "$arithmetic/checked.hellfire" restore -1152921504606846977
+reject Overflow ./hellfire call "$arithmetic/checked.hellfire" reverse -9223372036854775808
+reject Overflow ./hellfire call "$arithmetic/checked.hellfire" first -9223372036854775808 0
+reject DivideByZero ./hellfire call "$arithmetic/checked.hellfire" last -9223372036854775808 0
+reject DivideByZero ./hellfire call "$arithmetic/checked.hellfire" first 7 0
 
-cat >"$arithmetic/halves.gi" <<'GI'
+cat >"$arithmetic/halves.hellfire" <<'GI'
 fn split(n: Int) -> Int { return n / 2 + n % 2 }
 fn odd(n: Int) -> Bool { return n % 2 != 0 }
 fn aligned(n: Int) -> Bool { return 0 == n % 16 }
@@ -319,34 +319,34 @@ fn add(n: Int) -> Int { return n - -4095 }
 fn signed(n: Int) -> Int { return (n % 97) * -15 + (n % 73) * 17 }
 fn product(n: Int) -> Int { return n * 65 }
 GI
-./hellfire emit "$arithmetic/halves.gi" --library --entry split >"$arithmetic/halves.s"
+./hellfire emit "$arithmetic/halves.hellfire" --library --entry split >"$arithmetic/halves.s"
 if grep -Eq '^(sdiv|msub) ' "$arithmetic/halves.s"; then failed "Expected signed half and remainder without division"; fi
-equal -4611686018427387904 ./hellfire call "$arithmetic/halves.gi" split -9223372036854775808
-equal -4 ./hellfire call "$arithmetic/halves.gi" split -7
-equal 4611686018427387904 ./hellfire call "$arithmetic/halves.gi" split 9223372036854775807
-equal true ./hellfire call "$arithmetic/halves.gi" odd -7
-equal true ./hellfire call "$arithmetic/halves.gi" aligned -32
-equal false ./hellfire call "$arithmetic/halves.gi" aligned -31
-equal -7 ./hellfire call "$arithmetic/halves.gi" saved -7
-equal -14 ./hellfire call "$arithmetic/halves.gi" signed -7
-reject Overflow ./hellfire call "$arithmetic/halves.gi" subtract -9223372036854775808 0
-reject DivideByZero ./hellfire call "$arithmetic/halves.gi" subtract 0 0
-reject Overflow ./hellfire call "$arithmetic/halves.gi" add 9223372036854775807
-reject Overflow ./hellfire call "$arithmetic/halves.gi" product 9223372036854775807
-cat >"$arithmetic/immediate.gi" <<'GI'
+equal -4611686018427387904 ./hellfire call "$arithmetic/halves.hellfire" split -9223372036854775808
+equal -4 ./hellfire call "$arithmetic/halves.hellfire" split -7
+equal 4611686018427387904 ./hellfire call "$arithmetic/halves.hellfire" split 9223372036854775807
+equal true ./hellfire call "$arithmetic/halves.hellfire" odd -7
+equal true ./hellfire call "$arithmetic/halves.hellfire" aligned -32
+equal false ./hellfire call "$arithmetic/halves.hellfire" aligned -31
+equal -7 ./hellfire call "$arithmetic/halves.hellfire" saved -7
+equal -14 ./hellfire call "$arithmetic/halves.hellfire" signed -7
+reject Overflow ./hellfire call "$arithmetic/halves.hellfire" subtract -9223372036854775808 0
+reject DivideByZero ./hellfire call "$arithmetic/halves.hellfire" subtract 0 0
+reject Overflow ./hellfire call "$arithmetic/halves.hellfire" add 9223372036854775807
+reject Overflow ./hellfire call "$arithmetic/halves.hellfire" product 9223372036854775807
+cat >"$arithmetic/immediate.hellfire" <<'GI'
 fn below() -> Int { return -65537 }
 fn high() -> Int { return 9223372036854775807 }
 fn negative(n: Int) -> Int { return n + -281474976710656 }
 fn mixed(n: Int) -> Int { return n + -9223372036854775807 }
 fn minimum() -> Int { return -9223372036854775807 - 1 }
 GI
-./hellfire emit "$arithmetic/immediate.gi" --library >"$arithmetic/immediate.s"
+./hellfire emit "$arithmetic/immediate.hellfire" --library >"$arithmetic/immediate.s"
 grep -Eq '^movn x0, #1, lsl #16$' "$arithmetic/immediate.s" || failed 'Missing complemented negative literal'
 grep -Eq '^movn x0, #32768, lsl #48$' "$arithmetic/immediate.s" || failed 'Missing complemented positive literal'
 if grep -q '^negs ' "$arithmetic/immediate.s"; then failed 'Constant load changed condition flags'; fi
-equal -65537 ./hellfire call "$arithmetic/immediate.gi" below
-equal 9223372036854775807 ./hellfire call "$arithmetic/immediate.gi" high
-equal -281474976710653 ./hellfire call "$arithmetic/immediate.gi" negative 3
-equal -9223372036854775808 ./hellfire call "$arithmetic/immediate.gi" mixed -1
-equal -9223372036854775808 ./hellfire call "$arithmetic/immediate.gi" minimum
-reject Overflow ./hellfire call "$arithmetic/immediate.gi" mixed -2
+equal -65537 ./hellfire call "$arithmetic/immediate.hellfire" below
+equal 9223372036854775807 ./hellfire call "$arithmetic/immediate.hellfire" high
+equal -281474976710653 ./hellfire call "$arithmetic/immediate.hellfire" negative 3
+equal -9223372036854775808 ./hellfire call "$arithmetic/immediate.hellfire" mixed -1
+equal -9223372036854775808 ./hellfire call "$arithmetic/immediate.hellfire" minimum
+reject Overflow ./hellfire call "$arithmetic/immediate.hellfire" mixed -2

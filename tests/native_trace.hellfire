@@ -6,7 +6,7 @@ fn nt_assert(ok: Bool, label: Text) -> Bool {
 }
 
 fn nt_report(source: Text, query: Text) -> Text {
-    args = gs_arguments(["trace", "cells.gi", query, "--json"])
+    args = gs_arguments(["trace", "cells.hellfire", query, "--json"])
     result = gs_native_trace(source, args)
     if result.status != 0 {
         fail("NativeTraceRegression  " + result.body)
@@ -32,7 +32,7 @@ fn gs_native_trace_tests() -> Text {
     record_type = nt_assert(j_str(j_get(fields[0], "name")) == "cells" and j_str(j_get(j_get(fields[0], "type"), "List")) == "Cell", "record fields in declaration order")
     params = j_array(j_get(outline[4], "parameters"))
     signature = nt_assert(len(params) == 2 and j_str(j_get(params[0], "name")) == "row" and j_str(j_get(params[1], "type")) == "Label" and j_str(j_get(outline[4], "result")) == "Int", "checked function signature")
-    listing = gs_native_trace(source, gs_arguments(["trace", "cells.gi", "--outline"]))
+    listing = gs_native_trace(source, gs_arguments(["trace", "cells.hellfire", "--outline"]))
     readable = nt_assert(gs_find(listing.body, "sum(row: Row, other: Label) -> Int") >= 0, "readable function signature")
     ordered = nt_assert(len(outline) == 6 and j_str(j_get(outline[0], "kind")) == "record" and j_str(j_get(outline[5], "title")) == "main", "declaration order")
     spans = nt_assert(nt_excerpt(source, j_get(outline[4], "span")) == "sum" and gs_ends(nt_excerpt(source, j_get(outline[4], "extent")), "return total\n}"), "UTF-8 declaration range")
@@ -53,12 +53,12 @@ fn gs_native_trace_tests() -> Text {
     local = nt_report(source, "sum.unrelated")
     param = nt_report(source, "sum.row")
     binding = nt_assert(j_str(j_get(local, "kind")) == "local" and j_str(j_get(local, "ty")) == "Text" and j_str(j_get(param, "kind")) == "parameter", "loop scope and parameter metadata")
-    rendered = gs_native_trace(source, gs_arguments(["trace", "cells.gi", "sum.total"]))
-    refs = nt_assert(gs_find(rendered.body, "depends on  Cell.value") >= 0 and gs_find(rendered.body, "cells.gi:10:") >= 0 and gs_find(rendered.body, "Timeline") < 0, "source locations")
+    rendered = gs_native_trace(source, gs_arguments(["trace", "cells.hellfire", "sum.total"]))
+    refs = nt_assert(gs_find(rendered.body, "depends on  Cell.value") >= 0 and gs_find(rendered.body, "cells.hellfire:10:") >= 0 and gs_find(rendered.body, "Timeline") < 0, "source locations")
     typed = nt_report("record Cell {value:Int} fn make() -> Cell { var result: Cell = Cell(1) set result = Cell(2) return result }", "Cell")
     uses = j_array(j_get(typed, "dependents"))
     annotation = nt_assert(len(uses) == 4 and j_str(j_get(uses[1], "kind")) == "Type" and j_str(j_get(uses[2], "kind")) == "Call", "record type annotation preserves constructor lookup")
-    denied = gs_native_trace(source, gs_arguments(["trace", "cells.gi", "main", "--call", "main()", "--json"]))
+    denied = gs_native_trace(source, gs_arguments(["trace", "cells.hellfire", "main", "--call", "main()", "--json"]))
     invalid = nt_assert(denied.status == 2 and j_str(j_get(j_get(denied.body, "diagnostic"), "code")) == "StaticTraceOnly", "runtime evidence rejected")
     return "PASS  Native outlines, static references, assignments and qualified record fields"
 }

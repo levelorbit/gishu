@@ -11,10 +11,10 @@ search_result() {
     passed
 }
 
-printf 'scenario demo { expect true }\n' >"$sandbox/scenario.gi"
-reject 'ReferenceFeature  The native planner does not accept scenarios.' ./hellfire solve "$sandbox/scenario.gi" --show-source
+printf 'scenario demo { expect true }\n' >"$sandbox/scenario.hellfire"
+reject 'ReferenceFeature  The native planner does not accept scenarios.' ./hellfire solve "$sandbox/scenario.hellfire" --show-source
 
-puzzle=examples/cube.gi
+puzzle=examples/cube.hellfire
 moves='rotate(5) → rotate(2) → rotate(1) → rotate(4) → rotate(0) → rotate(3) → rotate(1)'
 search_result 0 "$moves" "$puzzle" --plan solve --algorithm bfs --prove
 grep -q 'Optimal within the stated bounds and model.' "$sandbox/solution" || failed "Missing shortest proof"
@@ -22,8 +22,8 @@ grep -q 'Optimal within the stated bounds and model.' "$sandbox/solution" || fai
 "$sandbox/standalone" >"$sandbox/standalone-output"
 cmp "$sandbox/solution" "$sandbox/standalone-output" || failed "Standalone answer differs"
 passed
-./hellfire solve "$puzzle" --show-source >"$sandbox/search.gi"
-./hellfire check "$sandbox/search.gi" >/dev/null
+./hellfire solve "$puzzle" --show-source >"$sandbox/search.hellfire"
+./hellfire check "$sandbox/search.hellfire" >/dev/null
 passed
 search_result 1 'UNREACHABLE   solve   BFS   depth 6' "$puzzle" --depth 6
 search_result 3 'step limit' "$puzzle" --max-steps 10
@@ -46,7 +46,7 @@ search_result 0 "$moves" "$puzzle" --algorithm idastar --prove
 grep -Fq 'Optimal within the stated bounds and model.' "$sandbox/solution" || failed "Missing IDA* proof"
 reject 'Choose bfs, astar or idastar' ./hellfire solve "$puzzle" --algorithm other
 
-model="$sandbox/model.gi"
+model="$sandbox/model.hellfire"
 cat >"$model" <<'GI'
 type Shift = -2..2
 state amount = 0

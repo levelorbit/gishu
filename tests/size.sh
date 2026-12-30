@@ -1,6 +1,6 @@
 sizes="$sandbox/size reports"
 mkdir -p "$sizes"
-simple="$sizes/program.gi"
+simple="$sizes/program.hellfire"
 printf '%s\n' 'fn main(n: Int) -> Int { return n + 1 }' >"$simple"
 expect_status 0 '"status":"PASS"' ./hellfire size "$simple" --json
 json_value target macos-arm64
@@ -47,7 +47,7 @@ json_value delta_code_breakdown.application 0
 long_name="$sizes/An executable with a longer code signing identifier"
 expect_status 0 'File 0 bytes' ./hellfire build "$simple" --against "$simple" --max-growth 0 -o "$long_name"
 equal 42 "$long_name" 41
-expect_status 0 '"status":"PASS"' ./hellfire size examples/calculator.gi --std --json
+expect_status 0 '"status":"PASS"' ./hellfire size examples/calculator.hellfire --std --json
 [ "$(/usr/bin/plutil -extract code_breakdown.standard_library raw -o - "$sandbox/report.json")" -gt 0 ] || failed 'Missing linked standard library symbols'
 passed
 literal_bytes=$(/usr/bin/plutil -extract literal_bytes raw -o - "$sandbox/report.json")
@@ -61,7 +61,7 @@ reject SizeLimit ./hellfire build "$simple" --max-bytes 1 -o "$sizes/oversize"
 [ ! -e "$sizes/oversize" ] || failed 'Size limit left an oversize executable'
 equal 42 "$sizes/program" 41
 
-strict_source="$sizes/strict.gi"
+strict_source="$sizes/strict.hellfire"
 printf '%s\n' 'fn main(n: Int) -> Text { return text(n) }' >"$strict_source"
 reject AllocationPossible ./hellfire build "$strict_source" --no-alloc main -o "$sizes/program"
 reject 'ordinary ARM64' ./hellfire build "$strict_source" --target windows-x64 --no-alloc main -o "$sizes/program"
@@ -94,9 +94,9 @@ done
 
 project="$sizes/local checkout"
 mkdir -p "$project/app"
-cp examples/calculator.gi "$project/app/calculator.gi"
-change="$project/app/main.gi"
-support="$project/app/label.gi"
+cp examples/calculator.hellfire "$project/app/calculator.hellfire"
+change="$project/app/main.hellfire"
+support="$project/app/label.hellfire"
 printf '%s\n' 'fn main(n: Int) -> Int { return len(label(n)) }' >"$change"
 printf '%s\n' 'fn label(n: Int) -> Text { if n == 0 { return "zero" } return "a" }' >"$support"
 (
@@ -108,7 +108,7 @@ printf '%s\n' 'fn label(n: Int) -> Text { if n == 0 { return "zero" } return "a"
 )
 expect_status 0 '"baseline":"main"' ./hellfire check "$change" --with "$support" --against main --strict --json
 expect_status 0 '"delta_bytes":0' ./hellfire size --with "$support" "$change" --against main --max-growth 0 --json
-expect_status 0 '"delta_bytes":0' ./hellfire size "$project/app/calculator.gi" --with "$support" --std --against main --json
+expect_status 0 '"delta_bytes":0' ./hellfire size "$project/app/calculator.hellfire" --with "$support" --std --against main --json
 json_value delta_code_breakdown.standard_library 0
 json_value delta_code_breakdown.shared 0
 expect_status 0 MATCH ./hellfire compare --entry main "$change" --against main --with "$support" --arg n=0..4 --json

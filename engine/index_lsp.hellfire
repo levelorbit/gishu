@@ -284,6 +284,26 @@ fn index_buffer(buffers: List<IndexBuffer>, uri: Text) -> Int {
     return -1
 }
 
+fn index_source_uri(uri: Text) -> Bool {
+    var after = byte_count(uri)
+    query = gs_find(uri, "?")
+    fragment = gs_find(uri, "#")
+    if query >= 0 {
+        set after = query
+    }
+    if fragment >= 0 and fragment < after {
+        set after = fragment
+    }
+    path = slice(uri, 0, after)
+    if gs_starts(path, "untitled:") {
+        parts = gs_split(path, 47)
+        if gs_find(parts[len(parts) - 1], ".") < 0 {
+            return true
+        }
+    }
+    return gs_source_path(path)
+}
+
 fn index_notify(session: IndexSession, method: Text, params: Text) -> IndexSession {
     if method == "exit" {
         if session.shutdown {
@@ -300,6 +320,9 @@ fn index_notify(session: IndexSession, method: Text, params: Text) -> IndexSessi
         return session
     }
     uri = j_str(address)
+    if not index_source_uri(uri) {
+        return session
+    }
     slot = index_buffer(session.buffers, uri)
     if method == "textDocument/didClose" {
         var remaining: List<IndexBuffer> = []

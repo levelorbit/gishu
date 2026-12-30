@@ -1,7 +1,7 @@
 storage="$sandbox/storage"
 mkdir "$storage"
 
-cat >"$storage/read.gi" <<'GI'
+cat >"$storage/read.hellfire" <<'GI'
 fn compiled_at(xs: List<Int>, pos: Int) -> Int { return xs[pos] }
 fn changed_at(xs: List<Int>, previous: List<Int>, pos: Int) -> Int {
     if xs == previous { return 0 }
@@ -14,11 +14,11 @@ fn compiled_total(xs: List<Int>) -> Int {
     return acc
 }
 GI
-./hellfire emit "$storage/read.gi" --library --entry changed_at >"$storage/framed.s"
+./hellfire emit "$storage/read.hellfire" --library --entry changed_at >"$storage/framed.s"
 grep -q '^bl _gi_tree_value$' "$storage/framed.s" || failed 'Missing framed tree read'
 if grep -q '^mov x9, x30$' "$storage/framed.s"; then failed 'Saved the link register twice'; fi
 passed
-./hellfire build "$storage/read.gi" --library -o "$storage/read.o" >/dev/null
+./hellfire build "$storage/read.hellfire" --library -o "$storage/read.o" >/dev/null
 xcrun clang -O2 -Wall -Wextra -Werror -Wl,-dead_strip tests/tree.c "$storage/read.o" "$cached/values.o" "$cached/host.o" -o "$storage/tree"
 equal '' "$storage/tree"
 # The linker may move either reader and strip the unused meter stop routine.
@@ -43,11 +43,11 @@ equal '' "$storage/shared-portable"
 
 # A foreign caller can supply a real, allocated empty tagged list. Converting
 # the immortal empty sentinel must not discard a real owner's reference.
-cat >"$storage/append.gi" <<'GI'
+cat >"$storage/append.hellfire" <<'GI'
 fn extend(xs: List<Int>, value: Int) -> List<Int> { return append(xs, value) }
 fn grow(xs: List<Int>, n: Int) -> List<Int> { return reserve(xs, n) }
 GI
-./hellfire build "$storage/append.gi" --library -o "$storage/append.o" >/dev/null
+./hellfire build "$storage/append.hellfire" --library -o "$storage/append.o" >/dev/null
 cat >"$storage/append.c" <<'C'
 #include <assert.h>
 #include <stdint.h>
@@ -82,15 +82,15 @@ C
 xcrun clang -O2 -Wall -Wextra -Werror -Wl,-dead_strip "$storage/append.c" "$storage/append.o" "$cached/values.o" "$cached/host.o" -o "$storage/append"
 equal '' "$storage/append"
 
-cat >"$storage/export.gi" <<'GI'
+cat >"$storage/export.hellfire" <<'GI'
 record Pair { x: Int, y: Int }
 fn exported(x: Int) -> Pair { return Pair(x, x + 1) }
 fn local(x: Int) -> Int { return exported(x).x }
 GI
-expect_status 0 _gi_pack_fields ./hellfire explain "$storage/export.gi" --library --entry exported --why exported --json
+expect_status 0 _gi_pack_fields ./hellfire explain "$storage/export.hellfire" --library --entry exported --why exported --json
 json_value resources.direct_sites 1
-expect_status 0 _gi_pack_record8 ./hellfire explain "$storage/export.gi" --library --entry local --why exported --json
-expect_status 0 _gi_pack_fields ./hellfire explain "$storage/export.gi" --library --why exported --json
+expect_status 0 _gi_pack_record8 ./hellfire explain "$storage/export.hellfire" --library --entry local --why exported --json
+expect_status 0 _gi_pack_fields ./hellfire explain "$storage/export.hellfire" --library --why exported --json
 cat >"$storage/fields.c" <<'C'
 #include <stdint.h>
 #include <stdio.h>
@@ -125,13 +125,13 @@ for width in 1 4 63 64; do
         printf " }\nfn fields(n: Int) -> Fields { return Fields("
         for (i = 0; i < n; ++i) printf "%s%s(n+%d)", (i ? ", " : ""), (i%3==1 ? "" : "text"), i
         print ") }"
-    }' >"$storage/fields.gi"
-    ./hellfire build "$storage/fields.gi" --library --entry fields -o "$storage/fields.o" >/dev/null
+    }' >"$storage/fields.hellfire"
+    ./hellfire build "$storage/fields.hellfire" --library --entry fields -o "$storage/fields.o" >/dev/null
     xcrun clang -O2 -Wall -Wextra -Werror -DWIDTH="$width" -Wl,-dead_strip "$storage/fields.c" "$storage/fields.o" "$cached/host.o" "$cached/values.o" -o "$storage/fields"
     equal match "$storage/fields"
 done
 
-cat >"$storage/update.gi" <<'GI'
+cat >"$storage/update.hellfire" <<'GI'
 record Cursor { index: Int, label: Text }
 record View { head: Text, cursor: Cursor, tail: List<Text> }
 fn place(v: View, p: Cursor) -> View {
@@ -155,7 +155,7 @@ fn main() -> Text {
     return snapshot.cursor.label + ":" + text(held.index) + held.label + ":" + v.head + v.cursor.label + v.tail[0]
 }
 GI
-equal 'a:8a3:H!a31T!' ./hellfire run "$storage/update.gi"
+equal 'a:8a3:H!a31T!' ./hellfire run "$storage/update.hellfire"
 program 'a!a' 'record Item { label: Text, parents: List<Item> }
 fn wrap(v: Item) -> Item { return Item(v.label + "!", [v]) }
 fn main() -> Text {
@@ -171,7 +171,7 @@ fn main() -> Text {
     set current = copy(current, current)
     return saved.label + ":" + text(saved.num) + "," + current.label + ":" + text(current.num)
 }'
-cat >"$storage/many.gi" <<'GI'
+cat >"$storage/many.hellfire" <<'GI'
 record Row { i: Int, title: Text, flags: List<Bool> }
 fn rows(n: Int) -> List<Row> {
     var result: List<Row> = reserve([], n)
@@ -202,11 +202,11 @@ fn main(n: Int) -> Bool {
     return last == before[n - 1] and last == Row(n - 1, text(n - 1), [(n - 1) % 2 == 0, true]) and all[n - 1].title == "alias" and other.i == n and other.title == text(n) and all[n].flags[1] and len(before) == n
 }
 GI
-./hellfire build "$storage/many.gi" -o "$storage/many"
+./hellfire build "$storage/many.hellfire" -o "$storage/many"
 for n in 1 4 5 8 9 32 65 127 129 512 513 16385; do
     equal true "$storage/many" "$n"
 done
-cat >"$storage/edits.gi" <<'GI'
+cat >"$storage/edits.hellfire" <<'GI'
 fn revised(xs: List<Int>, i: Int, x: Int) -> List<Int> { return put(xs, i, x) }
 fn plain(n: Int) -> Int { return n }
 fn main(n: Int) -> Bool {
@@ -222,19 +222,19 @@ fn main(n: Int) -> Bool {
     return snap[113] == 113 and xs[113] == 42 and middle[n - 1] == n - 1 and xs[n - 1] == -9223372036854775807 - 1 and xs[n] == 9223372036854775807
 }
 GI
-equal true ./hellfire run "$storage/edits.gi" 2048
-expect_status 0 '"regressions_observed":0' ./hellfire optimize "$storage/edits.gi" --arg n=2047..2049 --inputs 2048 --json
+equal true ./hellfire run "$storage/edits.hellfire" 2048
+expect_status 0 '"regressions_observed":0' ./hellfire optimize "$storage/edits.hellfire" --arg n=2047..2049 --inputs 2048 --json
 for width in chunks64 chunks512; do
     grep -Fq "\"backend\":\"$width\"" "$sandbox/report.json" || failed "Missing $width trial"
-    ./hellfire build "$storage/edits.gi" --variant "$width" -o "$storage/$width" >/dev/null
+    ./hellfire build "$storage/edits.hellfire" --variant "$width" -o "$storage/$width" >/dev/null
     for n in 511 512 2049 16385 262145; do equal true "$storage/$width" "$n"; done
     reject Bounds "$storage/$width" 0
 done
-expect_status 0 MEASURED ./hellfire optimize "$storage/edits.gi" --entry plain --arg n=1 --json
+expect_status 0 MEASURED ./hellfire optimize "$storage/edits.hellfire" --entry plain --arg n=1 --json
 if grep -q '"backend":"chunks' "$sandbox/report.json"; then failed "Unreachable put triggered layout trials"; fi
-reject 'linked into an ARM64 executable' ./hellfire emit "$storage/edits.gi" --variant chunks64
-reject 'linked into an ARM64 executable' ./hellfire build "$storage/edits.gi" --variant chunks512 --target windows-x64
-cat >"$storage/local.gi" <<'GI'
+reject 'linked into an ARM64 executable' ./hellfire emit "$storage/edits.hellfire" --variant chunks64
+reject 'linked into an ARM64 executable' ./hellfire build "$storage/edits.hellfire" --variant chunks512 --target windows-x64
+cat >"$storage/local.hellfire" <<'GI'
 record Note { items: List<Text> }
 fn saved(s: Text) -> Note { return Note([s, "!"]) }
 fn echo(s: Text) -> Text { return saved(slice(s, 0, byte_count(s))).items[0] }
@@ -251,12 +251,12 @@ fn main(s: Text, n: Int) -> Text {
     return nested(s)
 }
 GI
-./hellfire emit "$storage/local.gi" main >"$storage/local.s"
+./hellfire emit "$storage/local.hellfire" main >"$storage/local.s"
 for name in concat_local end_local_text end_local; do
     grep -q "^bl _gi_$name\$" "$storage/local.s" || failed "Local text lowering missed $name"
     passed
 done
-./hellfire build "$storage/local.gi" -o "$storage/local" >/dev/null
+./hellfire build "$storage/local.hellfire" -o "$storage/local" >/dev/null
 for n in 0 1 4 7 8 15 16 31 32 199 200 201 219 220 221 222 223 224 225 4096; do
     s=$(awk -v n="$n" 'BEGIN { for (i = 0; i < n; ++i) printf "%c", 97 + i % 26 }')
     equal "[$s]/($s):$s/$((n + 24))" "$storage/local" "$s" 0
@@ -264,7 +264,7 @@ done
 equal '[ø🌙]/(ø🌙):ø🌙/30' "$storage/local" ø🌙 1
 reject Utf8Boundary "$storage/local" 猫 -1
 reject DivideByZero "$storage/local" x -1
-cat >"$storage/retain.gi" <<'GI'
+cat >"$storage/retain.hellfire" <<'GI'
 host fn hold(x: Text) -> Int
 record Captured { name: Text }
 fn escape_to_host(s: Text) -> Int { return hold(s) }
@@ -275,11 +275,11 @@ fn external(s: Text) -> Captured {
     return capture(s + text(effect) + s)
 }
 GI
-./hellfire emit "$storage/retain.gi" --library --entry external >"$storage/retain.s"
+./hellfire emit "$storage/retain.hellfire" --library --entry external >"$storage/retain.s"
 if grep -q 'bl _gi_concat_local' "$storage/retain.s"; then failed 'Local text escaped through a host or aggregate'; fi
 passed
 
-cat >"$storage/fragments.gi" <<'GI'
+cat >"$storage/fragments.hellfire" <<'GI'
 fn main() -> Bool {
     var n = 0
     while n <= 130 {
@@ -292,16 +292,16 @@ fn main() -> Bool {
     return true
 }
 GI
-./hellfire emit "$storage/fragments.gi" --entry main >"$storage/fragments.s"
+./hellfire emit "$storage/fragments.hellfire" --entry main >"$storage/fragments.s"
 grep -q 'bl _gi_concat' "$storage/fragments.s" || failed 'Mixed decimal concatenation was not fused'
-equal true ./hellfire run "$storage/fragments.gi"
+equal true ./hellfire run "$storage/fragments.hellfire"
 
 invalid TypeMismatch 'fn main() -> Int { return len(reserve(4, 2)) }'
 invalid UnknownElementType 'fn main() -> Int { xs = reserve([], 2) return len(xs) }'
-printf '%s\n' 'fn main() -> Int { xs: List<Text> = reserve([], -1) return len(xs) }' >"$storage/fault.gi"
-reject Bounds ./hellfire run "$storage/fault.gi"
+printf '%s\n' 'fn main() -> Int { xs: List<Text> = reserve([], -1) return len(xs) }' >"$storage/fault.hellfire"
+reject Bounds ./hellfire run "$storage/fault.hellfire"
 
-cat >"$storage/search.gi" <<'GI'
+cat >"$storage/search.hellfire" <<'GI'
 fn reference(s: Text, part: Text) -> Int {
     var pos = 0
     while pos + byte_count(part) <= byte_count(s) {
@@ -331,7 +331,7 @@ fn main() -> Bool {
     return text_matches_at("abc", "", 3) and not text_matches_at("abc", "", -1) and not text_matches_at("abc", "b", 3)
 }
 GI
-equal true ./hellfire run "$storage/search.gi"
+equal true ./hellfire run "$storage/search.hellfire"
 program 'i̇ος|STRASSE|✓' 'fn main() -> Text { return text_lower("İΟΣ") + "|" + text_upper("Straße") + "|" + text_trim("　 ✓ ") }'
 program 'abcABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABC' 'fn main() -> Text { return text_lower("ABC") + text_upper(text_repeat("abc", 16)) }'
 program true 'fn main() -> Bool {
@@ -348,21 +348,21 @@ program 'one|two|three' 'fn main() -> Text { return text_join(["one", "two", "th
 program true 'fn main() -> Bool {
     return text_join([], "-") == "" and text_repeat("hello", 0) == "" and text_find("a", "") == 0 and text_trim(" 　") == ""
 }'
-printf '%s\n' 'fn main() -> Text { return replace_all("🍎aaa🍎", "aa", "梨") }' >"$storage/replace.gi"
-equal '🍎梨a🍎' ./hellfire run --std "$storage/replace.gi"
-printf '%s\n' 'fn main() -> Text { var a = "!" set a = a + slice("猫", 1, 3) return a }' >"$storage/fault.gi"
-reject Utf8Boundary ./hellfire run "$storage/fault.gi"
-printf '%s\n' 'fn main(offset: Int) -> Int { return text_find_from("猫", "x", offset) }' >"$storage/fault.gi"
-reject Utf8Boundary ./hellfire run "$storage/fault.gi" 1
-reject Bounds ./hellfire run "$storage/fault.gi" -1
-reject Bounds ./hellfire run "$storage/fault.gi" 4
-printf '%s\n' 'fn main(count: Int) -> Text { return text_repeat("hello", count) }' >"$storage/fault.gi"
-reject Bounds ./hellfire run "$storage/fault.gi" -1
-reject Overflow ./hellfire run "$storage/fault.gi" 9223372036854775807
-printf '%s\n' 'fn main() -> Text { return "a" + text(1 / 0) + text(9223372036854775807 + 1) }' >"$storage/fault.gi"
-reject DivideByZero ./hellfire run "$storage/fault.gi"
+printf '%s\n' 'fn main() -> Text { return replace_all("🍎aaa🍎", "aa", "梨") }' >"$storage/replace.hellfire"
+equal '🍎梨a🍎' ./hellfire run --std "$storage/replace.hellfire"
+printf '%s\n' 'fn main() -> Text { var a = "!" set a = a + slice("猫", 1, 3) return a }' >"$storage/fault.hellfire"
+reject Utf8Boundary ./hellfire run "$storage/fault.hellfire"
+printf '%s\n' 'fn main(offset: Int) -> Int { return text_find_from("猫", "x", offset) }' >"$storage/fault.hellfire"
+reject Utf8Boundary ./hellfire run "$storage/fault.hellfire" 1
+reject Bounds ./hellfire run "$storage/fault.hellfire" -1
+reject Bounds ./hellfire run "$storage/fault.hellfire" 4
+printf '%s\n' 'fn main(count: Int) -> Text { return text_repeat("hello", count) }' >"$storage/fault.hellfire"
+reject Bounds ./hellfire run "$storage/fault.hellfire" -1
+reject Overflow ./hellfire run "$storage/fault.hellfire" 9223372036854775807
+printf '%s\n' 'fn main() -> Text { return "a" + text(1 / 0) + text(9223372036854775807 + 1) }' >"$storage/fault.hellfire"
+reject DivideByZero ./hellfire run "$storage/fault.hellfire"
 
-cat >"$storage/literals.gi" <<'GI'
+cat >"$storage/literals.hellfire" <<'GI'
 fn unused() -> Text { return text_lower("UNUSED") }
 fn seven() -> Int { return 7 }
 fn same() -> Int { return 7 }
@@ -370,28 +370,28 @@ fn main() -> Text {
     return "echo" + text(seven()) + "echo" + text(same())
 }
 GI
-equal 'echo7echo7' ./hellfire run "$storage/literals.gi"
-./hellfire emit "$storage/literals.gi" main >"$storage/literals.s"
+equal 'echo7echo7' ./hellfire run "$storage/literals.hellfire"
+./hellfire emit "$storage/literals.hellfire" main >"$storage/literals.s"
 equal 1 grep -c '^literal_' "$storage/literals.s"
 if grep -q '^_g_unused:' "$storage/literals.s"; then failed "Retained an unreachable helper"; fi
-./hellfire emit "$storage/literals.gi" >"$storage/library.s"
+./hellfire emit "$storage/literals.hellfire" >"$storage/library.s"
 grep -q '^_g_unused:' "$storage/library.s" || failed "Discarded a library export"
 passed
-./hellfire build "$storage/literals.gi" -o "$storage/literals"
+./hellfire build "$storage/literals.hellfire" -o "$storage/literals"
 if otool -L "$storage/literals" | grep -q 'icucore'; then failed "Retained an unreachable Unicode dependency"; fi
 passed
-printf '%s\n' 'fn unreachable() -> Bool { return 12 }' >>"$storage/literals.gi"
-reject TypeMismatch ./hellfire build "$storage/literals.gi" -o "$storage/literals"
+printf '%s\n' 'fn unreachable() -> Bool { return 12 }' >>"$storage/literals.hellfire"
+reject TypeMismatch ./hellfire build "$storage/literals.hellfire" -o "$storage/literals"
 equal 'echo7echo7' "$storage/literals"
 for name in first second; do
     case "$name" in first) step=1 ;; second) step=2 ;; esac
-    cat >"$storage/$name.gi" <<GI
+    cat >"$storage/$name.hellfire" <<GI
 record Item { n: Int }
 fn bump(item: Item) -> Item { return Item(item.n + $step) }
 fn private(n: Int) -> Int { var x = Item(n) set x = bump(x) return x.n }
 fn $name(n: Int) -> Int { return private(n) }
 GI
-    ./hellfire build "$storage/$name.gi" --library --entry "$name" -o "$storage/$name.o" >/dev/null
+    ./hellfire build "$storage/$name.hellfire" --library --entry "$name" -o "$storage/$name.o" >/dev/null
     equal "_g_$name" xcrun nm -gjU "$storage/$name.o"
 done
 cat >"$storage/export.c" <<'C'
@@ -411,7 +411,7 @@ reject Bounds "$storage/byte-search" -1
 reject Bounds "$storage/byte-search" 300
 
 # Reuse preserves logical allocation accounting and cannot cross a host boundary.
-cat >"$storage/reuse.gi" <<'GI'
+cat >"$storage/reuse.hellfire" <<'GI'
 record Label { id: Int, note: Text }
 fn label(i: Int) -> Label {
     if i % 2 == 0 { return Label(i, "aa") }
@@ -434,23 +434,23 @@ fn main(n: Int) -> Int {
     return checksum
 }
 GI
-reject 'Stop after reuse' ./hellfire run "$storage/reuse.gi" --variant reuse 7
-reject NoTransformation ./hellfire emit "$storage/reuse.gi" --library --entry recursive --variant reuse
-equal 240 ./hellfire run "$storage/reuse.gi" --variant reuse 16
-./hellfire emit "$storage/reuse.gi" main --variant reuse >"$storage/reuse.s"
+reject 'Stop after reuse' ./hellfire run "$storage/reuse.hellfire" --variant reuse 7
+reject NoTransformation ./hellfire emit "$storage/reuse.hellfire" --library --entry recursive --variant reuse
+equal 240 ./hellfire run "$storage/reuse.hellfire" --variant reuse 16
+./hellfire emit "$storage/reuse.hellfire" main --variant reuse >"$storage/reuse.s"
 grep -q '^bl _gi_local_record$' "$storage/reuse.s" || failed "Missing scoped record allocation"
-reject 'single --library --entry' ./hellfire emit "$storage/reuse.gi" --library --variant reuse
-reject NoTransformation ./hellfire emit "$storage/export.gi" --entry local --variant reuse
-reject 'native ARM64' ./hellfire build "$storage/reuse.gi" --variant reuse --target windows-x64
-expect_status 0 '"variant":"reuse"' ./hellfire size "$storage/reuse.gi" --variant reuse --json
-expect_status 0 '"backend":"reuse"' ./hellfire optimize "$storage/reuse.gi" --entry main --arg n=1024 --json
+reject 'single --library --entry' ./hellfire emit "$storage/reuse.hellfire" --library --variant reuse
+reject NoTransformation ./hellfire emit "$storage/export.hellfire" --entry local --variant reuse
+reject 'native ARM64' ./hellfire build "$storage/reuse.hellfire" --variant reuse --target windows-x64
+expect_status 0 '"variant":"reuse"' ./hellfire size "$storage/reuse.hellfire" --variant reuse --json
+expect_status 0 '"backend":"reuse"' ./hellfire optimize "$storage/reuse.hellfire" --entry main --arg n=1024 --json
 json_value candidates.1.backend reuse
 json_value candidates.1.allocations 1024
 json_value candidates.1.requested_bytes 49152
 json_value candidates.1.heap_allocations 1
 json_value candidates.1.heap_requested_bytes 48
 
-cat >"$storage/nested.gi" <<'GI'
+cat >"$storage/nested.hellfire" <<'GI'
 record Local { tag: Int, text_value: Text }
 record Swapped { text_value: Text, tag: Int }
 record Item { n: Int }
@@ -501,7 +501,7 @@ int main(void) {
     gi_drop(b);
 }
 C
-./hellfire build "$storage/nested.gi" --library --entry submit --variant reuse -o "$storage/nested.o" >/dev/null
+./hellfire build "$storage/nested.hellfire" --library --entry submit --variant reuse -o "$storage/nested.o" >/dev/null
 xcrun clang -O2 -Wall -Wextra -Werror -Wl,-dead_strip "$storage/nested.c" "$storage/nested.o" "$cached/values.o" "$cached/host.o" -o "$storage/nested"
 equal '' "$storage/nested"
 

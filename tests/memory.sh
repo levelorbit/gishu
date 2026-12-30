@@ -24,13 +24,13 @@ program 'hello' 'fn main() -> Text { base = "hel" + "lo" words = [base, "there"]
 invalid UnknownField 'record Pair { x: Int } fn main()->Int { p = Pair(1) return p.y }'
 invalid TypeMismatch 'fn main()->Int { a = [1] return a[false] }'
 invalid ImmutableBinding 'fn main()->Int { a = [1] set a = [2] return a[0] }'
-printf '%s\n' 'fn main()->Int { return len([2, 1 / 0]) }' >"$sandbox/fault.gi"
-reject DivideByZero ./hellfire run "$sandbox/fault.gi"
-printf '%s\n' 'record P { a: Int, b: Int } fn main() -> Int { return P(1, 1 / 0).a }' >"$sandbox/fault.gi"
-reject DivideByZero ./hellfire run "$sandbox/fault.gi"
-printf '%s\n' 'fn main()->Int { return [1 / 0, 0][9223372036854775807 + 1] }' >"$sandbox/fault.gi"
-reject DivideByZero ./hellfire run "$sandbox/fault.gi"
-cat >"$sandbox/loan.gi" <<'GI'
+printf '%s\n' 'fn main()->Int { return len([2, 1 / 0]) }' >"$sandbox/fault.hellfire"
+reject DivideByZero ./hellfire run "$sandbox/fault.hellfire"
+printf '%s\n' 'record P { a: Int, b: Int } fn main() -> Int { return P(1, 1 / 0).a }' >"$sandbox/fault.hellfire"
+reject DivideByZero ./hellfire run "$sandbox/fault.hellfire"
+printf '%s\n' 'fn main()->Int { return [1 / 0, 0][9223372036854775807 + 1] }' >"$sandbox/fault.hellfire"
+reject DivideByZero ./hellfire run "$sandbox/fault.hellfire"
+cat >"$sandbox/loan.hellfire" <<'GI'
 record Document { pages: List<Text> }
 fn title_matches(doc: Document, title: Text) -> Bool {
     pages = doc.pages
@@ -41,10 +41,10 @@ fn same(a: Document, b: Text) -> Bool {
     return title_matches(a, b)
 }
 GI
-./hellfire emit "$sandbox/loan.gi" >"$sandbox/loan.s"
+./hellfire emit "$sandbox/loan.hellfire" >"$sandbox/loan.s"
 if grep -Eq '_gi_(retain|drop|empty|append)' "$sandbox/loan.s"; then failed "Read-only access used an ownership operation"; fi
 passed
-cat >"$sandbox/fixed.gi" <<'GI'
+cat >"$sandbox/fixed.hellfire" <<'GI'
 record Point { x: Int, y: Int }
 fn score(k: Int) -> Int {
     p = Point(1, 38 + k)
@@ -53,17 +53,17 @@ fn score(k: Int) -> Int {
 }
 fn elsewhere() -> Text { return "outside" }
 GI
-equal 46 ./hellfire call "$sandbox/fixed.gi" score 1
-reject Bounds ./hellfire call "$sandbox/fixed.gi" score -1
-reject Bounds ./hellfire call "$sandbox/fixed.gi" score 3
-reject BareUnsupported ./hellfire emit "$sandbox/fixed.gi" elsewhere --profile bare
-./hellfire emit "$sandbox/fixed.gi" score --profile bare >"$sandbox/stack.s"
+equal 46 ./hellfire call "$sandbox/fixed.hellfire" score 1
+reject Bounds ./hellfire call "$sandbox/fixed.hellfire" score -1
+reject Bounds ./hellfire call "$sandbox/fixed.hellfire" score 3
+reject BareUnsupported ./hellfire emit "$sandbox/fixed.hellfire" elsewhere --profile bare
+./hellfire emit "$sandbox/fixed.hellfire" score --profile bare >"$sandbox/stack.s"
 if grep -Eq 'bl _gi_|_g_elsewhere|\.section' "$sandbox/stack.s"; then failed "Non-escaping values required a runtime"; fi
 passed
-./hellfire build "$sandbox/fixed.gi" --entry score --profile bare -o "$sandbox/fixed.o"
+./hellfire build "$sandbox/fixed.hellfire" --entry score --profile bare -o "$sandbox/fixed.o"
 equal '' nm -u "$sandbox/fixed.o"
-./hellfire build "$sandbox/fixed.gi" --entry score --profile bare --format flat -o "$sandbox/fixed.bin"
-./hellfire build examples/add.gi --entry add --profile bare --format flat -o "$sandbox/add.bin"
+./hellfire build "$sandbox/fixed.hellfire" --entry score --profile bare --format flat -o "$sandbox/fixed.bin"
+./hellfire build examples/add.hellfire --entry add --profile bare --format flat -o "$sandbox/add.bin"
 equal '000001ab4700005402000014c0035fd6200020d4' /usr/bin/xxd -p "$sandbox/add.bin"
 cat >"$sandbox/flat.s" <<'ASM'
 .text
@@ -92,7 +92,7 @@ passed
 if nm "$calc" | grep -Eq '_g_(gs_|ev_|os_|ex_)|_ga_|_gi_arena'; then failed "Calculator included simulation or arena symbols"; fi
 passed
 printf 'PASS     Inferred borrows, local lifetimes, snapshots and freestanding ARM64 execution\n'
-packed_source="$sandbox/packed lists.gi"
+packed_source="$sandbox/packed lists.hellfire"
 cat >"$packed_source" <<'GI'
 fn make(n: Int) -> List<Int> {
     return [n,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,n+31]
@@ -114,8 +114,8 @@ equal 288 /usr/bin/plutil -extract candidates.0.requested_bytes raw -o - "$sandb
 grep -q '^bl _gi_pack_scalars8$' "$sandbox/packed.s" || failed "Missed a scalar list literal with 32 values"
 if grep -q 'bl _gi_append' "$sandbox/packed.s"; then failed "Built a short list one item at a time"; fi
 passed
-sed 's/30,n+31]/30,n+31,n+32]/' "$packed_source" >"$sandbox/longer.gi"
-equal 56 ./hellfire run "$sandbox/longer.gi" 5
+sed 's/30,n+31]/30,n+31,n+32]/' "$packed_source" >"$sandbox/longer.hellfire"
+equal 56 ./hellfire run "$sandbox/longer.hellfire" 5
 program true 'fn flags(n:Int)->List<Bool>{return [false,n>1,true,n<=1,true]}
 fn main()->Bool {
     var values=flags(2)
@@ -136,8 +136,8 @@ fn main()->Int {
     set values=put(values,1,45)
     return values[1]+before[0]+values[16389]-before[16389]
 }'
-printf '%s\n' 'fn values(n:Int)->List<Int>{return [1/n,9223372036854775807+1]} fn main()->Int{return values(0)[0]}' >"$sandbox/left.gi"
-reject DivideByZero ./hellfire run "$sandbox/left.gi"
-printf '%s\n' 'fn values(n:Int)->List<Int>{return [9223372036854775807+1,1/n]} fn main()->Int{return values(0)[0]}' >"$sandbox/right.gi"
-reject Overflow ./hellfire run "$sandbox/right.gi"
+printf '%s\n' 'fn values(n:Int)->List<Int>{return [1/n,9223372036854775807+1]} fn main()->Int{return values(0)[0]}' >"$sandbox/left.hellfire"
+reject DivideByZero ./hellfire run "$sandbox/left.hellfire"
+printf '%s\n' 'fn values(n:Int)->List<Int>{return [9223372036854775807+1,1/n]} fn main()->Int{return values(0)[0]}' >"$sandbox/right.hellfire"
+reject Overflow ./hellfire run "$sandbox/right.hellfire"
 printf 'PASS     Packed scalar literals, list growth, value snapshots and evaluation order\n'

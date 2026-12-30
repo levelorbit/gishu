@@ -225,7 +225,7 @@ fn app_comparison_schedule(folder: Text, program: Program, entry: Definition, ar
     if not gs_flag(args, "challenge") {
         return app_schedule(folder, entry, args, false)
     }
-    file = syn_scan(os_read(folder + "/1.gi"), true)
+    file = syn_scan(os_read(folder + "/1.hellfire"), true)
     other = app_check(file, app_parts(file)).program
     target = gs_option(args, "candidate-entry", entry.name)
     var focus = gs_opt(args, "without")

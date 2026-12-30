@@ -1,13 +1,13 @@
 reduction="$sandbox/reduction"
 mkdir -p "$reduction"
-sed '/^optimize /,$d' examples/handshakes.gi >"$reduction/sums.gi"
-sed '/^optimize /,$d' examples/totals.gi >>"$reduction/sums.gi"
-sed '/^optimize /,$d; s/fn total(/fn direct(/; s/item % 100/item/' examples/totals.gi >>"$reduction/sums.gi"
-sed '/^optimize /,$d; s/fn total(/fn reversed(/; s/result + amounts\[index\]/amounts[index] + result/' examples/totals.gi >>"$reduction/sums.gi"
+sed '/^optimize /,$d' examples/handshakes.hellfire >"$reduction/sums.hellfire"
+sed '/^optimize /,$d' examples/totals.hellfire >>"$reduction/sums.hellfire"
+sed '/^optimize /,$d; s/fn total(/fn direct(/; s/item % 100/item/' examples/totals.hellfire >>"$reduction/sums.hellfire"
+sed '/^optimize /,$d; s/fn total(/fn reversed(/; s/result + amounts\[index\]/amounts[index] + result/' examples/totals.hellfire >>"$reduction/sums.hellfire"
 for period in 1 3 4294967296 4294967297; do
-    sed "/^optimize /,\$d; s/fn total(/fn cycle$period(/; s/% 100/% $period/" examples/totals.gi >>"$reduction/sums.gi"
+    sed "/^optimize /,\$d; s/fn total(/fn cycle$period(/; s/% 100/% $period/" examples/totals.hellfire >>"$reduction/sums.hellfire"
 done
-cat >>"$reduction/sums.gi" <<'GI'
+cat >>"$reduction/sums.hellfire" <<'GI'
 fn shifted(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int, limit: Int) -> Int {
     var cursor = 9223372036854775806
     var total_cost = 0
@@ -175,19 +175,19 @@ GI
     reduction_case alias 'i, true' 0 'row = rows[i] set score = score + row.level + len(rows)'
     reduction_case neighbour 'i, true' 0 'set score = score + rows[i + 1].level'
     reduction_case altered 'i, true' 0 'if rows[i].valid { set i = i + 1 set score = score + 1 }'
-} >>"$reduction/sums.gi"
-./hellfire check "$reduction/sums.gi" --entry run_sum --no-alloc filtered --no-alloc rolling --no-alloc skipped --json >"$reduction/folds.json"
+} >>"$reduction/sums.hellfire"
+./hellfire check "$reduction/sums.hellfire" --entry run_sum --no-alloc filtered --no-alloc rolling --no-alloc skipped --json >"$reduction/folds.json"
 {
     printf '%s\n' 'record Reading { level: Int, valid: Bool }' 'host fn trace(i: Int) -> Int'
     reduction_case observed 'trace(i), true' 0 'set score = score + trace(rows[i].level)'
 } | build/hellfirec - @ >"$reduction/observed.s"
 grep -q '^bl _gi_append' "$reduction/observed.s" || failed 'Host calls in different phases must remain ordered'
 passed
-./hellfire emit "$reduction/sums.gi" >"$reduction/sums.s"
+./hellfire emit "$reduction/sums.hellfire" >"$reduction/sums.s"
 sed -n '/^_g_handshakes:/,/^_g_ordered:/p' "$reduction/sums.s" >"$reduction/direct.s"
 if grep -Eq '^b Lir.*at|^bl ' "$reduction/direct.s"; then failed 'Expected direct arithmetic for checked sums'; fi
-./hellfire build "$reduction/sums.gi" --entry run_sum -o "$reduction/native"
-./hellfire emit "$reduction/sums.gi" --target windows-x64 --entry run_sum >"$reduction/sums.c"
+./hellfire build "$reduction/sums.hellfire" --entry run_sum -o "$reduction/native"
+./hellfire emit "$reduction/sums.hellfire" --target windows-x64 --entry run_sum >"$reduction/sums.c"
 awk '/^GI_LOCAL GiWord g_(handshakes|total|direct|cycle[0-9]+|shifted|offset|reversed|mirrored|hits|width)\(.*\) \{/ { direct=1 } /^}/ { direct=0 } direct && /for \(;;\)/ { exit 1 }' "$reduction/sums.c" || failed 'Expected portable arithmetic for checked sums'
 xcrun clang -O2 -Wall -Wextra -Werror -pedantic -std=c11 "$reduction/sums.c" -o "$reduction/portable"
 for sums_bin in "$reduction/native" "$reduction/portable"; do

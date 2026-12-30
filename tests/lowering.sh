@@ -1,7 +1,7 @@
 kernel="$sandbox/kernels"
 mkdir -p "$kernel"
 
-cat >"$kernel/ascii.gi" <<'GI'
+cat >"$kernel/ascii.hellfire" <<'GI'
 fn translate(value: Text, initial: Int, limit: Int, head: Int) -> Text {
     var pending = head
     var index = initial
@@ -22,9 +22,9 @@ fn translate(value: Text, initial: Int, limit: Int, head: Int) -> Text {
     return output + ":" + text(pending) + ":" + text(index)
 }
 GI
-sed 's/fn translate(/fn reference(/;s/c >= 97/96 < c/' "$kernel/ascii.gi" >"$kernel/scalar.gi"
-cat "$kernel/scalar.gi" >>"$kernel/ascii.gi"
-cat >>"$kernel/ascii.gi" <<'GI'
+sed 's/fn translate(/fn reference(/;s/c >= 97/96 < c/' "$kernel/ascii.hellfire" >"$kernel/scalar.hellfire"
+cat "$kernel/scalar.hellfire" >>"$kernel/ascii.hellfire"
+cat >>"$kernel/ascii.hellfire" <<'GI'
 fn main() -> Bool {
     var n = 0
     while n < 87 {
@@ -42,10 +42,10 @@ fn main() -> Bool {
     return true
 }
 GI
-./hellfire emit "$kernel/ascii.gi" >"$kernel/ascii.s"
+./hellfire emit "$kernel/ascii.hellfire" >"$kernel/ascii.s"
 equal 1 grep -c '^bl _gi_translate$' "$kernel/ascii.s"
-equal true ./hellfire run "$kernel/ascii.gi"
-./hellfire build "$kernel/ascii.gi" --entry translate -o "$kernel/translate"
+equal true ./hellfire run "$kernel/ascii.hellfire"
+./hellfire build "$kernel/ascii.hellfire" --entry translate -o "$kernel/translate"
 equal 'x01:3:4' "$kernel/translate" xabz 0 4 0
 equal ':0:0' "$kernel/translate" abc 0 -1 0
 equal ':-1:2' "$kernel/translate" xx 0 2 -1
@@ -53,11 +53,11 @@ reject Bounds "$kernel/translate" b 0 1 -1
 reject Bounds "$kernel/translate" a 0 2 0
 reject Bounds "$kernel/translate" a -1 1 0
 reject Utf8Boundary "$kernel/translate" 猫b 3 4 1
-sed 's/"0123"/"0124"/' "$kernel/ascii.gi" >"$kernel/different.gi"
-equal '4:1:1' ./hellfire call "$kernel/different.gi" translate d 0 1 0
+sed 's/"0123"/"0124"/' "$kernel/ascii.hellfire" >"$kernel/different.hellfire"
+equal '4:1:1' ./hellfire call "$kernel/different.hellfire" translate d 0 1 0
 
-sed 's/slice("0123", c - 97, c - 96)/mapped(c)/g' "$kernel/ascii.gi" >"$kernel/forward.gi"
-cat >>"$kernel/forward.gi" <<'GI'
+sed 's/slice("0123", c - 97, c - 96)/mapped(c)/g' "$kernel/ascii.hellfire" >"$kernel/forward.hellfire"
+cat >>"$kernel/forward.hellfire" <<'GI'
 fn mapped(code: Int) -> Text {
     if code < 99 {
         if code < 98 { return "0" }
@@ -67,34 +67,34 @@ fn mapped(code: Int) -> Text {
     return "3"
 }
 GI
-./hellfire emit "$kernel/forward.gi" main >"$kernel/forward.s"
+./hellfire emit "$kernel/forward.hellfire" main >"$kernel/forward.s"
 equal 1 grep -c '^bl _gi_translate$' "$kernel/forward.s"
-equal true ./hellfire run "$kernel/forward.gi"
-./hellfire emit "$kernel/forward.gi" --target windows-x64 --entry main >"$kernel/forward.c"
+equal true ./hellfire run "$kernel/forward.hellfire"
+./hellfire emit "$kernel/forward.hellfire" --target windows-x64 --entry main >"$kernel/forward.c"
 xcrun clang -O2 -Wall -Wextra -Werror -pedantic -std=c11 "$kernel/forward.c" -licucore -o "$kernel/portable"
 equal true "$kernel/portable"
 
-cat >"$kernel/later.gi" <<'GI'
+cat >"$kernel/later.hellfire" <<'GI'
 fn read(i: Int) -> Int { return add_one(numbers()[i]) }
 fn double(i: Int) -> Int { return read(i) * 2 }
 fn hidden(n: Int) -> Int { return n / 0 }
 fn numbers() -> List<Int> { return [56, 20, 32, 255] }
 fn add_one(n: Int) -> Int { return n + 1 }
 GI
-equal 42 ./hellfire call "$kernel/later.gi" double 1
-reject Bounds ./hellfire call "$kernel/later.gi" read 4
-build/hellfirec - '@!read,double,read' <"$kernel/later.gi" >"$kernel/exports.s"
+equal 42 ./hellfire call "$kernel/later.hellfire" double 1
+reject Bounds ./hellfire call "$kernel/later.hellfire" read 4
+build/hellfirec - '@!read,double,read' <"$kernel/later.hellfire" >"$kernel/exports.s"
 equal 2 grep -c '^.globl _g_' "$kernel/exports.s"
 grep -q '^.byte 56,20,32,255$' "$kernel/exports.s" || failed 'Forward array getter was left unpacked'
 if grep -Eq '^_g_(hidden|numbers|add_one):' "$kernel/exports.s"; then failed 'Emitted redundant bodies for multiple exports'; fi
 passed
-sed 's/return n \/ 0/return false/;s/return \[56, 20, 32, 255\]/return bad()/' "$kernel/later.gi" >"$kernel/invalid.gi"
-reject TypeMismatch build/hellfirec - '@!read,double' <"$kernel/invalid.gi"
-reject TypeMismatch ./hellfire emit "$kernel/invalid.gi" read
-reject TypeMismatch ./hellfire check "$kernel/invalid.gi" --entry read --no-alloc read
-reject TypeMismatch ./hellfire emit "$kernel/invalid.gi" --target windows-x64 --entry read
+sed 's/return n \/ 0/return false/;s/return \[56, 20, 32, 255\]/return bad()/' "$kernel/later.hellfire" >"$kernel/invalid.hellfire"
+reject TypeMismatch build/hellfirec - '@!read,double' <"$kernel/invalid.hellfire"
+reject TypeMismatch ./hellfire emit "$kernel/invalid.hellfire" read
+reject TypeMismatch ./hellfire check "$kernel/invalid.hellfire" --entry read --no-alloc read
+reject TypeMismatch ./hellfire emit "$kernel/invalid.hellfire" --target windows-x64 --entry read
 
-cat >"$kernel/order.gi" <<'GI'
+cat >"$kernel/order.hellfire" <<'GI'
 fn order(limit: Int) -> List<Int> {
     var acc: List<Int> = []
     var i = 0
@@ -122,13 +122,13 @@ fn main() -> Bool {
     return order(-5) == empty and order(0) == empty and order(1) == [0] and order(5) == [0,1,2,3,4] and order(512)[511] == 511 and order(65539)[65538] == 65538 and sum(20,0,0) == 39 and sum(20,0,11) == 50 and sum(20,3,0) == 138 and sum(5,-3,0) == 6 and sum(-4,0,0) == 0
 }
 GI
-equal true ./hellfire run "$kernel/order.gi"
-./hellfire emit "$kernel/order.gi" main >"$kernel/order.s"
+equal true ./hellfire run "$kernel/order.hellfire"
+./hellfire emit "$kernel/order.hellfire" main >"$kernel/order.s"
 grep -q '^b _gi_range$' "$kernel/order.s" || failed 'Consecutive whole-function list lost its single allocation'
 grep -q '^bl _gi_range$' "$kernel/order.s" || failed 'Guarded consecutive list was not lowered'
 passed
 
-cat >"$kernel/fresh.gi" <<'GI'
+cat >"$kernel/fresh.hellfire" <<'GI'
 fn fresh(n: Int) -> Int {
     var xs: List<Int> = []
     var i = 0
@@ -195,27 +195,27 @@ fn nested(n: Int) -> Int {
     return len(xs)
 }
 GI
-./hellfire emit "$kernel/fresh.gi" --library --entry fresh >"$kernel/fresh.s"
+./hellfire emit "$kernel/fresh.hellfire" --library --entry fresh >"$kernel/fresh.s"
 equal 1 grep -c '^bl _gi_range$' "$kernel/fresh.s"
 if grep -q '^bl _gi_append$' "$kernel/fresh.s"; then failed 'Kept a scalar fallback for a fresh consecutive range'; fi
-equal 0 ./hellfire call "$kernel/fresh.gi" fresh -5
-equal 77 ./hellfire call "$kernel/fresh.gi" fresh 7
-./hellfire emit "$kernel/fresh.gi" --library --entry alternate >"$kernel/alternate.s"
+equal 0 ./hellfire call "$kernel/fresh.hellfire" fresh -5
+equal 77 ./hellfire call "$kernel/fresh.hellfire" fresh 7
+./hellfire emit "$kernel/fresh.hellfire" --library --entry alternate >"$kernel/alternate.s"
 equal 1 grep -c '^bl _gi_range$' "$kernel/alternate.s"
 equal 1 grep -c '^bl _gi_append$' "$kernel/alternate.s"
-equal 12 ./hellfire call "$kernel/fresh.gi" alternate 7 true
-equal 77 ./hellfire call "$kernel/fresh.gi" alternate 7 false
-equal 0 ./hellfire call "$kernel/fresh.gi" alternate -1 false
-equal 163 ./hellfire call "$kernel/fresh.gi" repeat_choice 7
-equal 6 ./hellfire call "$kernel/fresh.gi" count 5
-equal 4 ./hellfire call "$kernel/fresh.gi" skips 5
-equal 1 ./hellfire call "$kernel/fresh.gi" count 0
-equal 1 ./hellfire call "$kernel/fresh.gi" skips -1
-equal 31 ./hellfire call "$kernel/fresh.gi" changed 4 true
-equal 57 ./hellfire call "$kernel/fresh.gi" changed 4 false
-equal 10 ./hellfire call "$kernel/fresh.gi" nested 5
+equal 12 ./hellfire call "$kernel/fresh.hellfire" alternate 7 true
+equal 77 ./hellfire call "$kernel/fresh.hellfire" alternate 7 false
+equal 0 ./hellfire call "$kernel/fresh.hellfire" alternate -1 false
+equal 163 ./hellfire call "$kernel/fresh.hellfire" repeat_choice 7
+equal 6 ./hellfire call "$kernel/fresh.hellfire" count 5
+equal 4 ./hellfire call "$kernel/fresh.hellfire" skips 5
+equal 1 ./hellfire call "$kernel/fresh.hellfire" count 0
+equal 1 ./hellfire call "$kernel/fresh.hellfire" skips -1
+equal 31 ./hellfire call "$kernel/fresh.hellfire" changed 4 true
+equal 57 ./hellfire call "$kernel/fresh.hellfire" changed 4 false
+equal 10 ./hellfire call "$kernel/fresh.hellfire" nested 5
 
-cat >"$kernel/indices.gi" <<'GI'
+cat >"$kernel/indices.hellfire" <<'GI'
 fn indices(input: List<Int>) -> List<Int> {
     var rows: List<Int> = []
     var i = 0
@@ -243,14 +243,14 @@ fn main() -> Bool {
     return indices([6,7,8]) == [0,1,2] and indices(empty) == empty and count(empty) == 0 and count([7,8]) == 4 and changed([1,2]) == 206
 }
 GI
-equal true ./hellfire run "$kernel/indices.gi"
+equal true ./hellfire run "$kernel/indices.hellfire"
 for item in indices count; do
-    ./hellfire emit "$kernel/indices.gi" --library --entry "$item" >"$kernel/$item.s"
+    ./hellfire emit "$kernel/indices.hellfire" --library --entry "$item" >"$kernel/$item.s"
     if grep -Eq '^bl _gi_(empty|append)$' "$kernel/$item.s"; then failed "Kept an empty list for the completed $item range"; fi
     equal 1 grep -Ec '^bl _gi_(reserved_)?range$' "$kernel/$item.s"
 done
 
-cat >"$kernel/fill.gi" <<'GI'
+cat >"$kernel/fill.hellfire" <<'GI'
 fn repeated(n: Int, x: Int) -> List<Int> {
     var xs: List<Int> = []
     while len(xs) < n { set xs = append(xs, x) }
@@ -281,16 +281,16 @@ fn main() -> Bool {
     return repeated(-2, 5) == empty and repeated(3, -9) == [-9, -9, -9] and updated[2] == 8 and frozen[2] < -1 and flags("🙂a") == [false, true, true, true, true] and later(2, true) == [-7, -7, 13] and guarded(0) == empty
 }
 GI
-./hellfire emit "$kernel/fill.gi" --library >"$kernel/fill.s"
+./hellfire emit "$kernel/fill.hellfire" --library >"$kernel/fill.s"
 equal 2 grep -c '^bl _gi_fill$' "$kernel/fill.s"
-./hellfire emit "$kernel/fill.gi" --target windows-x64 --entry main >"$kernel/fill.c"
+./hellfire emit "$kernel/fill.hellfire" --target windows-x64 --entry main >"$kernel/fill.c"
 equal 2 grep -c ' = gi_fill(' "$kernel/fill.c"
 xcrun clang -O2 -Wall -Wextra -Werror -pedantic -std=c11 -fsanitize=address,undefined "$kernel/fill.c" -licucore -o "$kernel/portable"
 equal true "$kernel/portable"
-equal true ./hellfire run "$kernel/fill.gi"
-reject DivideByZero ./hellfire call "$kernel/fill.gi" fail_when_called 1
+equal true ./hellfire run "$kernel/fill.hellfire"
+reject DivideByZero ./hellfire call "$kernel/fill.hellfire" fail_when_called 1
 
-cat >"$kernel/reduce.gi" <<'GI'
+cat >"$kernel/reduce.hellfire" <<'GI'
 record Price { active: Bool, amount: Int }
 fn bill(rows: List<Price>, initial: Int) -> Int {
     var values: List<Int> = []
@@ -336,22 +336,22 @@ fn main(seed: Int) -> Bool {
     return bill([Price(true,1),Price(false,10),Price(true,-1)],seed) == seed and bill([],seed) == seed and selected("a🙂bc",97) == 6 and selected("",1) == 0 and divide("cd") == 16 and divide("") == 100
 }
 GI
-equal true ./hellfire run "$kernel/reduce.gi" 12
-expect_status 0 '"allocation_free":true' ./hellfire check "$kernel/reduce.gi" --entry main --no-alloc bill --no-alloc selected --no-alloc divide --json
-reject Overflow ./hellfire run "$kernel/reduce.gi" 9223372036854775807
-reject DivideByZero ./hellfire call "$kernel/reduce.gi" divide aa
+equal true ./hellfire run "$kernel/reduce.hellfire" 12
+expect_status 0 '"allocation_free":true' ./hellfire check "$kernel/reduce.hellfire" --entry main --no-alloc bill --no-alloc selected --no-alloc divide --json
+reject Overflow ./hellfire run "$kernel/reduce.hellfire" 9223372036854775807
+reject DivideByZero ./hellfire call "$kernel/reduce.hellfire" divide aa
 # A late producer fault must precede the earlier element's division by zero.
-sed 's/byte_at(data,k) %/byte_at(data,k+1) %/' "$kernel/reduce.gi" >"$kernel/unsafe.gi"
-reject Bounds ./hellfire call "$kernel/unsafe.gi" divide aa
-sed 's/byte_at(data,k) != target/len(marks) == 0/' "$kernel/reduce.gi" >"$kernel/depends.gi"
-equal 1 ./hellfire call "$kernel/depends.gi" selected abc 0
-sed 's/if byte_at(data,k) != target { set marks = append(marks,k) }/set marks = append(marks,byte_at(data,k))/' "$kernel/reduce.gi" >"$kernel/count.gi"
-equal 7 ./hellfire call "$kernel/count.gi" selected 'a🙂bc' 0
-./hellfire emit "$kernel/count.gi" selected >"$kernel/count.s"
+sed 's/byte_at(data,k) %/byte_at(data,k+1) %/' "$kernel/reduce.hellfire" >"$kernel/unsafe.hellfire"
+reject Bounds ./hellfire call "$kernel/unsafe.hellfire" divide aa
+sed 's/byte_at(data,k) != target/len(marks) == 0/' "$kernel/reduce.hellfire" >"$kernel/depends.hellfire"
+equal 1 ./hellfire call "$kernel/depends.hellfire" selected abc 0
+sed 's/if byte_at(data,k) != target { set marks = append(marks,k) }/set marks = append(marks,byte_at(data,k))/' "$kernel/reduce.hellfire" >"$kernel/count.hellfire"
+equal 7 ./hellfire call "$kernel/count.hellfire" selected 'a🙂bc' 0
+./hellfire emit "$kernel/count.hellfire" selected >"$kernel/count.s"
 if grep -Eq '^bl _gi_(append|reserve|byte_at)' "$kernel/count.s"; then failed 'Total map followed by count still builds a list'; fi
 passed
 
-cat >"$kernel/project.gi" <<'GI'
+cat >"$kernel/project.hellfire" <<'GI'
 record Item { label: Text, priority: Int }
 fn names(rows: List<Item>) -> List<Text> {
     var labels: List<Text> = []
@@ -377,15 +377,15 @@ fn main() -> Bool {
     return names(rows) == ["a","🙂","猫","b",""] and priorities(rows) == [1,1,5,0,2] and len(names([])) == 0 and len(priorities([])) == 0
 }
 GI
-equal true ./hellfire run "$kernel/project.gi"
-./hellfire emit "$kernel/project.gi" main >"$kernel/project.s"
+equal true ./hellfire run "$kernel/project.hellfire"
+./hellfire emit "$kernel/project.hellfire" main >"$kernel/project.s"
 equal 2 grep -c '^bl _gi_reserve$' "$kernel/project.s"
-sed 's/rows\[i\].priority % 7/rows[i].priority \/ 0/' "$kernel/project.gi" >"$kernel/fallible.gi"
-./hellfire emit "$kernel/fallible.gi" main >"$kernel/fallible.s"
+sed 's/rows\[i\].priority % 7/rows[i].priority \/ 0/' "$kernel/project.hellfire" >"$kernel/fallible.hellfire"
+./hellfire emit "$kernel/fallible.hellfire" main >"$kernel/fallible.s"
 equal 1 grep -c '^bl _gi_reserve$' "$kernel/fallible.s"
-reject DivideByZero ./hellfire run "$kernel/fallible.gi"
+reject DivideByZero ./hellfire run "$kernel/fallible.hellfire"
 
-cat >"$kernel/hits.gi" <<'GI'
+cat >"$kernel/hits.hellfire" <<'GI'
 fn count(query: Text, keys: List<Text>) -> Int {
     var hits: List<Int> = []
     var i = 0
@@ -416,23 +416,23 @@ fn main(last: Int) -> Bool {
     return count("",[]) == 0 and count("",keys) == 4 and count("a",many) == 513 and count("🙂",keys) == 1 and subset([1,0,1],keys,"b") == 2 and subset([1,last],keys,"") == 2
 }
 GI
-equal true ./hellfire run "$kernel/hits.gi" 3
-reject Bounds ./hellfire run "$kernel/hits.gi" 4
-reject Bounds ./hellfire run "$kernel/hits.gi" -1
-expect_status 0 '"allocation_free":true' ./hellfire check "$kernel/hits.gi" --strict --no-alloc count --no-alloc subset --json
-./hellfire emit "$kernel/hits.gi" main >"$kernel/hits.s"
+equal true ./hellfire run "$kernel/hits.hellfire" 3
+reject Bounds ./hellfire run "$kernel/hits.hellfire" 4
+reject Bounds ./hellfire run "$kernel/hits.hellfire" -1
+expect_status 0 '"allocation_free":true' ./hellfire check "$kernel/hits.hellfire" --strict --no-alloc count --no-alloc subset --json
+./hellfire emit "$kernel/hits.hellfire" main >"$kernel/hits.s"
 equal 2 grep -c '^b _gi_borrow_filter_count$' "$kernel/hits.s"
-./hellfire emit "$kernel/hits.gi" --target windows-x64 --entry main >"$kernel/hits.c"
+./hellfire emit "$kernel/hits.hellfire" --target windows-x64 --entry main >"$kernel/hits.c"
 equal 2 grep -c 'return gi_filter_count(' "$kernel/hits.c"
 xcrun clang -O2 -Wall -Wextra -Werror -std=c11 "$kernel/hits.c" -o "$kernel/portable-hits"
 equal true "$kernel/portable-hits" 3
 reject Bounds "$kernel/portable-hits" -1
 reject Bounds "$kernel/portable-hits" 4
-sed 's/append(hits,i)/append(hits,i \/ 0)/' "$kernel/hits.gi" >"$kernel/failing-hit.gi"
-reject DivideByZero ./hellfire run "$kernel/failing-hit.gi" 3
-expect_status 1 AllocationPossible ./hellfire check "$kernel/failing-hit.gi" --no-alloc count --json
+sed 's/append(hits,i)/append(hits,i \/ 0)/' "$kernel/hits.hellfire" >"$kernel/failing-hit.hellfire"
+reject DivideByZero ./hellfire run "$kernel/failing-hit.hellfire" 3
+expect_status 1 AllocationPossible ./hellfire check "$kernel/failing-hit.hellfire" --no-alloc count --json
 
-cat >"$kernel/filter-values.gi" <<'GI'
+cat >"$kernel/filter-values.hellfire" <<'GI'
 fn pick(needle: Text, items: List<Text>) -> List<Int> {
     return text_filter(items, needle)
 }
@@ -460,21 +460,21 @@ fn main(last: Int) -> Bool {
     return full(keys, "") == 4 and tally("猫", keys) == 4 and count_rows(keys, [1, 1, 2, last], "a") == 9 and pick("a", keys) == [1, 3]
 }
 GI
-expect_status 0 '"allocation_free":true' ./hellfire check "$kernel/filter-values.gi" --no-alloc full --no-alloc tally --no-alloc count_rows --json
-equal true ./hellfire run "$kernel/filter-values.gi" 3
-reject Bounds ./hellfire run "$kernel/filter-values.gi" -1
-reject Bounds ./hellfire run "$kernel/filter-values.gi" 4
-cat >"$kernel/filter-order.gi" <<'GI'
+expect_status 0 '"allocation_free":true' ./hellfire check "$kernel/filter-values.hellfire" --no-alloc full --no-alloc tally --no-alloc count_rows --json
+equal true ./hellfire run "$kernel/filter-values.hellfire" 3
+reject Bounds ./hellfire run "$kernel/filter-values.hellfire" -1
+reject Bounds ./hellfire run "$kernel/filter-values.hellfire" 4
+cat >"$kernel/filter-order.hellfire" <<'GI'
 fn query(n: Int) -> Text { return text(3 / n) }
 fn rows(i: Int) -> List<Text> { return [text([0, 1][i])] }
 fn lookup(q: Text, lines: List<Text>) -> List<Int> { return text_filter(lines, q) }
 fn main(n: Int) -> Int { return len(lookup(query(n), rows(n - 1))) }
 GI
-equal 0 ./hellfire run "$kernel/filter-order.gi" 1
-reject DivideByZero ./hellfire run "$kernel/filter-order.gi" 0
-reject Bounds ./hellfire run "$kernel/filter-order.gi" 3
+equal 0 ./hellfire run "$kernel/filter-order.hellfire" 1
+reject DivideByZero ./hellfire run "$kernel/filter-order.hellfire" 0
+reject Bounds ./hellfire run "$kernel/filter-order.hellfire" 3
 
-cat >"$kernel/cells.gi" <<'GI'
+cat >"$kernel/cells.hellfire" <<'GI'
 record Pair { x: Int, y: Int }
 record Rotor { x: Int, y: Int, up: Bool }
 fn rotate(count: Int, r: Rotor, offset: Int) -> Rotor {
@@ -548,26 +548,26 @@ fn main(a: Int, b: Int) -> Int {
     return cycle(a) + two(a, b) + nested(a, b) + saved(a, b) + result.x + result.y + snapshot(b)
 }
 GI
-./hellfire check "$kernel/cells.gi" --library --no-alloc cycle --no-alloc two --no-alloc nested --no-alloc trapped --json >"$kernel/cells.json"
+./hellfire check "$kernel/cells.hellfire" --library --no-alloc cycle --no-alloc two --no-alloc nested --no-alloc trapped --json >"$kernel/cells.json"
 passed
-expect_status 1 AllocationPossible ./hellfire check "$kernel/cells.gi" --library --no-alloc escape --json
-./hellfire build "$kernel/cells.gi" -o "$kernel/native-cells"
-./hellfire emit "$kernel/cells.gi" --target windows-x64 --entry main >"$kernel/cells.c"
+expect_status 1 AllocationPossible ./hellfire check "$kernel/cells.hellfire" --library --no-alloc escape --json
+./hellfire build "$kernel/cells.hellfire" -o "$kernel/native-cells"
+./hellfire emit "$kernel/cells.hellfire" --target windows-x64 --entry main >"$kernel/cells.c"
 xcrun clang -O2 -Wall -Wextra -Werror -pedantic -std=c11 "$kernel/cells.c" -licucore -o "$kernel/portable-cells"
 for cells in "$kernel/native-cells" "$kernel/portable-cells"; do
     equal 510 "$cells" 0 0
     equal 4757 "$cells" 5 3
     equal -687 "$cells" 12 -3
 done
-equal 704 ./hellfire call "$kernel/cells.gi" two 7 4
-equal 60 ./hellfire call "$kernel/cells.gi" nested 5 8
-equal 704 ./hellfire call "$kernel/cells.gi" saved 7 4
-equal 4132 ./hellfire call "$kernel/cells.gi" snapshot 4
-reject DivideByZero ./hellfire call "$kernel/cells.gi" strict -1 0
-reject Overflow ./hellfire call "$kernel/cells.gi" trapped 9223372036854775807 0
-reject DivideByZero ./hellfire call "$kernel/cells.gi" trapped 1 0
+equal 704 ./hellfire call "$kernel/cells.hellfire" two 7 4
+equal 60 ./hellfire call "$kernel/cells.hellfire" nested 5 8
+equal 704 ./hellfire call "$kernel/cells.hellfire" saved 7 4
+equal 4132 ./hellfire call "$kernel/cells.hellfire" snapshot 4
+reject DivideByZero ./hellfire call "$kernel/cells.hellfire" strict -1 0
+reject Overflow ./hellfire call "$kernel/cells.hellfire" trapped 9223372036854775807 0
+reject DivideByZero ./hellfire call "$kernel/cells.hellfire" trapped 1 0
 
-cat >"$kernel/forward-cells.gi" <<'GI'
+cat >"$kernel/forward-cells.hellfire" <<'GI'
 record State { first: Int, second: Int }
 fn combine(x: Int, y: Int, unused: Int, positive: Bool) -> State {
     if positive { return State(y, x + y) }
@@ -582,10 +582,10 @@ fn main(a: Int, b: Int, divisor: Int) -> Int {
     return 100 * s.first + s.second
 }
 GI
-./hellfire check "$kernel/forward-cells.gi" --library --no-alloc main --json >"$kernel/forward-cells.json"
+./hellfire check "$kernel/forward-cells.hellfire" --library --no-alloc main --json >"$kernel/forward-cells.json"
 passed
-./hellfire build "$kernel/forward-cells.gi" -o "$kernel/forward-native"
-./hellfire emit "$kernel/forward-cells.gi" --target windows-x64 --entry main >"$kernel/forward-cells.c"
+./hellfire build "$kernel/forward-cells.hellfire" -o "$kernel/forward-native"
+./hellfire emit "$kernel/forward-cells.hellfire" --target windows-x64 --entry main >"$kernel/forward-cells.c"
 if grep -Eq ' = go?_update[(]' "$kernel/forward-cells.c"; then failed 'Kept a scalar record update through a constructor'; fi
 passed
 xcrun clang -O2 -Wall -Wextra -Werror -pedantic -std=c11 "$kernel/forward-cells.c" -licucore -o "$kernel/forward-portable"
@@ -596,7 +596,7 @@ for cells in "$kernel/forward-native" "$kernel/forward-portable"; do
     reject Overflow "$cells" 3 9223372036854775807 0
 done
 
-cat >"$kernel/aliases.gi" <<'GI'
+cat >"$kernel/aliases.hellfire" <<'GI'
 fn left(a: Int, b: Int) -> Int {
     if a < b { return a * 3 / b }
     return b * 3 / a
@@ -613,14 +613,14 @@ fn main(n: Int, k: Int) -> Int {
     return left(n,k) + right(n,k) + different(n,k)
 }
 GI
-./hellfire emit "$kernel/aliases.gi" main >"$kernel/aliases.s"
+./hellfire emit "$kernel/aliases.hellfire" main >"$kernel/aliases.s"
 if grep -q '^_g_right:' "$kernel/aliases.s"; then failed 'Retained a duplicate body with local labels'; fi
 passed
-equal 8 ./hellfire run "$kernel/aliases.gi" 4 2
-reject DivideByZero ./hellfire run "$kernel/aliases.gi" 4 0
-reject Overflow ./hellfire run "$kernel/aliases.gi" 9223372036854775807 9223372036854775807
+equal 8 ./hellfire run "$kernel/aliases.hellfire" 4 2
+reject DivideByZero ./hellfire run "$kernel/aliases.hellfire" 4 0
+reject Overflow ./hellfire run "$kernel/aliases.hellfire" 9223372036854775807 9223372036854775807
 
-cat >"$kernel/returns.gi" <<'GI'
+cat >"$kernel/returns.hellfire" <<'GI'
 fn forward(a: Int, b: Int) -> Int { return a * 5 + b }
 fn copy(x: Int, y: Int) -> Int { return x * 5 + y }
 fn reverse(x: Int, y: Int) -> Int { return y * 5 + x }
@@ -656,20 +656,20 @@ fn main(n: Int, k: Int) -> Text {
     return text(merged(n, k)) + ":" + text(swapped(n, k)) + ":" + text(argument(n, k)) + ":" + different(n) + ":" + text(units("猫", n < 0))
 }
 GI
-./hellfire emit "$kernel/returns.gi" --library --entry merged >"$kernel/merged.s"
+./hellfire emit "$kernel/returns.hellfire" --library --entry merged >"$kernel/merged.s"
 if grep -Eq '^(sdiv|b\.(lt|gt|le|ge|eq)) ' "$kernel/merged.s"; then failed 'Redundant return tests survived inlining'; fi
-./hellfire emit "$kernel/returns.gi" --target windows-x64 --entry main >"$kernel/returns.c"
+./hellfire emit "$kernel/returns.hellfire" --target windows-x64 --entry main >"$kernel/returns.c"
 xcrun clang -O2 -Wall -Wextra -Werror -std=c11 "$kernel/returns.c" -licucore -o "$kernel/portable-returns"
-./hellfire build "$kernel/returns.gi" -o "$kernel/native-returns"
+./hellfire build "$kernel/returns.hellfire" -o "$kernel/native-returns"
 for returns in "$kernel/native-returns" "$kernel/portable-returns"; do
     equal '22:14:14:right:3' "$returns" 4 2
     equal '-3:-3:-3:left:1' "$returns" -1 2
     reject Overflow "$returns" 9223372036854775807 1
 done
-reject DivideByZero ./hellfire call "$kernel/returns.gi" fault 0
-reject Overflow ./hellfire call "$kernel/returns.gi" edge 9223372036854775807
+reject DivideByZero ./hellfire call "$kernel/returns.hellfire" fault 0
+reject Overflow ./hellfire call "$kernel/returns.hellfire" edge 9223372036854775807
 
-cat >"$kernel/choices.gi" <<'GI'
+cat >"$kernel/choices.hellfire" <<'GI'
 fn early(a: Int, b: Int) -> Int { if a < b { return a } return b }
 fn switched(x: Int, y: Int) -> Int { if y > x { return x } else { return y } }
 fn inverted(x: Int, y: Int) -> Int { if x >= y { return y } return x }
@@ -679,15 +679,15 @@ fn main(x: Int, y: Int) -> Int {
     return early(x,y) + switched(x,y) + inverted(x,y) + mark(earlier(x,y))
 }
 GI
-./hellfire emit "$kernel/choices.gi" main >"$kernel/choices.s"
+./hellfire emit "$kernel/choices.hellfire" main >"$kernel/choices.s"
 if grep -Eq '^_g_(early|switched|inverted|earlier|mark):' "$kernel/choices.s"; then failed 'Simple conditional returns were left out of line'; fi
 passed
-./hellfire build "$kernel/choices.gi" -o "$kernel/choices" >/dev/null
+./hellfire build "$kernel/choices.hellfire" -o "$kernel/choices" >/dev/null
 equal -8 "$kernel/choices" -3 4
 equal -9 "$kernel/choices" 4 -3
 equal 6 "$kernel/choices" 2 2
 reject Overflow "$kernel/choices" 9223372036854775807 9223372036854775807
-./hellfire build "$kernel/choices.gi" --library --entry mark -o "$kernel/mark.o" >/dev/null
+./hellfire build "$kernel/choices.hellfire" --library --entry mark -o "$kernel/mark.o" >/dev/null
 cat >"$kernel/mark.c" <<'C'
 #include <stdint.h>
 extern int64_t g_mark(int64_t);
@@ -697,7 +697,7 @@ xcrun clang -O2 "$kernel/mark.c" "$kernel/mark.o" -o "$kernel/mark"
 "$kernel/mark" || failed 'A host condition converted to Int must return zero or one'
 passed
 
-cat >"$kernel/chain.gi" <<'GI'
+cat >"$kernel/chain.hellfire" <<'GI'
 record Pair { total: Int, title: Text }
 fn outer_l(n: Int, k: Int) -> Int { return inner_l(n, k) + k }
 fn outer_r(n: Int, k: Int) -> Int { return inner_r(n, k) + k }
@@ -716,14 +716,14 @@ fn main(n: Int, k: Int) -> Text {
     return current.title + ":" + text(current.total) + ":" + text(original.total)
 }
 GI
-./hellfire emit "$kernel/chain.gi" main >"$kernel/chain.s"
+./hellfire emit "$kernel/chain.hellfire" main >"$kernel/chain.s"
 if grep -Eq '_go?_(outer|inner|leaf|plus)_r(:|$)' "$kernel/chain.s"; then failed 'Retained a transitive or owned duplicate'; fi
 equal 1 grep -c '^bl _go_plus_l$' "$kernel/chain.s"
 equal 1 grep -c '^bl _g_plus_l$' "$kernel/chain.s"
-./hellfire emit "$kernel/chain.gi" --target windows-x64 --entry main >"$kernel/chain.c"
+./hellfire emit "$kernel/chain.hellfire" --target windows-x64 --entry main >"$kernel/chain.c"
 equal 4 grep -Ec '^#define g_(outer|inner|leaf|plus)_r ' "$kernel/chain.c"
 xcrun clang -O2 -Wall -Wextra -Werror -std=c11 "$kernel/chain.c" -o "$kernel/portable-chain"
-./hellfire build "$kernel/chain.gi" -o "$kernel/native-chain" >/dev/null
+./hellfire build "$kernel/chain.hellfire" -o "$kernel/native-chain" >/dev/null
 for chain_binary in "$kernel/native-chain" "$kernel/portable-chain"; do
     equal 'LR4:11:3' "$chain_binary" 4 2
     reject 'negative left' "$chain_binary" -1 -1
@@ -732,7 +732,7 @@ for chain_binary in "$kernel/native-chain" "$kernel/portable-chain"; do
     reject Overflow "$chain_binary" 9223372036854775807 9223372036854775807
 done
 
-cat >"$kernel/targets.gi" <<'GI'
+cat >"$kernel/targets.hellfire" <<'GI'
 host fn north(n: Int) -> Int
 host fn south(n: Int) -> Int
 fn select_a(a: Text, b: Text, first: Bool) -> Text { if first { return a } return b }
@@ -770,24 +770,24 @@ int main(void) {
     return 0;
 }
 C
-./hellfire build "$kernel/targets.gi" --library --entry entry -o "$kernel/targets.o" >/dev/null
+./hellfire build "$kernel/targets.hellfire" --library --entry entry -o "$kernel/targets.o" >/dev/null
 equal "_g_entry" xcrun nm -gjU "$kernel/targets.o"
 xcrun clang -Wl,-dead_strip "$kernel/calls.c" "$kernel/targets.o" "$cached/host.o" "$cached/values.o" -o "$kernel/targets"
 "$kernel/targets" || failed 'Native aliases changed recursion or host effects'
 passed
-./hellfire emit "$kernel/targets.gi" --library >"$kernel/exports.s"
+./hellfire emit "$kernel/targets.hellfire" --library >"$kernel/exports.s"
 equal 1 grep -Ec '^b _g_(left|mirror)$' "$kernel/exports.s"
 equal 1 grep -Ec '^b _g_(select_a|select_b)$' "$kernel/exports.s"
-./hellfire build "$kernel/targets.gi" --library -o "$kernel/exports.o" >/dev/null
+./hellfire build "$kernel/targets.hellfire" --library -o "$kernel/exports.o" >/dev/null
 xcrun clang -Wl,-dead_strip -DEXPORTS "$kernel/calls.c" "$kernel/exports.o" "$cached/host.o" "$cached/values.o" -o "$kernel/exports"
 "$kernel/exports" || failed 'Shared native bodies changed exports, borrowed text or host calls'
 passed
-./hellfire emit "$kernel/targets.gi" --library --target windows-x64 >"$kernel/targets.c"
+./hellfire emit "$kernel/targets.hellfire" --library --target windows-x64 >"$kernel/targets.c"
 xcrun clang -O2 -Wall -Wextra -Werror -std=c11 -DEXPORTS "$kernel/calls.c" "$kernel/targets.c" -o "$kernel/portable-targets"
 "$kernel/portable-targets" || failed 'Portable aliases changed exports, recursion or host effects'
 passed
 
-cat >"$kernel/fields.gi" <<'GI'
+cat >"$kernel/fields.hellfire" <<'GI'
 fn field(needle: Text, data: Text) -> Int {
     available: Int = byte_count(data)
     width: Int = byte_count(needle)
@@ -891,26 +891,26 @@ fn main() -> Bool {
     return delim(44, "red,blue", 0) == 3 and delim(0, "x", 8) == 8 and delim(289, "xxx", 1) == 3 and not uses_second("xy", "x")
 }
 GI
-./hellfire emit "$kernel/fields.gi" --library >"$kernel/fields.s"
-./hellfire emit "$kernel/fields.gi" --target windows-x64 --library >"$kernel/fields.c"
+./hellfire emit "$kernel/fields.hellfire" --library >"$kernel/fields.s"
+./hellfire emit "$kernel/fields.hellfire" --target windows-x64 --library >"$kernel/fields.c"
 equal 3 grep -c '^b _gi_borrow_contains$' "$kernel/fields.s"
 equal 1 grep -c '^b _gi_borrow_find$' "$kernel/fields.s"
 equal 1 grep -c '^b _gi_borrow_scan$' "$kernel/fields.s"
 equal 3 grep -c 'return gi_contains(' "$kernel/fields.c"
 equal 1 grep -c 'return gi_scan(' "$kernel/fields.c"
-equal true ./hellfire run "$kernel/fields.gi"
-reject Bounds ./hellfire call "$kernel/fields.gi" wrong_edge abc ""
-reject Bounds ./hellfire call "$kernel/fields.gi" delim 65 abc -1
-reject Utf8Boundary ./hellfire call "$kernel/fields.gi" uses_second 猫 abc
-./hellfire emit "$kernel/fields.gi" --target windows-x64 --entry main >"$kernel/fields_main.c"
+equal true ./hellfire run "$kernel/fields.hellfire"
+reject Bounds ./hellfire call "$kernel/fields.hellfire" wrong_edge abc ""
+reject Bounds ./hellfire call "$kernel/fields.hellfire" delim 65 abc -1
+reject Utf8Boundary ./hellfire call "$kernel/fields.hellfire" uses_second 猫 abc
+./hellfire emit "$kernel/fields.hellfire" --target windows-x64 --entry main >"$kernel/fields_main.c"
 xcrun clang -O2 -Wall -Wextra -Werror -pedantic -std=c11 "$kernel/fields_main.c" -licucore -o "$kernel/fields"
 equal true "$kernel/fields"
-sed 's/if width == j { return pos }/if width == j { return 0 }/' "$kernel/fields.gi" >"$kernel/not-first.gi"
-equal 0 ./hellfire call "$kernel/not-first.gi" field a bba
-sed 's/if n == 1 {/if n == 3 {/' "$kernel/fields.gi" >"$kernel/not-single.gi"
-equal false ./hellfire call "$kernel/not-single.gi" paired a a
+sed 's/if width == j { return pos }/if width == j { return 0 }/' "$kernel/fields.hellfire" >"$kernel/not-first.hellfire"
+equal 0 ./hellfire call "$kernel/not-first.hellfire" field a bba
+sed 's/if n == 1 {/if n == 3 {/' "$kernel/fields.hellfire" >"$kernel/not-single.hellfire"
+equal false ./hellfire call "$kernel/not-single.hellfire" paired a a
 
-cat >"$kernel/accessor.gi" <<'GI'
+cat >"$kernel/accessor.hellfire" <<'GI'
 record Cell { tag: Text, priority: Int }
 record Index { rows: List<Cell>, names: List<Text> }
 
@@ -970,20 +970,20 @@ fn main() -> Bool {
     return mutable_nested("λ", 1) == "λ!λ?+" and fresh_arg("hi") == 7 and dirty("no") == 3
 }
 GI
-./hellfire emit "$kernel/accessor.gi" --library >"$kernel/accessor.s"
+./hellfire emit "$kernel/accessor.hellfire" --library >"$kernel/accessor.s"
 sed -n '/^_g_select_words:/,/^_g_mutable_name:/p' "$kernel/accessor.s" >"$kernel/borrow.s"
 equal 1 grep -c '^bl _gb_lookup$' "$kernel/borrow.s"
 equal 1 grep -c '^bl _gb_either$' "$kernel/borrow.s"
 if grep -Eq '^bl (_g_read_cell|_g_list_names|_gi_retain|_gi_drop)$' "$kernel/borrow.s"; then failed 'Stable projections retained owned temporaries'; fi
 if grep -q '^_gb_make_or_pass:' "$kernel/accessor.s"; then failed 'A fresh allocation escaped as a borrowed result'; fi
-./hellfire check "$kernel/accessor.gi" --library --no-alloc select_words
-equal true ./hellfire run "$kernel/accessor.gi"
-reject Bounds ./hellfire call "$kernel/accessor.gi" mutable_name first -1
-reject Bounds ./hellfire call "$kernel/accessor.gi" mutable_nested first 2
-equal "---go-c" ./hellfire call "$kernel/accessor.gi" mutable_name go 5
-equal λ-β ./hellfire call "$kernel/accessor.gi" either λ-β z true
+./hellfire check "$kernel/accessor.hellfire" --library --no-alloc select_words
+equal true ./hellfire run "$kernel/accessor.hellfire"
+reject Bounds ./hellfire call "$kernel/accessor.hellfire" mutable_name first -1
+reject Bounds ./hellfire call "$kernel/accessor.hellfire" mutable_nested first 2
+equal "---go-c" ./hellfire call "$kernel/accessor.hellfire" mutable_name go 5
+equal λ-β ./hellfire call "$kernel/accessor.hellfire" either λ-β z true
 
-cat >"$kernel/reread.gi" <<'GI'
+cat >"$kernel/reread.hellfire" <<'GI'
 record District { residents: Int, acres: Int }
 fn area(rows: List<District>, key: Int) -> Int {
     return rows[key].residents + rows[key].acres
@@ -1011,14 +1011,14 @@ fn main() -> Bool {
     return changed(1) == 1 and nested(0, true) == 12 and nested(0, false) == 20
 }
 GI
-./hellfire emit "$kernel/reread.gi" --library >"$kernel/reread.s"
+./hellfire emit "$kernel/reread.hellfire" --library >"$kernel/reread.s"
 sed -n '/^_g_area:/,/^_g_bucket:/p' "$kernel/reread.s" >"$kernel/area.s"
 equal 1 grep -Ec '^bl _gi_(borrow_at|tree_value)$' "$kernel/area.s"
-equal true ./hellfire run "$kernel/reread.gi"
-reject Bounds ./hellfire call "$kernel/reread.gi" changed 2
-reject Bounds ./hellfire call "$kernel/reread.gi" nested -1 false
+equal true ./hellfire run "$kernel/reread.hellfire"
+reject Bounds ./hellfire call "$kernel/reread.hellfire" changed 2
+reject Bounds ./hellfire call "$kernel/reread.hellfire" nested -1 false
 
-cat >"$kernel/owner.gi" <<'GI'
+cat >"$kernel/owner.hellfire" <<'GI'
 fn select_name(value: Text, take: Bool) -> Text {
     if take { return value }
     return "none"
@@ -1046,15 +1046,15 @@ fn main() -> Bool {
     return copy_text(1, true) == 104 and copy_text(108789145, true) == 912 and copy_text(1, false) == 404 and copy_list(1, true) == 103 and copy_list(1, false) == 1103
 }
 GI
-./hellfire emit "$kernel/owner.gi" --library >"$kernel/owner.s"
+./hellfire emit "$kernel/owner.hellfire" --library >"$kernel/owner.s"
 equal 2 grep -c '^bl _gb_select_name$' "$kernel/owner.s"
 equal 2 grep -c '^bl _gb_choose_list$' "$kernel/owner.s"
-equal 104 ./hellfire call "$kernel/owner.gi" copy_text 1 true
-equal 912 ./hellfire call "$kernel/owner.gi" copy_text 108789145 true
-equal 103 ./hellfire call "$kernel/owner.gi" copy_list 1 true
-equal true ./hellfire run "$kernel/owner.gi"
+equal 104 ./hellfire call "$kernel/owner.hellfire" copy_text 1 true
+equal 912 ./hellfire call "$kernel/owner.hellfire" copy_text 108789145 true
+equal 103 ./hellfire call "$kernel/owner.hellfire" copy_list 1 true
+equal true ./hellfire run "$kernel/owner.hellfire"
 
-cat >"$kernel/returned.gi" <<'GI'
+cat >"$kernel/returned.hellfire" <<'GI'
 record Bundle { before: List<Int>, after: List<Int>, snapshot: List<Int>, label: Text }
 fn collect(n: Int) -> Bundle {
     var xs = [n]
@@ -1088,13 +1088,13 @@ fn main() -> Bool {
     return short[0] == "aw" and short[1] == "a" and long[0] == "bwwww" and long[1] == "bwwww"
 }
 GI
-./hellfire emit "$kernel/returned.gi" >"$kernel/returned.s"
+./hellfire emit "$kernel/returned.hellfire" >"$kernel/returned.s"
 sed -n '/^_g_collect:/,/^_g_strings:/p' "$kernel/returned.s" >"$kernel/bundle.s"
 equal 2 grep -c '^bl _gi_retain$' "$kernel/bundle.s"
 if grep -q '^bl _gi_drop$' "$kernel/bundle.s"; then failed 'Dropped owners just moved into a result'; fi
-equal true ./hellfire run "$kernel/returned.gi"
+equal true ./hellfire run "$kernel/returned.hellfire"
 
-cat >"$kernel/prior.gi" <<'GI'
+cat >"$kernel/prior.hellfire" <<'GI'
 record Note { title: Text, split: Int }
 fn extend(n: Int, extra: Text, end: Int) -> Note {
     start = text(n) + " ("
@@ -1119,17 +1119,17 @@ fn main() -> Bool {
     return result(2, "λ)", 3) == 306 and changed(7) == 208 and preserved(2) == 154
 }
 GI
-./hellfire emit "$kernel/prior.gi" >"$kernel/prior.s"
+./hellfire emit "$kernel/prior.hellfire" >"$kernel/prior.s"
 sed -n '/^_g_extend:/,/^\.globl /p' "$kernel/prior.s" >"$kernel/start.s"
 equal 1 grep -c '^bl _gi_add_borrowed_slice$' "$kernel/start.s"
 if grep -q '^bl _gi_retain$' "$kernel/start.s"; then failed 'Copied a value just to save its length'; fi
-equal true ./hellfire run "$kernel/prior.gi"
-equal 505 ./hellfire call "$kernel/prior.gi" result 100 abc 0
-equal 323 ./hellfire call "$kernel/prior.gi" result 7 abcdefghijklmnopqrst 20
-reject Bounds ./hellfire call "$kernel/prior.gi" result 2 a -1
-reject Utf8Boundary ./hellfire call "$kernel/prior.gi" result 2 λ 1
+equal true ./hellfire run "$kernel/prior.hellfire"
+equal 505 ./hellfire call "$kernel/prior.hellfire" result 100 abc 0
+equal 323 ./hellfire call "$kernel/prior.hellfire" result 7 abcdefghijklmnopqrst 20
+reject Bounds ./hellfire call "$kernel/prior.hellfire" result 2 a -1
+reject Utf8Boundary ./hellfire call "$kernel/prior.hellfire" result 2 λ 1
 
-cat >"$kernel/equality.gi" <<'GI'
+cat >"$kernel/equality.hellfire" <<'GI'
 fn exact(a: Text, b: Text) -> Bool { return a == b }
 fn blank(a: Text) -> Bool { return a == "" }
 fn fixed(a: Text) -> Bool { return "hybrid" == a }
@@ -1163,14 +1163,14 @@ fn skipped(a: Text, b: Text) -> Int {
 }
 fn affix(a: Text) -> Bool { return a == "a\tb" or a == "a\\b" or a != "abcdefgh" }
 GI
-./hellfire emit "$kernel/equality.gi" --library >"$kernel/equality.s"
+./hellfire emit "$kernel/equality.hellfire" --library >"$kernel/equality.s"
 sed -n '/^_g_digit:/,/^_g_skipped:/p' "$kernel/equality.s" >"$kernel/digit.s"
 equal 1 grep -c '^bl _gi_text_key$' "$kernel/digit.s"
-equal 1 ./hellfire call "$kernel/equality.gi" skipped x z
-equal 2 ./hellfire call "$kernel/equality.gi" skipped x y
-equal 3 ./hellfire call "$kernel/equality.gi" skipped z z
-./hellfire check "$kernel/equality.gi" --library --no-alloc classify
-./hellfire build "$kernel/equality.gi" --library -o "$kernel/equality.o"
+equal 1 ./hellfire call "$kernel/equality.hellfire" skipped x z
+equal 2 ./hellfire call "$kernel/equality.hellfire" skipped x y
+equal 3 ./hellfire call "$kernel/equality.hellfire" skipped z z
+./hellfire check "$kernel/equality.hellfire" --library --no-alloc classify
+./hellfire build "$kernel/equality.hellfire" --library -o "$kernel/equality.o"
 xcrun clang -O2 -Wall -Wextra -Werror -pedantic -std=c11 -Wl,-dead_strip tests/short_text.c "$kernel/equality.o" "$cached/host.o" "$cached/values.o" -o "$kernel/equality"
 "$kernel/equality" || failed 'Packed text comparison read past the data or included spare capacity'
 passed

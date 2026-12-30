@@ -287,7 +287,7 @@ fn app_trial(builds: AppBuilds, schedule: AppSchedule, checks: AppChecks, limits
 fn app_collect(raw: List<Text>) -> Int {
     folder = raw[1]
     args = app_arguments(raw, 3)
-    source = os_read(folder + "/original.gi")
+    source = os_read(folder + "/original.hellfire")
     if gs_flag(args, "with") and not gs_flag(args, "specialize") {
         combined = gs_source_context(os_read(folder + "/original.parts"), source)
     } else {
@@ -362,15 +362,15 @@ fn app_save_builds(work: Text, folder: Text, trial: Experiment, result: ExpResul
             }
             var file = "{\"id\":" + id + ",\"file\":" + j_quote(name) + ",\"executable_id\":" + j_quote(trial.artifacts[index]) + "}"
             if trial.subject == "simulation" or app_source_variant(trial.candidates[index].backend) {
-                var path = work + "/" + id + ".gi"
+                var path = work + "/" + id + ".hellfire"
                 if trial.subject == "simulation" {
-                    set path = work + "/generated.gi"
+                    set path = work + "/generated.hellfire"
                 }
                 generated = os_read(path)
-                if gs_id(generated) != trial.source_ids[index] or not os_save(cp_filename(folder, name + ".gi"), generated, false) {
+                if gs_id(generated) != trial.source_ids[index] or not os_save(cp_filename(folder, name + ".hellfire"), generated, false) {
                     fail("FileError  Cannot save the measured source.")
                 }
-                set file = gs_extend(file, "\"source\":" + j_quote(name + ".gi") + ",\"program_id\":" + j_quote(trial.source_ids[index]))
+                set file = gs_extend(file, "\"source\":" + j_quote(name + ".hellfire") + ",\"program_id\":" + j_quote(trial.source_ids[index]))
             }
             set files = append(files, file)
         }

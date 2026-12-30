@@ -1,6 +1,6 @@
 builders="$sandbox/builders"
 mkdir "$builders"
-cat >"$builders/edits.gi" <<'GI'
+cat >"$builders/edits.hellfire" <<'GI'
 fn room(rows: List<Int>, n: Int) -> List<Int> { return reserve(rows, n) }
 
 fn store(rows: List<Int>, pos: Int, val: Int) -> List<Int> {
@@ -68,22 +68,22 @@ fn faults(n: Int, d: Int) -> Int {
 }
 
 GI
-./hellfire emit "$builders/edits.gi" --library --entry accumulate >"$builders/loop.s"
+./hellfire emit "$builders/edits.hellfire" --library --entry accumulate >"$builders/loop.s"
 for op in append put reserve; do
     grep -q "^bl _gi_$op$" "$builders/loop.s" || failed "Missing direct list $op"
 done
 if grep -Eq '(_g_|_go_)(room|store)|_gi_retain' "$builders/loop.s"; then failed "Cloning a list across its own edit"; fi
-equal 771 ./hellfire call "$builders/edits.gi" accumulate 257
-equal true ./hellfire call "$builders/edits.gi" alias 53
-equal 31 ./hellfire call "$builders/edits.gi" prior 4 true
-equal 69 ./hellfire call "$builders/edits.gi" prior 4 false
-reject Bounds ./hellfire call "$builders/edits.gi" ordered -1 0
-reject Overflow ./hellfire call "$builders/edits.gi" ordered 9223372036854775807 0
-reject DivideByZero ./hellfire call "$builders/edits.gi" ordered 0 0
-equal 8 ./hellfire call "$builders/edits.gi" faults -2 1
-reject DivideByZero ./hellfire call "$builders/edits.gi" faults -2 0
-reject Overflow ./hellfire call "$builders/edits.gi" faults 9223372036854775807 0
-cat >>"$builders/edits.gi" <<'GI'
+equal 771 ./hellfire call "$builders/edits.hellfire" accumulate 257
+equal true ./hellfire call "$builders/edits.hellfire" alias 53
+equal 31 ./hellfire call "$builders/edits.hellfire" prior 4 true
+equal 69 ./hellfire call "$builders/edits.hellfire" prior 4 false
+reject Bounds ./hellfire call "$builders/edits.hellfire" ordered -1 0
+reject Overflow ./hellfire call "$builders/edits.hellfire" ordered 9223372036854775807 0
+reject DivideByZero ./hellfire call "$builders/edits.hellfire" ordered 0 0
+equal 8 ./hellfire call "$builders/edits.hellfire" faults -2 1
+reject DivideByZero ./hellfire call "$builders/edits.hellfire" faults -2 0
+reject Overflow ./hellfire call "$builders/edits.hellfire" faults 9223372036854775807 0
+cat >>"$builders/edits.hellfire" <<'GI'
 host fn mint(n: Int) -> Text
 fn optional(rows: List<Text>, item: Text, enabled: Bool) -> List<Text> {
     if enabled { return append(rows, item) }
@@ -102,7 +102,7 @@ fn snapshot(n: Int) -> Int {
     return rows[0]
 }
 GI
-./hellfire build "$builders/edits.gi" --library -o "$builders/edits.o" >/dev/null
+./hellfire build "$builders/edits.hellfire" --library -o "$builders/edits.o" >/dev/null
 cat >"$builders/keep.c" <<'C'
 #include <assert.h>
 #include <stdint.h>
@@ -151,7 +151,7 @@ printf '%s\n' _gi_reserved_range _gi_drop _gi_range >"$builders/order"
 xcrun clang -Os -Wl,-dead_strip,-order_file,"$builders/order" "$builders/keep.c" "$builders/edits.o" "$cached/host.o" "$cached/values.o" -o "$builders/keep"
 equal '' "$builders/keep"
 
-cat >"$builders/forward.gi" <<'GI'
+cat >"$builders/forward.hellfire" <<'GI'
 fn push(rows: List<Int>, value: Int) -> List<Int> { return append(rows, value) }
 fn shift(rows: List<Int>, value: Int) -> List<Int> { return append(rows, value + 1) }
 
@@ -199,7 +199,7 @@ fn verify(n: Int) -> Bool {
     return shifted[0] == 1 and shifted[n - 1] == n and same[n - 1] == 5 and reserved[n - 1] == n - 1
 }
 GI
-./hellfire emit "$builders/forward.gi" --library >"$builders/forward.s"
+./hellfire emit "$builders/forward.hellfire" --library >"$builders/forward.s"
 for op in range fill reserve reserved_range; do
     grep -Eq "^(b|bl) _gi_$op$" "$builders/forward.s" || failed "Missing $op for forwarding helper"
 done
@@ -210,15 +210,15 @@ for name in push shift; do
     grep -Eq " T _g_${name}$" "$builders/exports" || failed "Missing public $name helper"
 done
 if grep -Eq ' _g[bo]_(push|shift)$' "$builders/exports"; then failed 'Exported a private list helper'; fi
-equal true ./hellfire call "$builders/forward.gi" verify 17
-reject Bounds ./hellfire call "$builders/forward.gi" verify -1
-./hellfire emit "$builders/forward.gi" --target windows-x64 --entry verify >"$builders/forward.c"
+equal true ./hellfire call "$builders/forward.hellfire" verify 17
+reject Bounds ./hellfire call "$builders/forward.hellfire" verify -1
+./hellfire emit "$builders/forward.hellfire" --target windows-x64 --entry verify >"$builders/forward.c"
 xcrun clang -Os -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" "$builders/forward.c" -licucore -o "$builders/forward"
 equal true "$builders/forward" 0
 equal true "$builders/forward" 17
 reject Bounds "$builders/forward" -1
 
-cat >"$builders/nested.gi" <<'GI'
+cat >"$builders/nested.hellfire" <<'GI'
 fn push(rows: List<Int>, value: Int) -> List<Int> { return append(rows, value) }
 
 fn nested(n: Int) -> Int {
@@ -247,10 +247,10 @@ fn main(n: Int) -> Bool {
     return nested(n) == n * 2 + 7
 }
 GI
-./hellfire emit "$builders/nested.gi" --entry nested >"$builders/nested.s"
+./hellfire emit "$builders/nested.hellfire" --entry nested >"$builders/nested.s"
 if grep -q '^bl _gi_retain$' "$builders/nested.s"; then failed 'Copied a chain of independent edits'; fi
-./hellfire build "$builders/nested.gi" -o "$builders/chain"
-./hellfire emit "$builders/nested.gi" --target windows-x64 --entry main >"$builders/nested.c"
+./hellfire build "$builders/nested.hellfire" -o "$builders/chain"
+./hellfire emit "$builders/nested.hellfire" --target windows-x64 --entry main >"$builders/nested.c"
 xcrun clang -Os -std=c11 -Wall -Wextra -Werror -pedantic "$builders/nested.c" -licucore -o "$builders/portable-chain"
 for binary in "$builders/chain" "$builders/portable-chain"; do
     equal true "$binary" 5
@@ -264,7 +264,7 @@ done
 
 # The empty list passed to count must stay empty when the next initializer
 # and loop become a range. A nonpositive bound leaves the counter at zero.
-cat >"$builders/independent-range.gi" <<'GI'
+cat >"$builders/independent-range.hellfire" <<'GI'
 fn count(xs: List<Int>) -> Int { return len(xs) }
 fn main(n: Int) -> Int {
     previous: List<Int> = []
@@ -277,8 +277,8 @@ fn main(n: Int) -> Int {
     return count(previous) * 100 + len(rows) + i
 }
 GI
-./hellfire build "$builders/independent-range.gi" -o "$builders/independent-range"
-./hellfire emit "$builders/independent-range.gi" --target windows-x64 --entry main >"$builders/independent-range.c"
+./hellfire build "$builders/independent-range.hellfire" -o "$builders/independent-range"
+./hellfire emit "$builders/independent-range.hellfire" --target windows-x64 --entry main >"$builders/independent-range.c"
 xcrun clang -Os -std=c11 -Wall -Wextra -Werror -pedantic "$builders/independent-range.c" -licucore -o "$builders/portable-range"
 for binary in "$builders/independent-range" "$builders/portable-range"; do
     equal 0 "$binary" -9223372036854775808
@@ -289,7 +289,7 @@ done
 
 owned="$sandbox/owned"
 mkdir "$owned"
-cat >"$owned/nested.gi" <<'GI'
+cat >"$owned/nested.hellfire" <<'GI'
 record Reading { value: Int, title: Text }
 record Sample { previous: Reading, current: Reading }
 
@@ -334,12 +334,12 @@ fn faults(n: Int) -> Int {
     return checked(shift(r, 1), 0).value
 }
 GI
-./hellfire emit "$owned/nested.gi" --library --entry verify >"$owned/all.s"
+./hellfire emit "$owned/nested.hellfire" --library --entry verify >"$owned/all.s"
 sed -n '/^_go_update:/,/^ret$/p' "$owned/all.s" >"$owned/update.s"
 sed -n '/^_go_twice:/,/^ret$/p' "$owned/all.s" >"$owned/chain.s"
 grep -q '^bl _go_shift$' "$owned/update.s" || failed "Nested field was copied into its own update"
 grep -q '^bl _go_shift$' "$owned/chain.s" || failed "Missing consuming helper in chained update"
 if grep -q '^bl _g_shift$' "$owned/chain.s"; then failed "Chained update retained its input"; fi
-equal true ./hellfire call "$owned/nested.gi" verify 17
-reject Overflow ./hellfire call "$owned/nested.gi" faults 9223372036854775807
-reject DivideByZero ./hellfire call "$owned/nested.gi" faults 0
+equal true ./hellfire call "$owned/nested.hellfire" verify 17
+reject Overflow ./hellfire call "$owned/nested.hellfire" faults 9223372036854775807
+reject DivideByZero ./hellfire call "$owned/nested.hellfire" faults 0

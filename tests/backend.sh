@@ -1,4 +1,4 @@
-backend_source="$sandbox/backend.gi"
+backend_source="$sandbox/backend.hellfire"
 backend_asm="$sandbox/backend.s"
 cat >"$backend_source" <<'GI'
 fn decode(s: Text, pos: Int) -> Int {
@@ -1035,7 +1035,7 @@ fn deliver(n: Int) -> Int { return hold(Ticket(n)) }
 GI
 grep -Fq 'bl _gi_pack_fields' "$backend_asm" || failed 'Host argument lost its owned record layout'
 passed
-cat >"$sandbox/final-writes.gi" <<'GI'
+cat >"$sandbox/final-writes.hellfire" <<'GI'
 fn previous(value: Int) -> Int {
     var count = value
     old = count
@@ -1059,11 +1059,11 @@ fn carried(n: Int) -> Int {
     return count
 }
 GI
-equal 7 ./hellfire call "$sandbox/final-writes.gi" previous 7
-equal 49 ./hellfire call "$sandbox/final-writes.gi" carried 7
-reject DivideByZero ./hellfire call "$sandbox/final-writes.gi" discard 7 0
-reject Overflow ./hellfire call "$sandbox/final-writes.gi" discard -9223372036854775808 -1
-./hellfire emit "$sandbox/final-writes.gi" --library --entry previous >"$sandbox/previous.s"
+equal 7 ./hellfire call "$sandbox/final-writes.hellfire" previous 7
+equal 49 ./hellfire call "$sandbox/final-writes.hellfire" carried 7
+reject DivideByZero ./hellfire call "$sandbox/final-writes.hellfire" discard 7 0
+reject Overflow ./hellfire call "$sandbox/final-writes.hellfire" discard -9223372036854775808 -1
+./hellfire emit "$sandbox/final-writes.hellfire" --library --entry previous >"$sandbox/previous.s"
 if grep -q '^movz .*#42$' "$sandbox/previous.s"; then failed 'Materialized an unused final write'; fi
 passed
 

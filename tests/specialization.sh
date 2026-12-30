@@ -1,6 +1,6 @@
 fixed="$sandbox/specialization"
 mkdir "$fixed"
-cat >"$fixed/mode.gi" <<'GI'
+cat >"$fixed/mode.hellfire" <<'GI'
 fn integrate(n: Int, order: Int) -> Int {
     var i = 0
     var total = 0
@@ -22,21 +22,21 @@ fn main(n: Int) -> Int {
     return integrate(n, degree)
 }
 GI
-./hellfire emit "$fixed/mode.gi" --variant specialize --show-source >"$fixed/squares.gi"
-./hellfire emit "$fixed/mode.gi" --variant specialize+series --show-source >"$fixed/closed.gi"
-./hellfire emit "$fixed/mode.gi" --variant specialize --entry main >"$fixed/mode.s"
+./hellfire emit "$fixed/mode.hellfire" --variant specialize --show-source >"$fixed/squares.hellfire"
+./hellfire emit "$fixed/mode.hellfire" --variant specialize+series --show-source >"$fixed/closed.hellfire"
+./hellfire emit "$fixed/mode.hellfire" --variant specialize --entry main >"$fixed/mode.s"
 if grep -q '^_g_integrate:' "$fixed/mode.s"; then failed "Closed build retained generic dispatch"; fi
 passed
-equal 30 ./hellfire call "$fixed/squares.gi" main 5
-equal 10 ./hellfire call "$fixed/squares.gi" integrate 5 1
-reject 'Choose linear or quadratic' ./hellfire call "$fixed/squares.gi" integrate 1 0
-expect_status 0 MATCH ./hellfire compare "$fixed/mode.gi" "$fixed/closed.gi" --arg n=-1..8 --json
-expect_status 0 '"name":"specialize+series"' ./hellfire optimize "$fixed/mode.gi" --arg n=-1..2 --inputs 2 --json
+equal 30 ./hellfire call "$fixed/squares.hellfire" main 5
+equal 10 ./hellfire call "$fixed/squares.hellfire" integrate 5 1
+reject 'Choose linear or quadratic' ./hellfire call "$fixed/squares.hellfire" integrate 1 0
+expect_status 0 MATCH ./hellfire compare "$fixed/mode.hellfire" "$fixed/closed.hellfire" --arg n=-1..8 --json
+expect_status 0 '"name":"specialize+series"' ./hellfire optimize "$fixed/mode.hellfire" --arg n=-1..2 --inputs 2 --json
 json_value allow_tradeoffs false
 json_value candidates.0.outcome baseline
-reject UnknownVariant ./hellfire emit "$fixed/mode.gi" --variant specialize+unknown --show-source
+reject UnknownVariant ./hellfire emit "$fixed/mode.hellfire" --variant specialize+unknown --show-source
 
-cat >"$fixed/groups.gi" <<'GI'
+cat >"$fixed/groups.hellfire" <<'GI'
 fn positions(data: Text, separator: Text) -> Int {
     var offsets: List<Int> = []
     var i = 0
@@ -65,18 +65,18 @@ fn dynamic(data: Text, separator: Text) -> Int {
     return positions(data, separator)
 }
 GI
-./hellfire emit "$fixed/groups.gi" --variant specialize+stream --show-source >"$fixed/streamed.gi"
-equal 2 grep -c '^fn .*fixed_' "$fixed/streamed.gi"
+./hellfire emit "$fixed/groups.hellfire" --variant specialize+stream --show-source >"$fixed/streamed.hellfire"
+equal 2 grep -c '^fn .*fixed_' "$fixed/streamed.hellfire"
 printf '%s\n' '[["a,b\nc,d"],[""],["東京,猫\n🌲,x"]]' >"$fixed/data.json"
-expect_status 0 MATCH ./hellfire compare "$fixed/groups.gi" "$fixed/streamed.gi" --workloads "$fixed/data.json" --json
+expect_status 0 MATCH ./hellfire compare "$fixed/groups.hellfire" "$fixed/streamed.hellfire" --workloads "$fixed/data.json" --json
 json_value allocation_sample.allocations.candidate 0
 printf '%s\n' '[["a,b","field"],["a\nb","row"],["x","unknown"]]' >"$fixed/dynamic.json"
-expect_status 0 MATCH ./hellfire compare "$fixed/groups.gi" "$fixed/streamed.gi" --entry dynamic --workloads "$fixed/dynamic.json" --json
+expect_status 0 MATCH ./hellfire compare "$fixed/groups.hellfire" "$fixed/streamed.hellfire" --entry dynamic --workloads "$fixed/dynamic.json" --json
 json_value original_failures 1
-expect_status 0 '"name":"specialize+stream"' ./hellfire optimize "$fixed/groups.gi" --workloads "$fixed/data.json" --json
-reject NoTransformation ./hellfire emit "$fixed/groups.gi" --library --variant specialize --show-source
+expect_status 0 '"name":"specialize+stream"' ./hellfire optimize "$fixed/groups.hellfire" --workloads "$fixed/data.json" --json
+reject NoTransformation ./hellfire emit "$fixed/groups.hellfire" --library --variant specialize --show-source
 
-cat >"$fixed/factors.gi" <<'GI'
+cat >"$fixed/factors.hellfire" <<'GI'
 fn scale(n: Int, up: Bool, factor: Int) -> Int {
     if up { return n * factor }
     return n / factor
@@ -86,12 +86,12 @@ fn main(n: Int) -> Int {
     return scale(n, true, 3) + scale(n, true, 7) + scale(n, false, 5) + scale(n, false, n)
 }
 GI
-./hellfire emit "$fixed/factors.gi" --variant specialize --show-source >"$fixed/factored.gi"
-equal 2 grep -c '^fn .*fixed_' "$fixed/factored.gi"
-expect_status 0 MATCH ./hellfire compare "$fixed/factors.gi" "$fixed/factored.gi" --arg n=-4..4 --json
+./hellfire emit "$fixed/factors.hellfire" --variant specialize --show-source >"$fixed/factored.hellfire"
+equal 2 grep -c '^fn .*fixed_' "$fixed/factored.hellfire"
+expect_status 0 MATCH ./hellfire compare "$fixed/factors.hellfire" "$fixed/factored.hellfire" --arg n=-4..4 --json
 json_value original_failures 1
 
-cat >"$fixed/constant.gi" <<'GI'
+cat >"$fixed/constant.hellfire" <<'GI'
 fn checksum(data: Text) -> Int {
     var sum = 0
     var i = 0
@@ -112,11 +112,11 @@ fn main(n: Int) -> Int {
     return total
 }
 GI
-./hellfire emit "$fixed/constant.gi" --variant specialize --show-source >"$fixed/constant-out.gi"
-grep -q '919218' "$fixed/constant-out.gi" || failed "Did not evaluate a checked, fixed call"
+./hellfire emit "$fixed/constant.hellfire" --variant specialize --show-source >"$fixed/constant-out.hellfire"
+grep -q '919218' "$fixed/constant-out.hellfire" || failed "Did not evaluate a checked, fixed call"
 passed
 printf '[[8],[128]]\n' >"$fixed/inputs.json"
-expect_status 0 '"name":"specialize"' ./hellfire optimize "$fixed/constant.gi" --workloads "$fixed/inputs.json" --arg n=-1..2 --rounds 3 --allow-tradeoffs --json
+expect_status 0 '"name":"specialize"' ./hellfire optimize "$fixed/constant.hellfire" --workloads "$fixed/inputs.json" --arg n=-1..2 --rounds 3 --allow-tradeoffs --json
 json_value allow_tradeoffs true
 json_value workloads.0.allow_tradeoffs true
 json_value baseline 0
@@ -130,9 +130,9 @@ cost() {
 equal "$(( $(cost code_bytes) + $(cost constant_bytes) ))" cost code_and_constant_bytes
 median=$(for round in 0 1 2; do cost "rounds.$round.peak_process_bytes"; done | sort -n | sed -n 2p)
 equal "$median" cost peak_process_bytes
-expect_status 2 Arguments ./hellfire compare "$fixed/mode.gi" "$fixed/closed.gi" --arg n=5 --allow-tradeoffs --json
+expect_status 2 Arguments ./hellfire compare "$fixed/mode.hellfire" "$fixed/closed.hellfire" --arg n=5 --allow-tradeoffs --json
 
-cat >"$fixed/arguments.gi" <<'GI'
+cat >"$fixed/arguments.hellfire" <<'GI'
 fn select(left: Int, mode: Text, right: Int) -> Int {
     if mode == "direct" { return left }
     return left + right
@@ -142,13 +142,13 @@ fn main(n: Int) -> Int {
     return select(10 / n, "direct", byte_at("ab", n + 2))
 }
 GI
-./hellfire emit "$fixed/arguments.gi" --variant specialize --show-source >"$fixed/direct.gi"
-expect_status 0 MATCH ./hellfire compare "$fixed/arguments.gi" "$fixed/direct.gi" --arg n=-3..1 --json
-equal -10 ./hellfire call "$fixed/direct.gi" main -1
-reject DivideByZero ./hellfire call "$fixed/direct.gi" main 0
-reject Bounds ./hellfire call "$fixed/direct.gi" main 1
+./hellfire emit "$fixed/arguments.hellfire" --variant specialize --show-source >"$fixed/direct.hellfire"
+expect_status 0 MATCH ./hellfire compare "$fixed/arguments.hellfire" "$fixed/direct.hellfire" --arg n=-3..1 --json
+equal -10 ./hellfire call "$fixed/direct.hellfire" main -1
+reject DivideByZero ./hellfire call "$fixed/direct.hellfire" main 0
+reject Bounds ./hellfire call "$fixed/direct.hellfire" main 1
 
-cat >"$fixed/unknown.gi" <<'GI'
+cat >"$fixed/unknown.hellfire" <<'GI'
 host fn read_value() -> Int
 fn dynamic(n: Int, mode: Bool) -> Int {
     if mode { return n }
@@ -164,9 +164,9 @@ fn main(n: Int) -> Int {
     return dynamic(n, mode)
 }
 GI
-reject NoTransformation ./hellfire emit "$fixed/unknown.gi" --variant specialize --library --entry main --show-source
+reject NoTransformation ./hellfire emit "$fixed/unknown.hellfire" --variant specialize --library --entry main --show-source
 
-cat >"$fixed/effects.gi" <<'GI'
+cat >"$fixed/effects.hellfire" <<'GI'
 host fn read_value(key: Int) -> Int
 fn choose_value(a: Int, left: Bool, b: Int) -> Int {
     if left { return a }
@@ -176,7 +176,7 @@ fn process() -> Int {
     return choose_value(read_value(2), true, read_value(3)) + choose_value(read_value(5), false, read_value(7))
 }
 GI
-./hellfire emit "$fixed/effects.gi" --library --entry process --variant specialize >"$fixed/effects.s"
+./hellfire emit "$fixed/effects.hellfire" --library --entry process --variant specialize >"$fixed/effects.s"
 equal 4 grep -c '^bl _g_read_value$' "$fixed/effects.s"
 
 awk 'BEGIN {
@@ -186,9 +186,9 @@ awk 'BEGIN {
     printf "least()"
     for (i = 0; i < 127; i++) printf ")"
     print " }"
-}' >"$fixed/deep.gi"
-equal -9223372036854775808 ./hellfire call "$fixed/deep.gi" main
-reject NoTransformation ./hellfire emit "$fixed/deep.gi" --variant specialize --show-source
+}' >"$fixed/deep.hellfire"
+equal -9223372036854775808 ./hellfire call "$fixed/deep.hellfire" main
+reject NoTransformation ./hellfire emit "$fixed/deep.hellfire" --variant specialize --show-source
 
 awk 'BEGIN {
     print "fn invalid() -> Int { return byte_at(\"\", 0) }"
@@ -199,5 +199,5 @@ awk 'BEGIN {
     }
     print "fn eleven() -> Int { return 11 }"
     print "fn main() -> Int { return eleven() }"
-}' >"$fixed/budget.gi"
-reject NoTransformation ./hellfire emit "$fixed/budget.gi" --variant specialize --show-source
+}' >"$fixed/budget.hellfire"
+reject NoTransformation ./hellfire emit "$fixed/budget.hellfire" --variant specialize --show-source

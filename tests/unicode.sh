@@ -1,6 +1,6 @@
 unicode_root="$sandbox/Unicode"
 mkdir -p "$unicode_root"
-cat >"$unicode_root/forms.gi" <<'GI'
+cat >"$unicode_root/forms.hellfire" <<'GI'
 fn main(value: Text) -> Bool {
     composed = text_nfc(value)
     compatibility = text_nfkc(value)
@@ -23,8 +23,8 @@ fn main(value: Text) -> Bool {
     return true
 }
 GI
-./hellfire build "$unicode_root/forms.gi" -o "$unicode_root/mac" >/dev/null
-./hellfire emit "$unicode_root/forms.gi" --target windows-x64 --entry main >"$unicode_root/forms.c"
+./hellfire build "$unicode_root/forms.hellfire" -o "$unicode_root/mac" >/dev/null
+./hellfire emit "$unicode_root/forms.hellfire" --target windows-x64 --entry main >"$unicode_root/forms.c"
 xcrun clang -O2 -Wall -Wextra -Werror -pedantic -std=c11 "$unicode_root/forms.c" -licucore -o "$unicode_root/portable"
 for program_path in "$unicode_root/mac" "$unicode_root/portable"; do
     for value in '' 'simple' '𝒜Å𝐁' 'ǅ,﬈각' '😄ÅİΒΣßςᾈﬁأ' 'ﷺéÅİℌẞſ･ﭏﬄßµ'; do
@@ -33,7 +33,7 @@ for program_path in "$unicode_root/mac" "$unicode_root/portable"; do
 done
 invalid TypeMismatch 'fn main() -> Text { return text_nfkc(true) }'
 invalid Arity 'fn main() -> Text { return text_fold("x", 2) }'
-cat >"$unicode_root/scalars.gi" <<'GI'
+cat >"$unicode_root/scalars.hellfire" <<'GI'
 fn forward(t: Text, i: Int) -> Int { return next_scalar(t, i) }
 fn back(t: Text, i: Int) -> Int { return previous_scalar(t, i) }
 fn read(t: Text, i: Int) -> Int { return scalar_at(t, i) }
@@ -52,14 +52,14 @@ fn main() -> Bool {
     return n == len(points) and forward(value, i) == i and back(value, 0) == 0
 }
 GI
-equal true ./hellfire run --std "$unicode_root/scalars.gi"
+equal true ./hellfire run --std "$unicode_root/scalars.hellfire"
 for method in forward back read; do
-    reject Utf8Boundary ./hellfire call --std "$unicode_root/scalars.gi" "$method" '日' 1
-    reject Bounds ./hellfire call --std "$unicode_root/scalars.gi" "$method" '日' 4
-    reject Bounds ./hellfire call --std "$unicode_root/scalars.gi" "$method" '日' -1
+    reject Utf8Boundary ./hellfire call --std "$unicode_root/scalars.hellfire" "$method" '日' 1
+    reject Bounds ./hellfire call --std "$unicode_root/scalars.hellfire" "$method" '日' 4
+    reject Bounds ./hellfire call --std "$unicode_root/scalars.hellfire" "$method" '日' -1
 done
-reject Bounds ./hellfire call --std "$unicode_root/scalars.gi" read '' 0
-./hellfire build --std "$unicode_root/scalars.gi" -o "$unicode_root/scalars" >/dev/null
+reject Bounds ./hellfire call --std "$unicode_root/scalars.hellfire" read '' 0
+./hellfire build --std "$unicode_root/scalars.hellfire" -o "$unicode_root/scalars" >/dev/null
 if xcrun otool -L "$unicode_root/scalars" | grep -q icucore; then failed 'Unicode normalization linked into byte navigation'; fi
 passed
 printf 'PASS     Unicode normalization, case folding, UTF-8 scalar navigation and link isolation\n'

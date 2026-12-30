@@ -1,6 +1,6 @@
 members="$sandbox/member-transfer"
 mkdir "$members"
-cat >"$members/check.gi" <<'GI'
+cat >"$members/check.hellfire" <<'GI'
 record Box { rows: List<Int>, tag: Int }
 fn add(rows: List<Int>, item: Int) -> List<Int> { return append(rows, item) }
 fn replace(box: Box, other: Box) -> Box {
@@ -124,11 +124,11 @@ fn main(n: Int, which: Int) -> Int {
     return spell(n)
 }
 GI
-./hellfire build "$members/check.gi" -o "$members/arm"
-./hellfire emit "$members/check.gi" --target windows-x64 --entry main >"$members/program.c"
+./hellfire build "$members/check.hellfire" -o "$members/arm"
+./hellfire emit "$members/check.hellfire" --target windows-x64 --entry main >"$members/program.c"
 xcrun clang -Os -std=c11 -Wall -Wextra -Werror -pedantic "$members/program.c" -licucore -o "$members/portable"
-./hellfire emit "$members/check.gi" --library --entry run >"$members/moves.s"
-./hellfire emit "$members/check.gi" --library --entry run --target windows-x64 >"$members/moves.c"
+./hellfire emit "$members/check.hellfire" --library --entry run >"$members/moves.s"
+./hellfire emit "$members/check.hellfire" --library --entry run --target windows-x64 >"$members/moves.c"
 equal 2 grep -c '^bl _gi_take_member$' "$members/moves.s"
 equal 2 grep -c 'gi_take_member(v' "$members/moves.c"
 for binary in "$members/arm" "$members/portable"; do
@@ -142,7 +142,7 @@ for binary in "$members/arm" "$members/portable"; do
     equal 195 "$binary" 100 10
 done
 
-cat >"$members/lengths.gi" <<'GI'
+cat >"$members/lengths.hellfire" <<'GI'
 record Log { rows: List<Text>, total: Int }
 fn add(xs: List<Text>, value: Text) -> List<Text> { return append(xs, value) }
 fn replace(xs: List<Text>, value: Text) -> List<Text> { return put(xs, 0, value) }
@@ -162,10 +162,10 @@ fn main(n: Int) -> Int {
     return s.total + byte_count(s.rows[0])
 }
 GI
-./hellfire emit "$members/lengths.gi" --library --entry main >"$members/lengths.s"
+./hellfire emit "$members/lengths.hellfire" --library --entry main >"$members/lengths.s"
 equal 2 grep -c '^bl _gi_take_member$' "$members/lengths.s"
 
-cat >"$members/destination.gi" <<'GI'
+cat >"$members/destination.hellfire" <<'GI'
 record Pair { total: Int, label: Text }
 record Seed { number: Int }
 fn initial(s: Seed) -> Pair { return Pair(s.number + 11, "ok") }
@@ -193,12 +193,12 @@ fn main(n: Int) -> Int {
     return before.total * 100 + p.total
 }
 GI
-./hellfire emit "$members/destination.gi" --entry main >"$members/destination.s"
+./hellfire emit "$members/destination.hellfire" --entry main >"$members/destination.s"
 grep -q '^b _go_add$' "$members/destination.s" || failed 'Missing branch from ordinary to reusable record constructor'
 passed
 for case_name in lengths destination; do
-    ./hellfire build "$members/$case_name.gi" -o "$members/$case_name.arm"
-    ./hellfire emit "$members/$case_name.gi" --target windows-x64 --entry main >"$members/$case_name.c"
+    ./hellfire build "$members/$case_name.hellfire" -o "$members/$case_name.arm"
+    ./hellfire emit "$members/$case_name.hellfire" --target windows-x64 --entry main >"$members/$case_name.c"
     xcrun clang -Os -std=c11 -Wall -Wextra -Werror -pedantic "$members/$case_name.c" -licucore -o "$members/$case_name.cbin"
 done
 for target in arm cbin; do

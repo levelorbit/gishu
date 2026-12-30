@@ -83,7 +83,7 @@ fn app_evidence(raw: List<Text>, execute: Bool) -> Int {
     } else {
         set name = args.extra[0]
         if execute {
-            set source = os_read(folder + "/probe.gi")
+            set source = os_read(folder + "/probe.hellfire")
         } else {
             set source = app_source(args)
             filename = gs_filename(args.file, source)
@@ -91,7 +91,7 @@ fn app_evidence(raw: List<Text>, execute: Bool) -> Int {
                 checked = ev_engine(syn_compile(source), args.bytecode)
                 return gs_deliver(gs_commands(checked, args), args.json)
             }
-            stored = app_save(folder + "/probe.gi", source)
+            stored = app_save(folder + "/probe.hellfire", source)
         }
     }
     if profile == "simulate" or gs_flag(args, "backend") or gs_flag(args, "max-steps") {

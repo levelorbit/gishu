@@ -116,7 +116,7 @@ fn app_candidate(folder: Text, entry: Definition, target: Text, source: Text, pa
         fail("IncompatibleCandidate  Expected the same parameter and result types for " + entry.name + " in " + path + ".")
     }
     code = compile_native(other, replacement.name)
-    saved = app_save(folder + "/" + text(index) + ".gi", source)
+    saved = app_save(folder + "/" + text(index) + ".hellfire", source)
     return app_variant(folder, replacement, code, label, index, gs_id(source))
 }
 
@@ -185,7 +185,7 @@ fn app_prepare(raw: List<Text>) -> Int {
         schedule = app_schedule(folder, entry, args, true)
     }
     limits = gs_limits(args)
-    saved = app_save(folder + "/original.gi", source)
+    saved = app_save(folder + "/original.hellfire", source)
     if gs_flag(args, "with") {
         parts_saved = app_save(folder + "/original.parts", j_join(gs_context_parts(os_current())))
     }
@@ -232,7 +232,7 @@ fn app_prepare(raw: List<Text>) -> Int {
                     if slot < len(generated) {
                         set path = name
                     }
-                    saved_source = app_save(folder + "/" + path + ".gi", rewritten)
+                    saved_source = app_save(folder + "/" + path + ".hellfire", rewritten)
                     set sources = append(sources, identity)
                     set seeds = seeds + "\n" + text(slot) + " " + name + " " + path
                 }

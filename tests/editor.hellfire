@@ -180,9 +180,9 @@ fn et_native_plans() -> Bool {
 
 fn et_native_plan_trace() -> Bool {
     source = et_native_application()
-    outline = gs_native_trace(source, gs_arguments(["trace", "mixed.gi", "--outline", "--json"])).body
-    plan = gs_native_trace(source, gs_arguments(["trace", "mixed.gi", "fast", "--json"])).body
-    local = gs_native_trace(source, gs_arguments(["trace", "mixed.gi", "update.t", "--json"])).body
+    outline = gs_native_trace(source, gs_arguments(["trace", "mixed.hellfire", "--outline", "--json"])).body
+    plan = gs_native_trace(source, gs_arguments(["trace", "mixed.hellfire", "fast", "--json"])).body
+    local = gs_native_trace(source, gs_arguments(["trace", "mixed.hellfire", "update.t", "--json"])).body
     items = j_get(outline, "outline")
     ordered = et_ok(len(j_array(items)) == 7 and j_get(local, "outline") == items and j_get(plan, "outline") == items, "one outline for functions, locals and plans")
     clauses = j_array(j_get(j_get(j_get(plan, "plan"), "optimization"), "clauses"))
