@@ -252,7 +252,7 @@ fn st_startup_trace(bytecode: Bool) -> Bool {
 fn st_goal_samples(bytecode: Bool) -> Bool {
     text_unit = st_unit("state ok=false step enter(name:Text){next ok=name==\"alpha\"} simulate p{depth=1 goal=ok}", bytecode)
     found = sol_run(text_unit, gs_defaults(), "bfs", true)
-    trace = gs_event_trace(text_unit, found.settings, found.witness.inputs, sol_json_record(text_unit, found), "null")
+    trace = gs_event_trace(text_unit, found.settings, found.witness.inputs, sol_json_record(text_unit, found))
     replayed = gs_active(gs_replay_record(ev_engine(text_unit, not bytecode), trace))
     valid = st_assert(replayed.world.tick == 1, "goal replay reconstructs delayed text candidates")
     initial = replayed.start
@@ -263,7 +263,7 @@ fn st_goal_samples(bytecode: Bool) -> Bool {
     model = "[{\"step\":\"enter\",\"adapter\":\"test\",\"version\":\"1\",\"sampled\":true,\"outcomes\":[{\"name\":\"reply\",\"args\":[\"alpha\"]}]}]"
     bound = Options("", -1, -1, 100, 0, 0, 0, model, [], gs_defaults().limits)
     adapted = sol_run(text_unit, bound, "bfs", true)
-    recorded = gs_event_trace(text_unit, adapted.settings, adapted.witness.inputs, sol_json_record(text_unit, adapted), "null")
+    recorded = gs_event_trace(text_unit, adapted.settings, adapted.witness.inputs, sol_json_record(text_unit, adapted))
     allowed = st_assert(gs_active(gs_replay_record(text_unit, recorded)).world.tick == 1, "an adapter owns its own domain")
     seeded = st_unit("step setx(i:Int){} simulate p{depth=1 goal=false}", bytecode)
     stream = sol_run(seeded, gs_defaults(), "bfs", true)
@@ -272,7 +272,7 @@ fn st_goal_samples(bytecode: Bool) -> Bool {
     changed = st_assert(gs_goal_sample(seeded, other, ev_init(seeded, false).world, selected) != "", "the seed must generate the recorded argument")
     dynamic = st_unit("state cap=500 step prepare(){next cap=997} step take(i:Int){if i==cap{next cap=0}} simulate p{depth=2 event prepare when cap==500 event take when cap==997 goal=cap==0}", bytecode)
     witness = sol_run(dynamic, gs_defaults(), "bfs", true)
-    saved = gs_event_trace(dynamic, witness.settings, witness.witness.inputs, sol_json_record(dynamic, witness), "null")
+    saved = gs_event_trace(dynamic, witness.settings, witness.witness.inputs, sol_json_record(dynamic, witness))
     full = gs_active(gs_replay_record(dynamic, saved))
     return st_assert(full.world.tick == 2 and full.frames[1].call.args[0].num == 997, "hint membership uses the preceding committed world")
 }
@@ -280,7 +280,7 @@ fn st_goal_samples(bytecode: Bool) -> Bool {
 fn st_solution_branch(bytecode: Bool) -> Bool {
     unit = st_unit("state n=0 step success(){next n=1} step idle(){} simulate p{goal=n==1}", bytecode)
     result = sol_run(unit, gs_defaults(), "bfs", true)
-    raw = gs_event_trace(unit, result.settings, result.witness.inputs, sol_json_record(unit, result), "null")
+    raw = gs_event_trace(unit, result.settings, result.witness.inputs, sol_json_record(unit, result))
     original = gs_replay_record(unit, raw)
     child = ev_driver(unit, gs_at(original, 0), [Call("idle", [])], true)
     branched = GsRun("", [], append(original.paths, child))

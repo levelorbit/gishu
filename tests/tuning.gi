@@ -144,7 +144,7 @@ fn qt_evidence(costs: List<Int>) -> Bool {
     guard = qt_check(app_baseline_stop(crash, false) != "" and app_baseline_stop(crash, true) == "", "a signal on a holdout stops selection even when no candidate remains active")
     faults = qt_check(app_baseline_stop(AppObservation(1, "", "Bounds"), false) == "" and app_baseline_stop(AppObservation(-2, "", "timeout"), false) == "timeout", "checked failures are comparable, interrupted runs are incomplete")
     samples = TuSamples(put(check_fill(1000, 100), 0, 101), 0, 1024, "", 0, 0, 0, 0)
-    scenario_row = tu_candidate(0, 4096, TuWorkload("test", [], 0, gs_no_issue()), true, 1, samples)
+    scenario_row = tu_candidate(0, 4096, TuWorkload([], 0, gs_no_issue()), true, 1, samples)
     rounding = qt_check(scenario_row.mean_ns == 101 and scenario_row.batch_stats.p99 == 100, "round a fractional scenario mean up like a native call")
     a = qt_measured(400020, 4, put(costs, 1, 401))
     b = qt_measured(600001, 6, put(costs, 1, 601))
@@ -173,7 +173,7 @@ fn qt_distribution(low: Int, middle: Int, high: Int, last: Int) -> TuCandidate {
         set raw = append(raw, 180)
     }
     samples = TuSamples(append(raw, last), 0, 1024, "", 1, 100, 1, 100)
-    return tu_candidate(0, 4096, TuWorkload("test", [], 1, gs_no_issue()), true, 1, samples)
+    return tu_candidate(0, 4096, TuWorkload([], 1, gs_no_issue()), true, 1, samples)
 }
 
 fn qt_objectives() -> Bool {
@@ -209,7 +209,7 @@ fn qt_objectives() -> Bool {
 }
 
 fn qt_step_rates() -> Bool {
-    workload = TuWorkload("test", [], 1, gs_no_issue())
+    workload = TuWorkload([], 1, gs_no_issue())
     raw = check_fill(1000, 1000000)
     base = tu_candidate(0, 4096, workload, true, 1, TuSamples(raw, 0, 1024, "", 1, 100, 1, 100))
     faster = tu_candidate(2, 4096, workload, true, 1, TuSamples(put(raw, 0, 999999), 0, 1024, "", 1, 100, 1, 100))
@@ -329,7 +329,7 @@ fn gs_tuning_tests() -> Text {
     bounded = qt_check(not partial.complete and partial.checked == 8 and partial.total == "18446744073709551615" and partial.attempts == 0 and partial.failure.code == "", "bounded coverage and requested input")
     sampled = qt_candidates(partial)
     row = partial.candidates[0]
-    unknown = tu_candidate(0, row.executable_bytes, TuWorkload("wide", [3], 0, gs_no_issue()), true, 8, tu_unmetered(row.samples, 0, row.peak_bytes, ""))
+    unknown = tu_candidate(0, row.executable_bytes, TuWorkload([3], 0, gs_no_issue()), true, 8, tu_unmetered(row.samples, 0, row.peak_bytes, ""))
     unavailable = qt_check(not tu_eligible(unknown) and unknown.reason == "Allocation measurement unavailable" and tu_counted(0, 0, 0, 0), "unobserved and observed-zero allocations are distinct")
     expired = tu_measure_limited(unit, "trial", [1, 2], 10, Limits(-1, -1, -1, 0, -1, 0))
     budget = qt_check(expired.stopped_by == "timeout" and not expired.complete and not expired.candidates[0].equivalent and len(expired.candidates[0].samples) == 0, "expired work is never credited")

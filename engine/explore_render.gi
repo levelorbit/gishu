@@ -170,10 +170,3 @@ fn ex_describe(unit: Unit, result: Exploration, file: Text) -> Text {
     }
     return out
 }
-
-fn ex_render(unit: Unit, result: Exploration, json: Bool) -> Text {
-    if json {
-        return ex_json(unit, result)
-    }
-    return ex_describe(unit, result, "")
-}

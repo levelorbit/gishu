@@ -49,8 +49,7 @@ record ExEligibility {
 
 record ExHistory {
     inputs: List<ExInput>,
-    terminal: Text,
-    diagnostic: Issue
+    terminal: Text
 }
 
 record ExViolation {

@@ -20,7 +20,7 @@ fn tu_attempts(path: Path) -> Int {
 
 fn tu_workload(unit: Unit, d: Decl, inputs: List<Int>) -> TuWorkload {
     phase = tu_observe(unit, d, inputs, false)
-    return TuWorkload(d.name, inputs, tu_attempts(phase.path), phase.path.error)
+    return TuWorkload(inputs, tu_attempts(phase.path), phase.path.error)
 }
 
 fn tu_next(choices: List<ParamSpec>, inputs: List<Int>) -> List<Int> {

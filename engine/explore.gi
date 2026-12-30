@@ -9,8 +9,7 @@ record ExTerminal {
     parent: Int,
     trail: List<ExTrail>,
     last: ExInput,
-    terminal: Text,
-    diagnostic: Issue
+    terminal: Text
 }
 
 record ExWatch {
@@ -41,7 +40,7 @@ record Explorer {
 }
 
 fn ex_materialize(item: ExTerminal) -> ExHistory {
-    return ExHistory(ex_history(item.trail, item.last), item.terminal, item.diagnostic)
+    return ExHistory(ex_history(item.trail, item.last), item.terminal)
 }
 
 fn ex_empty(settings: ExSettings, status: Text, stop: Text, pending: Int, problem: Issue) -> ExGather {
@@ -149,7 +148,6 @@ fn ex_resume(search: Explorer, count: Int) -> Explorer {
     var remaining = count
     var stop = ""
     empty = ExPrefix(-1, ev_no_world(), [], [])
-    passed_check = gs_no_issue()
     inactive = ExCursor(-1, 0, GenTuples([], [], -1, true))
     while head < len(queue) and stop == "" and remaining != 0 {
         set stop = ex_limit(settings, visits, -1)
@@ -175,7 +173,7 @@ fn ex_resume(search: Explorer, count: Int) -> Explorer {
                         set remaining = remaining - 1
                     }
                     if watch.histories {
-                        set terminals = append(terminals, ExTerminal(prefix.id, prefix.trail, ex_no_input(), "blocked", passed_check))
+                        set terminals = append(terminals, ExTerminal(prefix.id, prefix.trail, ex_no_input(), "blocked"))
                     }
                 }
                 while cursor.index < len(work.domains) and stop == "" and remaining != 0 {
@@ -228,11 +226,7 @@ fn ex_resume(search: Explorer, count: Int) -> Explorer {
                             if terminal != "" {
                                 set visits = visits + 1
                                 if watch.histories {
-                                    var reason = passed_check
-                                    if terminal == "failed" {
-                                        set reason = result.error
-                                    }
-                                    set terminals = append(terminals, ExTerminal(prefix.id, prefix.trail, row.input, terminal, reason))
+                                    set terminals = append(terminals, ExTerminal(prefix.id, prefix.trail, row.input, terminal))
                                 }
                             }
                             if (cursor.index < len(work.domains) or head + 1 < len(queue) + len(children)) and visits >= settings.budget {

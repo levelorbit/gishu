@@ -160,18 +160,3 @@ fn tr_run(unit: Unit, name: Text, outline: Bool, run: GsRun, json: Bool) -> Text
     }
     return tr_text(unit, file, view, points, fork)
 }
-
-fn tr_render(unit: Unit, name: Text, outline: Bool, path: Path, json: Bool) -> Text {
-    var scenario_name = ""
-    if len(path.frames) > 0 and path.frames[0].after > path.frames[0].start {
-        var i = 0
-        while i < len(unit.decls) {
-            d = unit.decls[i]
-            if d.tag == "scenario" and d.start <= path.frames[0].start and d.after >= path.frames[0].after {
-                set scenario_name = d.name
-            }
-            set i = i + 1
-        }
-    }
-    return tr_run(unit, name, outline, GsRun(scenario_name, [], [path]), json)
-}

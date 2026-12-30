@@ -217,7 +217,7 @@ fn gs_solution(unit: Unit, args: GsArgs, prove: Bool) -> GsOutput {
     if result.witness.tick >= 0 and gs_flag(args, "save-solution") {
         set save = gs_opt(args, "save-solution")
         goal = sol_json_record(unit, result)
-        trace = gs_event_trace(unit, result.settings, result.witness.inputs, goal, "null")
+        trace = gs_event_trace(unit, result.settings, result.witness.inputs, goal)
         verified = gs_replay_record(unit, trace)
         saved = gs_save(save, trace)
     }

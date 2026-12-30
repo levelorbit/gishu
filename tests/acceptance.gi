@@ -148,7 +148,7 @@ fn qa_events(bytecode: Bool) -> Text {
     opts = Options("", 1, -1, 100000, 0, 16, 8, "[{\"step\":\"reply\",\"builtin\":\"network\"}]", ["reply"], gs_unlimited())
     report = ex_run(unit, opts, true)
     recorded = report.histories[5].inputs
-    trace = gs_event_trace(unit, report.settings, recorded, "null", "null")
+    trace = gs_event_trace(unit, report.settings, recorded, "null")
     replay = gs_active(gs_replay_record(unit, trace))
     direct = ev_driver(unit, ev_init(unit, false).world, [Call("reply", [ev_text("timeout")])], true)
     absent = ex_run(unit, Options("", 1, -1, 100000, 0, 16, 8, "[]", ["reply"], gs_unlimited()), false)
@@ -164,7 +164,7 @@ fn qa_goals(bytecode: Bool) -> Text {
     var i = 0
     while i < len(strategies) {
         result = sol_run(unit, gs_defaults(), strategies[i], true)
-        trace = gs_event_trace(unit, result.settings, result.witness.inputs, sol_json_record(unit, result), "null")
+        trace = gs_event_trace(unit, result.settings, result.witness.inputs, sol_json_record(unit, result))
         replay = gs_active(gs_replay_record(unit, trace))
         proven = qa_check(result.status == "FOUND" and result.proven and result.optimal and result.witness.tick == 2 and qa_value(unit, replay.world, "n") == ev_int(4), "Shortest proof and replay " + strategies[i])
         set i = i + 1

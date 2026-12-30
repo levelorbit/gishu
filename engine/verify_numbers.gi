@@ -235,11 +235,6 @@ fn vr_pick(choices: List<ParamSpec>, total: Text, i: Int, n: Int) -> List<Int> {
     return tuple
 }
 
-fn vr_sample(choices: List<ParamSpec>, i: Int, n: Int) -> List<Int> {
-    total = vr_size(choices)
-    return vr_pick(choices, total, i, vr_to_int(vr_min(total, text(n))))
-}
-
 fn vr_group(n: Text) -> Text {
     var result = ""
     var i = 0

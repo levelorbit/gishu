@@ -424,10 +424,6 @@ fn ev_named(unit: Unit, world: World, term: Term, locals: List<Val>, owner: Text
     return ev_exec(unit, world, term, locals, owner, trace).result
 }
 
-fn ev_eval(unit: Unit, world: World, term: Term, locals: List<Val>, trace: Bool) -> EvResult {
-    return ev_named(unit, world, term, locals, "<scenario>", trace)
-}
-
 fn ev_inspect(unit: Unit, world: World, name: Text, trace: Bool) -> EvResult {
     if unit.file.source != world.origin {
         return EvResult(ev_none(), [], ev_mismatch())

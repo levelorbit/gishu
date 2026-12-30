@@ -169,13 +169,13 @@ fn gs_driver_run(unit: Unit, calls: List<Call>, trace: Bool) -> GsRun {
     return GsRun("", [], [ev_driver(unit, ready.world, calls, trace)])
 }
 
-fn gs_event_trace(unit: Unit, settings: ExSettings, inputs: List<ExInput>, goal: Text, reduction: Text) -> Text {
+fn gs_event_trace(unit: Unit, settings: ExSettings, inputs: List<ExInput>, goal: Text) -> Text {
     run = gs_driver_run(unit, gs_input_calls(inputs), false)
     frozen = ex_json_settings(unit, settings)
     if run.paths[0].start.tick < 0 {
         return gs_startup(unit, "{\"kind\":\"explore\",\"settings\":" + frozen + "}", run.paths[0].error)
     }
-    var search = "{\"settings\":" + frozen + ",\"inputs\":" + ex_json_inputs(inputs) + ",\"reduction\":" + reduction
+    var search = "{\"settings\":" + frozen + ",\"inputs\":" + ex_json_inputs(inputs) + ",\"reduction\":null"
     if goal != "null" and goal != "" {
         set search = search + ",\"goal\":" + goal
     }

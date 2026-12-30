@@ -6,7 +6,7 @@ fn cp_filename(folder: Text, name: Text) -> Text {
 }
 
 fn cp_save_record(folder: Text, label: Text, unit: Unit, report: Exploration, inputs: List<ExInput>) -> Text {
-    raw = gs_event_trace(unit, report.settings, inputs, "null", "null")
+    raw = gs_event_trace(unit, report.settings, inputs, "null")
     verified = gs_replay_record(unit, raw)
     saved = gs_save(cp_filename(folder, label), raw)
     return j_quote(label)

@@ -222,7 +222,7 @@ fn tu_measure_limited(unit: Unit, name: Text, inputs: List<Int>, max_cases: Int,
     size = os_executable_bytes()
     var stopped = gs_limit(budget, -1, 0)
     var check = tu_check_failed(stopped)
-    var workload = TuWorkload(name, inputs, 0, gs_no_issue())
+    var workload = TuWorkload(inputs, 0, gs_no_issue())
     if stopped == "" {
         set workload = tu_workload(interpreted, d, inputs)
         set check = tu_check_worker(interpreted, d, inputs, total, count, budget)

@@ -136,7 +136,3 @@ fn vr_render_file(unit: Unit, report: VrReport, filename: Text) -> Text {
     }
     return out + "\nHellfire 0.2  " + gs_id(unit.file.source)
 }
-
-fn vr_render(unit: Unit, report: VrReport) -> Text {
-    return vr_render_file(unit, report, "<input>")
-}

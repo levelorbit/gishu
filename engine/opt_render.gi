@@ -57,7 +57,7 @@ fn opt_describe(unit: Unit, run: OptRun) -> Text {
 
 fn opt_trace(unit: Unit, result: Solution, witness: SolWitness) -> Text {
     goal = sol_json_goal(unit, result, witness)
-    raw = gs_event_trace(unit, result.settings, witness.inputs, goal, "null")
+    raw = gs_event_trace(unit, result.settings, witness.inputs, goal)
     verified = gs_replay_record(unit, raw)
     return raw
 }

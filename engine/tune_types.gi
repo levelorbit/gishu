@@ -51,7 +51,6 @@ record TuObserved {
 }
 
 record TuWorkload {
-    name: Text,
     inputs: List<Int>,
     attempts: Int,
     failure: Issue

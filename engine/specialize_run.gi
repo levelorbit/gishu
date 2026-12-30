@@ -2,7 +2,7 @@ fn sp_untimed(scene: Decl, request: SpRequest, checked: Int, reason: Text, failu
     var rows: List<TuCandidate> = []
     var i = 0
     size = os_executable_bytes()
-    workload = TuWorkload(scene.name, request.inputs, 0, failure)
+    workload = TuWorkload(request.inputs, 0, failure)
     while i < 4 {
         set rows = append(rows, tu_candidate(i, size, workload, false, 0, tu_unmetered([], 0, 0, reason)))
         set i = i + 1
