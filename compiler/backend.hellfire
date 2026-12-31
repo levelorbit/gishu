@@ -1526,9 +1526,6 @@ fn ir_segments(file: File, parts: List<IrTerm>, term: IrTerm) -> List<IrTerm> {
 
 fn ir_concat(scope: IrContext, code: List<IrAction>, term: IrTerm, transform: Text) -> IrResult {
     parts = ir_segments(scope.program.file, [], term)
-    if len(parts) > 63 {
-        return ir_stop()
-    }
     if transform == "_gi_concat" and len(parts) == 2 and parts[0].kind == "Text" and parts[1].kind == "Text" {
         left = ir_owned(scope, code, parts[0])
         if left.slot < 0 {
@@ -1536,12 +1533,19 @@ fn ir_concat(scope: IrContext, code: List<IrAction>, term: IrTerm, transform: Te
         }
         return ir_suffix(scope, left.code, parts[1], left.slot)
     }
+    return ir_concat_parts(scope, code, parts, 0, transform)
+}
+
+fn ir_concat_parts(scope: IrContext, code: List<IrAction>, parts: List<IrTerm>, first: Int, transform: Text) -> IrResult {
+    if len(parts) - first > 63 {
+        return ir_stop()
+    }
     var ops = code
     var args = [-1]
     var owned = 0
     var decimal = 0
     var bit = 1
-    var i = 0
+    var i = first
     while i < len(parts) {
         part = parts[i]
         var value = ir_lower(scope, ops, part)
@@ -1737,6 +1741,67 @@ fn ir_suffix(scope: IrContext, code: List<IrAction>, suffix: IrTerm, builder: In
     return ir_call(part.code, "_gi_add_text", [builder, part.slot])
 }
 
+fn ir_growing_text(code: List<IrAction>, owner: Int) -> Bool {
+    var i = len(code)
+    while i > owner + 1 {
+        set i = i - 1
+        item = code[i]
+        if item.op == "loop" {
+            return true
+        }
+        if item.op == "set" and item.args[0] == owner {
+            prior = code[item.args[1]]
+            return prior.mark == "_gi_concat" or native_prefix_at(prior.mark, 0, "_gi_add_")
+        }
+        if item.op == "call" and (item.mark == "_gi_retain" or native_prefix_at(item.mark, 0, "_g_")) {
+            var j = 0
+            while j < len(item.args) {
+                if item.args[j] == owner {
+                    return false
+                }
+                set j = j + 1
+            }
+        }
+        if item.op == "label" or item.op == "back" {
+            set i = item.number
+        }
+    }
+    return owner >= 0 and code[owner].mark == "owned"
+}
+
+fn ir_append_segments(scope: IrContext, code: List<IrAction>, parts: List<IrTerm>, owner: Int) -> IrResult {
+    if len(parts) > 8 {
+        suffix = ir_concat_parts(scope, code, parts, 1, "_gi_concat")
+        if suffix.slot < 0 {
+            return ir_stop()
+        }
+        return ir_call(suffix.code, "_gi_add_text", [owner, suffix.slot])
+    }
+    var ops = code
+    var pending: List<Int> = []
+    var i = 1
+    while i < len(parts) {
+        part = ir_owned(scope, ops, parts[i])
+        if part.slot < 0 {
+            return ir_stop()
+        }
+        set pending = append(pending, part.slot)
+        set ops = part.code
+        set i = i + 1
+    }
+    var result = IrResult(ops, owner)
+    set i = 0
+    while i < len(pending) {
+        var helper = "_gi_add_text"
+        if parts[i + 1].kind == "Int" {
+            set helper = "_gi_add_int"
+        }
+        set result = ir_call(result.code, helper, [result.slot, pending[i]])
+        set i = i + 1
+    }
+    return result
+}
+
 fn ir_assign(scope: IrContext, code: List<IrAction>, term: IrTerm, owner: Int) -> IrResult {
     if ir_self(scope, term, owner) {
         return IrResult(code, owner)
@@ -1744,8 +1809,16 @@ fn ir_assign(scope: IrContext, code: List<IrAction>, term: IrTerm, owner: Int) -
     if term.op == "builtin" and list_type(term.kind) and ir_self(scope, term.args[0], owner) {
         return ir_edit_list(scope, code, term, owner)
     }
-    if term.op == "+" and ir_self(scope, term.args[0], owner) {
-        return ir_suffix(scope, code, term.args[1], owner)
+    if term.op == "+" and term.kind == "Text" {
+        if (term.args[0].op == "+" or term.args[1].op == "+") and ir_growing_text(code, owner) {
+            parts = ir_segments(scope.program.file, [], term)
+            if ir_self(scope, parts[0], owner) {
+                return ir_append_segments(scope, code, parts, owner)
+            }
+        }
+        if ir_self(scope, term.args[0], owner) {
+            return ir_suffix(scope, code, term.args[1], owner)
+        }
     }
     if term.op == "record" {
         layout = scope.program.definitions[native_lookup(scope.program, term.kind)]

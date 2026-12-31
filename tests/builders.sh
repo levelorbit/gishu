@@ -67,7 +67,66 @@ fn faults(n: Int, d: Int) -> Int {
     return rows[0]
 }
 
+fn fragments(n: Int, part: Text) -> Int {
+    var out = ""
+    var i = 0
+    while i < n {
+        set out = out + ":" + part + text(i)
+        set i = i + 1
+    }
+    return byte_count(out)
+}
+fn relay_fragment(value: Text, n: Int) -> Text {
+    if n < 0 { return "" }
+    return value
+}
+fn sampled_fragments(n: Int) -> Int {
+    var out = "log"
+    set out = out + ":" + text(n)
+    var total = 0
+    var i = 0
+    while i < n {
+        saved_prefix = out
+        set out = out + " " + text(i)
+        set total = total + byte_count(saved_prefix)
+        relayed = relay_fragment(out, i)
+        set out = out + ":" + text(i)
+        set total = total + byte_count(relayed)
+        set out = "log"
+        set out = out + "," + text(i)
+        set i = i + 1
+    }
+    return total + byte_count(out)
+}
+fn borrowed_fragment(parts: List<Text>, n: Int) -> Text {
+    if n > 0 { return parts[0] }
+    return parts[1]
+}
+fn grouped_fragments(n: Int) -> Text {
+    var out = text(n)
+    parts = [out, "猫"]
+    while byte_count(out) == 1 {
+        set out = out + (":" + borrowed_fragment(parts, n) + text(byte_count(out))) + out
+    }
+    return parts[0] + "/" + out
+}
+fn fragment_faults(n: Int) -> Text {
+    var out = "log"
+    while byte_count(out) == 3 {
+        set out = out + text(1 / n) + text(9223372036854775807 + (n + 1))
+    }
+    return out
+}
+
 GI
+# Exercise the last decimal mask bit and the fallback for even longer suffixes.
+for width in 8 63 64; do
+    awk -v width="$width" 'BEGIN {
+        printf "fn chain_%d(n: Int) -> Text { var out = text(n) while byte_count(out) == 1 { set out = out + out", width
+        for (i = 1; i < width; ++i) printf " + text(n + %d)", i
+        print " } return out }"
+    }' >>"$builders/edits.hellfire"
+done
 ./hellfire emit "$builders/edits.hellfire" --library --entry accumulate >"$builders/loop.s"
 for op in append put reserve; do
     grep -q "^bl _gi_$op$" "$builders/loop.s" || failed "Missing direct list $op"
@@ -83,6 +142,22 @@ reject DivideByZero ./hellfire call "$builders/edits.hellfire" ordered 0 0
 equal 8 ./hellfire call "$builders/edits.hellfire" faults -2 1
 reject DivideByZero ./hellfire call "$builders/edits.hellfire" faults -2 0
 reject Overflow ./hellfire call "$builders/edits.hellfire" faults 9223372036854775807 0
+./hellfire emit "$builders/edits.hellfire" --library --entry fragments >"$builders/fragments.s"
+grep -q '^bl _gi_add_text$' "$builders/fragments.s" || failed "Lost the owned text builder in a chain"
+if grep -q '^bl _gi_concat$' "$builders/fragments.s"; then failed "Rebuilt the full prefix during append"; fi
+grep -q '^bl _gi_add_int$' "$builders/fragments.s" || failed "Allocated a decimal suffix"
+./hellfire emit "$builders/edits.hellfire" --library --entry sampled_fragments >"$builders/sampled.s"
+if grep -q '^bl _gi_add_text$' "$builders/sampled.s"; then failed "Grew a fresh or snapshotted prefix"; fi
+equal 29 ./hellfire call "$builders/edits.hellfire" sampled_fragments 2
+equal 31658 ./hellfire call "$builders/edits.hellfire" fragments 4096 猫
+equal '7/7:717' ./hellfire call "$builders/edits.hellfire" grouped_fragments 7
+equal '0/0:猫10' ./hellfire call "$builders/edits.hellfire" grouped_fragments 0
+for width in 8 63 64; do
+    expected=$(awk -v width="$width" 'BEGIN { printf "00"; for (i = 1; i < width; ++i) printf "%d", i }')
+    equal "$expected" ./hellfire call "$builders/edits.hellfire" "chain_$width" 0
+done
+reject DivideByZero ./hellfire call "$builders/edits.hellfire" fragment_faults 0
+reject Overflow ./hellfire call "$builders/edits.hellfire" fragment_faults 1
 cat >>"$builders/edits.hellfire" <<'GI'
 host fn mint(n: Int) -> Text
 fn optional(rows: List<Text>, item: Text, enabled: Bool) -> List<Text> {
@@ -101,6 +176,14 @@ fn snapshot(n: Int) -> Int {
     set rows = store(rows, 0, keep(rows))
     return rows[0]
 }
+fn text_snapshot(n: Int) -> Bool {
+    var out = text(n)
+    old = out
+    while byte_count(out) == 1 {
+        set out = out + text(keep([byte_count(out)])) + text(keep([byte_count(out) + 1])) + out
+    }
+    return old == "7" and out == "741427"
+}
 GI
 ./hellfire build "$builders/edits.hellfire" --library -o "$builders/edits.o" >/dev/null
 cat >"$builders/keep.c" <<'C'
@@ -108,6 +191,7 @@ cat >"$builders/keep.c" <<'C'
 #include <stdint.h>
 typedef int64_t *List;
 extern int64_t g_snapshot(int64_t);
+extern int64_t g_text_snapshot(int64_t);
 extern List g_numbered(int64_t);
 extern List g_store(List, int64_t, int64_t);
 extern void gi_drop(List);
@@ -144,6 +228,11 @@ int main(void) {
     List updated = g_store(saved[1], 0, 99);
     assert(updated[4] == 99 && saved[1][0] == 1 && saved[1][4] == 7);
     gi_drop(updated);
+    gi_drop(saved[1]);
+    calls = 0;
+    assert(g_text_snapshot(7) && calls == 2);
+    assert(saved[0][4] == 1 && saved[1][4] == 2);
+    gi_drop(saved[0]);
     gi_drop(saved[1]);
 }
 C

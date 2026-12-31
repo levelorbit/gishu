@@ -25,7 +25,7 @@ import zipfile
 # The frozen compiler and its assembly use 1358cd2 sources in bytewise filename order.
 COMPILER = "d6c42e1c0d41c6b37ee9a0bbd1974afd12c018707b9258307909110a156f7819"
 ASSEMBLY = "308c29f3288061d7f94d6efe045cceea5114325242c124d239536a0ed817d569"
-CANDIDATE_ASSEMBLY = "40b5cde33aad22ce0f194b615ae6fcdd093858e2eb0d6cd6161ed6f9b37dedde"
+CANDIDATE_ASSEMBLY = "45465ab2c0b34f86d8b593cef4077c7159b31fadec82ec4aaf11090dc078aea2"
 EXE = ".exe" if os.name == "nt" else ""
 LINUX_METER = None
 
