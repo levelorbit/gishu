@@ -114,27 +114,37 @@ fn x64_multiple(item: X64Op, layout: X64Layout, left: Int) -> List<Int> {
     return link_append(data, [15, 144 + cc, 192, 15, 182, 192])
 }
 
+fn x64_unit_step(item: X64Op) -> Int {
+    if item.dst < 0 or item.op != "+" and item.op != "-" {
+        return 0
+    }
+    var index = item.args[0]
+    var amount = item.args[1]
+    if item.op == "+" and index.slot == -1 {
+        set index = item.args[1]
+        set amount = item.args[0]
+    }
+    if index.slot != item.dst or amount.slot != -1 or amount.number != 1 and amount.number != -1 {
+        return 0
+    }
+    if item.op == "+" {
+        return amount.number
+    }
+    return -amount.number
+}
+
 fn x64_induction(test: X64Op, body: List<X64Op>) -> Bool {
     last = len(body) - 1
     update_op = body[last]
-    if update_op.dst < 0 or update_op.op != "+" and update_op.op != "-" {
+    delta = x64_unit_step(update_op)
+    if delta == 0 {
         return false
     }
-    var index = update_op.args[0]
-    var amount = update_op.args[1]
-    if update_op.op == "+" and index.slot == -1 {
-        set index = update_op.args[1]
-        set amount = update_op.args[0]
-    }
-    if index.slot != update_op.dst or amount.slot != -1 or amount.number != 1 and amount.number != -1 {
-        return false
-    }
-    up = (update_op.op == "+") == (amount.number == 1)
     if test.op != "<" and test.op != ">" {
         return false
     }
     var side = 0
-    if up != (test.op == "<") {
+    if (delta > 0) != (test.op == "<") {
         set side = 1
     }
     if test.args[side].slot != update_op.dst {
@@ -177,7 +187,7 @@ fn x64_affine(scope: X64Scope, lines: List<IrStatement>, at: Int, code: List<X64
         return code
     }
     advance = code[last - 1]
-    if advance.name != "safe" or advance.op != "+" or advance.args[1].slot != -1 or advance.args[1].number != 1 or advance.dst != x64_local(scope, start.target) {
+    if advance.name != "safe" or x64_unit_step(advance) != 1 or advance.dst != x64_local(scope, start.target) {
         return code
     }
     if not (code[0].name == "<" and code[0].args[0].slot == advance.dst or code[0].name == ">" and code[0].args[1].slot == advance.dst) {
@@ -222,7 +232,7 @@ fn x64_periodic_branch(scope: X64Scope, lines: List<IrStatement>, at: Int, code:
     }
     test = code[0].args
     increment = code[last - 1]
-    if increment.name != "safe" or increment.op != "+" or increment.args[1].slot != -1 or increment.args[1].number != 1 or increment.dst != test[0].slot or increment.dst != x64_local(scope, start.target) {
+    if increment.name != "safe" or x64_unit_step(increment) != 1 or increment.dst != test[0].slot or increment.dst != x64_local(scope, start.target) {
         return code
     }
     var gate = 1
@@ -285,4 +295,88 @@ fn x64_periodic_branch(scope: X64Scope, lines: List<IrStatement>, at: Int, code:
         set i = i + 1
     }
     return result
+}
+
+fn x64_reset_bound(item: X64Op, upper: Bool) -> Bool {
+    if item.op != "copy" or item.args[0].slot != -1 {
+        return false
+    }
+    value = item.args[0].number
+    if upper {
+        return value <= 0
+    }
+    return value >= 0
+}
+
+fn x64_initial_bound(code: List<X64Op>, incoming: List<Int>, at: Int, slot: Int, upper: Bool) -> Bool {
+    var i = at
+    while i > 0 and incoming[i] == 0 and at - i < 64 {
+        set i = i - 1
+        item = code[i]
+        if item.dst == slot {
+            return x64_reset_bound(item, upper)
+        }
+        if x64_is_branch(item.op) {
+            return false
+        }
+    }
+    return false
+}
+
+fn x64_other_writes_bounded(code: List<X64Op>, start: Int, end: Int, at: Int, upper: Bool) -> Bool {
+    value = code[at]
+    var opposite = "+"
+    if upper {
+        set opposite = "-"
+    }
+    var i = start
+    while i < end {
+        item = code[i]
+        if item.dst == value.dst and i != at and not x64_reset_bound(item, upper) {
+            if item.op != opposite or item.args[0].slot != item.dst or item.name == "wrap" {
+                return false
+            }
+            amount = item.args[1]
+            if amount.slot != code[start - 1].args[0].slot and (amount.slot != -1 or amount.number < 0) {
+                return false
+            }
+        }
+        set i = i + 1
+    }
+    return true
+}
+
+fn x64_counters(ops: List<X64Op>, incoming: List<Int>, guard: Int) -> List<X64Op> {
+    var code = ops
+    index = code[guard].args[0].slot
+    start = guard + 1
+    end = start + code[guard].extra
+    if code[start].op != "jump" or code[start + 1].name != "wrap" {
+        back = code[end - 1]
+        advance = code[end - 2]
+        if back.op != "branch" or end + back.extra != start or back.name != ">=" or back.args[0].slot != index or advance.name != "safe" or advance.dst != index or x64_unit_step(advance) != 1 {
+            return code
+        }
+        var i = start
+        while i < end - 2 {
+            item = code[i]
+            if item.dst == index or x64_is_branch(item.op) and (item.extra < 0 or i + 1 + item.extra >= end - 1) {
+                return code
+            }
+            set i = i + 1
+        }
+    }
+    if index < 0 or not x64_initial_bound(code, incoming, guard, index, false) {
+        return code
+    }
+    var i = start
+    while i < end {
+        item = code[i]
+        delta = x64_unit_step(item)
+        if item.name == "" and delta != 0 and x64_initial_bound(code, incoming, guard, item.dst, delta > 0) and x64_other_writes_bounded(code, start, end, i, delta > 0) {
+            set code = put(code, i, X64Op(item.op, item.dst, item.args, item.extra, "safe"))
+        }
+        set i = i + 1
+    }
+    return code
 }

@@ -180,6 +180,39 @@ fn dividends(n: Int, b: Int, c: Int) -> Int {
     return n / 7 + b * 3 + n % 17 - c
 }
 
+fn balance(n: Int) -> Int {
+    var value = 0
+    var i = 0
+    while i < n {
+        if i % 7 == 0 { set value = value + 1 }
+        else { set value = value - 1 }
+        set i = 1 + i
+    }
+    return value
+}
+
+fn skipped(n: Int) -> Int {
+    var count = 0
+    var i = 0
+    while i < n {
+        set count = count + 1
+        if count % 2 == 0 { set i = i + 1 }
+    }
+    return count
+}
+
+fn reset(limit: Int, seed: Int) -> Int {
+    var value = 0
+    var i = 9223372036854775805
+    while i < limit {
+        if i % 5 == 0 { set value = seed }
+        else if seed >= 0 { set value = value + 1 }
+        else { set value = value - 1 }
+        set i = i + 1
+    }
+    return value
+}
+
 fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 0 { return forward(n, limit) }
     if mode == 1 { return backward(n, limit) }
@@ -210,6 +243,9 @@ fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 24 { return n - -1 }
     if mode == 25 { return n + -1 }
     if mode == 26 { return dividends(n, limit, n - limit) }
+    if mode == 27 { return balance(n) }
+    if mode == 28 { return skipped(n) }
+    if mode == 29 { return reset(n, limit) }
     a = 0 == n % 12
     b = n % 3 != 0
     if a { return 1 }
@@ -220,10 +256,10 @@ GI
 
 for target in linux-x64 windows-x64; do
     # Keep guards for modified or inclusive counters, and copy when a list may be shared.
-    for entry in forward backward rewritten inclusive local_list local_range local_fill snapshot escaped strings; do
+    for entry in forward backward balance skipped reset rewritten inclusive local_list local_range local_fill snapshot escaped strings; do
         case "$entry" in
-            forward|backward) symbol=gi_overflow; expected=no ;;
-            rewritten|inclusive) symbol=gi_overflow; expected=yes ;;
+            forward|backward|balance) symbol=gi_overflow; expected=no ;;
+            rewritten|inclusive|skipped|reset) symbol=gi_overflow; expected=yes ;;
             snapshot|escaped|strings) symbol=gi_put; expected=yes ;;
             *) symbol=gi_put; expected=no ;;
         esac
@@ -308,6 +344,13 @@ reject Overflow 25 "$min" 0
 # Win64 passes b in RDX and System V passes c in RDX. Both must survive division.
 check 116 26 -97 11
 check -39 26 101 8
+# A count starts at zero and moves by at most one in each direction per iteration.
+# Skipping the induction step or resetting to an unknown value invalidates the bound.
+check -4 27 8 0
+check 6 28 3 0
+check 6 29 "$max" 5
+reject Overflow 29 "$max" "$max"
+reject Overflow 29 "$max" "$min"
 reject Bounds 14 8 -1
 reject Bounds 14 8 3
 reject Bounds 15 0 0
