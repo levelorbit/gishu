@@ -1,0 +1,80 @@
+fn qa_bundle_blocks() -> Bool {
+    var bytes: List<Int> = []
+    if bundle_lz4_decode(bundle_lz4_encode(bytes)) != bytes {
+        fail("BundleTest  Empty block changed.")
+    }
+    while len(bytes) < 70000 {
+        set bytes = append(bytes, len(bytes) % 256)
+    }
+    compressed = bundle_compressed("binary", bytes)
+    plain = bundle_compressed("small", [255, 0, 1])
+    if compressed.name != "binary.lz4" or plain.name != "small" {
+        fail("BundleTest  Pack a resource only when its stored form is smaller.")
+    }
+    packed = bundle_pack([plain, compressed])
+    if bundle_bytes(packed, "binary") != bytes or bundle_bytes(packed, "small") != plain.bytes {
+        fail("BundleTest  Lost binary bytes across the LZ4 history window.")
+    }
+    sample = [25, 0, 0, 0, 31, 65, 1, 0, 0, 80, 66, 67, 68, 69, 70]
+    if bundle_lz4_text(sample) != "AAAAAAAAAAAAAAAAAAAABCDEF" {
+        fail("BundleTest  Overlapping LZ4 match with extended length.")
+    }
+    return true
+}
+
+fn qa_bundle_sources() -> Bool {
+    args = arm_operands(ArmLine("add\tx0 , x1,\t#3  ", 1))
+    if args != ["add", "x0", "x1", "#3"] {
+        fail("BundleTest  Preserve ARM64 operand boundaries.")
+    }
+    macros = ".macro longer\n.asciz \"a // b\" // comment\n.endm\n.macro a\nlonger\n.endm\na"
+    rows = arm_runtime_rows(macros)
+    if len(rows) != 1 or rows[0].line.source != ".asciz \"a // b\"" {
+        fail("BundleTest  Preserve short macro calls and quoted ARM64 comments.")
+    }
+    source = "\t.section\t.text\r\n\tje\t.Ldone \r\n\tje\t.Ldone\n.Ldone:\n\tretq"
+    if att_runtime(source, false).code != [116, 2, 116, 0, 195] {
+        fail("BundleTest  Expected distinct displacements for repeated x64 branches.")
+    }
+    program = "record lower { id: Int } record local { id: Int } record Box { items: List<lower> } "
+    roots = "fn gs_launch(x: Box) -> Int { return len(x.items) } fn gs_cli_error() -> Int { return 1 }"
+    model = model_source_text(analyze(scan(program + roots)))
+    if gs_find(model, "record lower") < 0 or gs_find(model, "record local") >= 0 {
+        fail("BundleTest  Preserve transitive model records with shared initials.")
+    }
+    return true
+}
+
+fn gs_bundle_tests() -> Text {
+    checked = qa_bundle_blocks()
+    assembled = qa_bundle_sources()
+    legacy = analyze(scan("fn main() -> Int { return 1 }"))
+    decoder = "fn bundle_arm_decode() -> Int { return 1 }"
+    complete = analyze(scan(decoder + " fn bundle_lz4_decode() -> Int { return 0 }"))
+    if rebuild_packed(legacy) or rebuild_packed(analyze(scan(decoder))) or not rebuild_packed(complete) {
+        fail("BundleTest  Select resources the rebuilt compiler can read.")
+    }
+    source = bundle_pack(bundle_arm_files("", false))
+    packed = bundle_pack(bundle_arm_files("", true))
+    if len(packed.bytes) >= len(source.bytes) or bundle_find(packed, "host.s") >= 0 {
+        fail("BundleTest  Expected compact preassembled ARM64 runtime units.")
+    }
+    modes = ["", "timed", "counted"]
+    variants = ["", "chunks64", "chunks512"]
+    var i = 0
+    while i < len(variants) {
+        var j = 0
+        while j < len(modes) {
+            expected = standalone_arm_runtime(source, false, variants[i], modes[j])
+            if standalone_arm_runtime(packed, false, variants[i], modes[j]) != expected {
+                fail("BundleTest  Changed ARM64 runtime " + variants[i] + " " + modes[j])
+            }
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    if standalone_arm_runtime(packed, true, "", "") != standalone_arm_runtime(source, true, "", "") {
+        fail("BundleTest  Changed the simulation or compiler runtime.")
+    }
+    return "PASS  Binary resources and all ARM64 runtime configurations"
+}

@@ -1,28 +1,32 @@
-fn model_lz4_hash(data: Text, at: Int) -> Int {
-    pair = byte_at(data, at) * 131 + byte_at(data, at + 1)
-    return ((pair * 131 + byte_at(data, at + 2)) * 131 + byte_at(data, at + 3)) % 65521
+fn bundle_lz4_hash(data: List<Int>, at: Int, buckets: Int) -> Int {
+    pair = data[at] * 131 + data[at + 1]
+    return ((pair * 131 + data[at + 2]) * 131 + data[at + 3]) % buckets
 }
 
-fn model_lz4_encode(data: Text) -> List<Int> {
-    size = byte_count(data)
+fn bundle_lz4_encode(data: List<Int>) -> List<Int> {
+    size = len(data)
     if size > 4294967295 {
-        fail("InvalidBundle  Model source exceeds the block size limit.")
+        fail("InvalidBundle  Resource exceeds the block size limit.")
     }
     var out = link_u32([], size)
-    var heads = check_fill(65521, -1)
-    var prior = check_fill(65536, -1)
+    buckets = ir_min(65521, size * 2 + 1)
+    var heads = check_fill(buckets, -1)
+    var prior = check_fill(ir_min(65536, size), -1)
     var start = 0
     var i = 0
     while i <= size {
         var count = 0
         var distance = 0
         if i + 12 <= size {
-            var j = heads[model_lz4_hash(data, i)]
+            slot = bundle_lz4_hash(data, i, buckets)
+            var j = heads[slot]
+            set prior = put(prior, i % 65536, j)
+            set heads = put(heads, slot, i)
             var attempts = 0
-            while j >= 0 and i - j <= 65535 and attempts < 16 {
-                if byte_at(data, j + count) == byte_at(data, i + count) {
+            while j >= 0 and i - j <= 65535 and attempts < 8 {
+                if data[j + count] == data[i + count] {
                     var n = 0
-                    while i + n < size - 5 and byte_at(data, i + n) == byte_at(data, j + n) {
+                    while i + n < size - 5 and data[i + n] == data[j + n] {
                         set n = n + 1
                     }
                     if n > count and n >= 4 {
@@ -43,7 +47,7 @@ fn model_lz4_encode(data: Text) -> List<Int> {
                 set remaining = remaining - 255
             }
             while start < i {
-                set out = append(out, byte_at(data, start))
+                set out = append(out, data[start])
                 set start = start + 1
             }
             if i == size {
@@ -56,78 +60,85 @@ fn model_lz4_encode(data: Text) -> List<Int> {
                 set out = append(out, ir_min(remaining, 255))
                 set remaining = remaining - 255
             }
-            set start = i + count
-        }
-        after = i + ir_max(1, count)
-        while i < after {
-            if i + 12 <= size {
-                slot = model_lz4_hash(data, i)
-                set prior = put(prior, i % 65536, heads[slot])
-                set heads = put(heads, slot, i)
-            }
+            set i = i + count
+            set start = i
+        } else {
             set i = i + 1
         }
     }
     return out
 }
 
-record ModelLz4Length {
+record BundleLz4Length {
     count: Int,
     after: Int
 }
 
-fn model_lz4_length(data: List<Int>, start: Int, nibble: Int) -> ModelLz4Length {
-    var count = nibble
+fn bundle_lz4_length(data: List<Int>, start: Int) -> BundleLz4Length {
+    var count = 15
     var i = start
-    if nibble == 15 {
-        var extension = 255
-        while extension == 255 {
-            if i >= len(data) {
-                fail("InvalidBundle  Truncated model block length.")
-            }
-            set extension = data[i]
-            set count = count + extension
-            set i = i + 1
+    var extension = 255
+    while extension == 255 {
+        if i >= len(data) {
+            fail("InvalidBundle  Truncated LZ4 block length.")
         }
+        set extension = data[i]
+        set count = count + extension
+        set i = i + 1
     }
-    return ModelLz4Length(count, i)
+    return BundleLz4Length(count, i)
 }
 
-fn model_lz4_decode(data: List<Int>) -> Text {
+fn bundle_lz4_decode(data: List<Int>) -> List<Int> {
     if len(data) < 5 {
-        fail("InvalidBundle  Missing model block.")
+        fail("InvalidBundle  Missing LZ4 block.")
     }
     size = link_read32(data, 0)
     var out: List<Int> = []
     var i = 4
     while i < len(data) {
         token = data[i]
-        literals = model_lz4_length(data, i + 1, token / 16)
-        set i = literals.after
-        end = i + literals.count
-        if end > len(data) or len(out) + literals.count > size {
-            fail("InvalidBundle  Truncated model literals.")
+        set i = i + 1
+        var literals = token / 16
+        if literals == 15 {
+            length = bundle_lz4_length(data, i)
+            set literals = length.count
+            set i = length.after
+        }
+        end = i + literals
+        if end > len(data) or len(out) + literals > size {
+            fail("InvalidBundle  Truncated LZ4 literals.")
         }
         while i < end {
             set out = append(out, data[i])
             set i = i + 1
         }
         if i == len(data) and len(out) == size {
-            return os_utf8(out, 0, size)
+            return out
         }
         if i + 2 > len(data) {
-            fail("InvalidBundle  Truncated model match.")
+            fail("InvalidBundle  Truncated LZ4 match.")
         }
         distance = link_read16(data, i)
-        length = model_lz4_length(data, i + 2, token % 16)
-        set i = length.after
-        after = len(out) + 4 + length.count
+        set i = i + 2
+        var count = token % 16
+        if count == 15 {
+            length = bundle_lz4_length(data, i)
+            set count = length.count
+            set i = length.after
+        }
+        after = len(out) + 4 + count
         if distance == 0 or distance > len(out) or after > size {
-            fail("InvalidBundle  Invalid model match.")
+            fail("InvalidBundle  Invalid LZ4 match.")
         }
         while len(out) < after {
             set out = append(out, out[len(out) - distance])
         }
     }
-    fail("InvalidBundle  Incomplete model block.")
+    fail("InvalidBundle  Incomplete LZ4 block.")
+}
+
+fn bundle_lz4_text(data: List<Int>) -> Text {
+    out = bundle_lz4_decode(data)
+    return os_utf8(out, 0, len(out))
 }

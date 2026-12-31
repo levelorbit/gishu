@@ -1,0 +1,163 @@
+fn bundle_arm_kinds() -> List<Text> {
+    return ["call26", "page21", "pageoff12", "gotpage21", "gotpageoff12"]
+}
+
+fn bundle_arm_encode(unit: LinkUnit) -> List<Int> {
+    if len(unit.data) != 0 {
+        fail("InvalidObject  Unexpected writable ARM64 runtime data.")
+    }
+    if len(unit.code) > 2147483647 or len(unit.rodata) > 2147483647 or unit.bss < 0 or unit.bss > 2147483647 {
+        fail("ObjectTooLarge  Section sizes must fit in 31 bits.")
+    }
+    var out = link_u32([], len(unit.code))
+    set out = link_u32(out, len(unit.rodata))
+    set out = link_u32(out, unit.bss)
+    set out = link_u32(out, len(unit.symbols))
+    set out = link_u32(out, len(unit.fixups))
+    set out = link_append(out, unit.code)
+    set out = link_append(out, unit.rodata)
+    var i = 0
+    while i < len(unit.symbols) {
+        sym = unit.symbols[i]
+        var tag = sym.section * 2
+        if sym.public {
+            set tag = tag + 1
+        }
+        set out = append(out, tag)
+        set out = link_u32(out, sym.offset)
+        set out = link_u32(out, byte_count(sym.name))
+        set out = link_text(out, sym.name)
+        set i = i + 1
+    }
+    index = link_index(unit.symbols)
+    kinds = bundle_arm_kinds()
+    set i = 0
+    while i < len(unit.fixups) {
+        fix = unit.fixups[i]
+        slot = link_lookup(index, fix.name)
+        var k = 0
+        while k < len(kinds) and kinds[k] != fix.kind {
+            set k = k + 1
+        }
+        if k == len(kinds) or fix.section != 1 or fix.addend != 0 or slot < 0 {
+            fail("InvalidObject  Unsupported ARM64 runtime relocation.")
+        }
+        set out = append(link_u32(link_u32(out, fix.offset), slot), k)
+        set i = i + 1
+    }
+    return out
+}
+
+fn bundle_arm_decode(bytes: List<Int>) -> LinkUnit {
+    if len(bytes) < 20 {
+        fail("InvalidBundle  Missing ARM64 runtime header.")
+    }
+    code = link_read32(bytes, 0)
+    constants = link_read32(bytes, 4)
+    bss = link_read32(bytes, 8)
+    count = link_read32(bytes, 12)
+    relocations = link_read32(bytes, 16)
+    var i = 20 + code + constants
+    end = len(bytes) - relocations * 9
+    if i + count * 9 > end or code % 4 != 0 or bss > 2147483647 {
+        fail("InvalidBundle  Invalid ARM64 runtime sections.")
+    }
+    sizes = [0, code, constants, 0, bss]
+    var symbols: List<LinkSymbol> = []
+    while len(symbols) < count {
+        if i + 9 > end {
+            fail("InvalidBundle  Truncated ARM64 runtime symbol.")
+        }
+        section = bytes[i] / 2
+        offset = link_read32(bytes, i + 1)
+        n = link_read32(bytes, i + 5)
+        if section > 4 or offset > sizes[section] or n == 0 or i + 9 + n > end {
+            fail("InvalidBundle  Invalid ARM64 runtime symbol.")
+        }
+        set symbols = append(symbols, LinkSymbol(os_utf8(bytes, i + 9, n), section, offset, bytes[i] % 2 == 1))
+        set i = i + 9 + n
+    }
+    if i != end {
+        fail("InvalidBundle  Invalid ARM64 runtime relocation table.")
+    }
+    kinds = bundle_arm_kinds()
+    var fixes: List<LinkFix> = []
+    while i < len(bytes) {
+        offset = link_read32(bytes, i)
+        slot = link_read32(bytes, i + 4)
+        k = bytes[i + 8]
+        if offset + 4 > code or offset % 4 != 0 or slot >= count or k >= len(kinds) {
+            fail("InvalidBundle  Invalid ARM64 runtime relocation.")
+        }
+        set fixes = append(fixes, LinkFix(1, offset, kinds[k], symbols[slot].name, 0))
+        set i = i + 9
+    }
+    return LinkUnit(bundle_slice(bytes, 20, code), bundle_slice(bytes, 20 + code, constants), [], bss, symbols, fixes)
+}
+
+fn bundle_arm_name(name: Text, pooled: Bool) -> Text {
+    if pooled {
+        return name + ".pooled"
+    }
+    return name + ".unit"
+}
+
+fn bundle_arm_unit(bundle: Bundle, name: Text, pooled: Bool, variant: Text) -> LinkUnit {
+    cache = bundle_arm_name(name, pooled)
+    if variant != "chunks64" and variant != "chunks512" and bundle_find(bundle, cache) >= 0 {
+        return bundle_arm_decode(bundle_bytes(bundle, cache))
+    }
+    var source = bundle_text(bundle, name)
+    if name == "values.s" {
+        set source = source + "\n" + bundle_text(bundle, "filter.s")
+    }
+    return bundle_arm_assemble(name, source, pooled, variant)
+}
+
+fn bundle_arm_assemble(name: Text, body: Text, pooled: Bool, variant: Text) -> LinkUnit {
+    var source = body
+    if name == "values.s" {
+        if variant == "chunks64" {
+            set source = ".set Lchunk_bits, 6\n" + source
+        } else if variant == "chunks512" {
+            set source = ".set Lchunk_bits, 9\n" + source
+        }
+        if pooled {
+            set source = ".set GS_ARENA, 1\n" + source
+        }
+    } else if pooled {
+        set source = ".set GS_ENGINE, 1\n" + source
+    }
+    return arm_runtime(source, name)
+}
+
+fn bundle_arm_files(root: Text, packed: Bool) -> List<BundleFile> {
+    names = ["host.s", "values.s", "service.s", "engine.s", "arena.s", "measure.s", "trial.s", "darwin.s", "clock.s", "account.s"]
+    var out: List<BundleFile> = []
+    var i = 0
+    while i < len(names) {
+        name = names[i]
+        var source = os_read(root + "runtime/" + name)
+        if packed {
+            if name == "values.s" {
+                filter = os_read(root + "runtime/filter.s")
+                set out = append(out, bundle_compressed(name, link_text([], source)))
+                set out = append(out, bundle_compressed("filter.s", link_text([], filter)))
+                set source = source + "\n" + filter
+            }
+            unit = bundle_arm_assemble(name, source, false, "")
+            set out = append(out, bundle_compressed(bundle_arm_name(name, false), bundle_arm_encode(unit)))
+            if name == "values.s" or name == "host.s" {
+                pooled = bundle_arm_assemble(name, source, true, "")
+                set out = append(out, bundle_compressed(bundle_arm_name(name, true), bundle_arm_encode(pooled)))
+            }
+        } else {
+            set out = append(out, BundleFile(name, link_text([], source)))
+            if name == "values.s" {
+                set out = append(out, BundleFile("filter.s", link_text([], os_read(root + "runtime/filter.s"))))
+            }
+        }
+        set i = i + 1
+    }
+    return out
+}

@@ -332,7 +332,7 @@ fn att_instruction(op: Text, args: Text) -> AttInstruction {
     if op == "rex64" and gs_starts(args, "jmpq *") {
         return att_rm([255], true, att_digit(4), att_arg(att_after(args, 6)), [])
     }
-    first = gs_find(args, ", ")
+    first = text_find(args, ", ")
     if first < 0 {
         return att_single(op, att_arg(args))
     }
@@ -341,7 +341,7 @@ fn att_instruction(op: Text, args: Text) -> AttInstruction {
         return att_rm([243, 15, 188], j_char(args, 3) == 113, att_arg(tail), att_arg(slice(args, 5, first)), [])
     }
     src = att_arg(slice(args, 0, first))
-    second = gs_find(tail, ", ")
+    second = text_find(tail, ", ")
     if second >= 0 {
         if src.kind != "imm" {
             fail("UnsupportedInstruction  Expected immediate operand in " + op)

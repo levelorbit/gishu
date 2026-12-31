@@ -39,7 +39,7 @@ fn att_row(line: Text) -> AttRow {
     }
     at = native_character(line, 0, 9)
     op = slice(line, 0, at)
-    args = gs_trim(att_after(line, at))
+    args = att_after(line, j_ws(line, at))
     if j_char(op, 0) == 46 {
         return AttRow(op, args, att_bytes([]))
     }
@@ -305,7 +305,15 @@ fn att_data(rows: List<AttRow>, section: Int) -> LinkUnit {
 }
 
 fn att_runtime(source: Text, windows: Bool) -> LinkUnit {
-    lines = gs_split(source, 10)
+    var lines: List<Text> = []
+    var offset = 0
+    var end = text_find_from(source, "\n", offset)
+    while end >= 0 {
+        set lines = append(lines, gs_trim(slice(source, offset, end)))
+        set offset = end + 1
+        set end = text_find_from(source, "\n", offset)
+    }
+    set lines = append(lines, gs_trim(slice(source, offset, byte_count(source))))
     var symbols: List<LinkSymbol> = []
     var fixes: List<LinkFix> = []
     var code: List<Int> = []
@@ -313,7 +321,7 @@ fn att_runtime(source: Text, windows: Bool) -> LinkUnit {
     var bss = 0
     var i = 0
     while i < len(lines) {
-        header = gs_trim(lines[i])
+        header = lines[i]
         if header == "" {
             set i = i + 1
         } else {
@@ -324,8 +332,8 @@ fn att_runtime(source: Text, windows: Bool) -> LinkUnit {
             }
             set i = i + 1
             var rows: List<AttRow> = []
-            while i < len(lines) and not gs_starts(gs_trim(lines[i]), ".section") {
-                line = gs_trim(lines[i])
+            while i < len(lines) and not gs_starts(lines[i], ".section") {
+                line = lines[i]
                 if line != "" {
                     set rows = append(rows, att_row(line))
                 }

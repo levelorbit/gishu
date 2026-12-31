@@ -21,36 +21,24 @@ fn standalone_x64_parts(app: LinkUnit, engine: Bool) -> List<Text> {
 }
 
 fn standalone_arm_runtime(bundle: Bundle, engine: Bool, variant: Text, mode: Text) -> LinkUnit {
-    var units: List<LinkUnit> = []
-    var host = bundle_text(bundle, "host.s")
-    var values = bundle_text(bundle, "values.s") + "\n" + bundle_text(bundle, "filter.s")
-    if variant == "chunks64" {
-        set values = ".set Lchunk_bits, 6\n" + values
-    } else if variant == "chunks512" {
-        set values = ".set Lchunk_bits, 9\n" + values
-    }
-    if engine {
-        set host = ".set GS_ENGINE, 1\n" + host
-    }
-    if engine or mode == "counted" {
-        set values = ".set GS_ARENA, 1\n" + values
-    }
-    set units = append(units, arm_runtime(host, "host.s"))
-    set units = append(units, arm_runtime(values, "values.s"))
-    set units = append(units, arm_runtime(bundle_text(bundle, "service.s"), "service.s"))
+    var units = [
+        bundle_arm_unit(bundle, "host.s", engine, ""),
+        bundle_arm_unit(bundle, "values.s", engine or mode == "counted", variant),
+        bundle_arm_unit(bundle, "service.s", false, "")
+    ]
     if engine {
         names = ["arena.s", "measure.s", "trial.s", "darwin.s", "engine.s"]
         var i = 0
         while i < len(names) {
-            set units = append(units, arm_runtime(bundle_text(bundle, names[i]), names[i]))
+            set units = append(units, bundle_arm_unit(bundle, names[i], false, ""))
             set i = i + 1
         }
     }
     if mode == "timed" {
-        set units = append(units, arm_runtime(bundle_text(bundle, "clock.s"), "clock.s"))
+        set units = append(units, bundle_arm_unit(bundle, "clock.s", false, ""))
     } else if mode == "counted" {
-        set units = append(units, arm_runtime(bundle_text(bundle, "account.s"), "account.s"))
-        set units = append(units, arm_runtime(bundle_text(bundle, "arena.s"), "arena.s"))
+        set units = append(units, bundle_arm_unit(bundle, "account.s", false, ""))
+        set units = append(units, bundle_arm_unit(bundle, "arena.s", false, ""))
     }
     return link_merge(units)
 }

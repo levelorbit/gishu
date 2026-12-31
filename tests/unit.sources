@@ -4,6 +4,7 @@ gs_encoder_tests tests/arm64.hellfire
 gs_elf_tests tests/elf.hellfire
 gs_pe_tests tests/pe_link.hellfire
 gs_macho_tests tests/macho.hellfire
+gs_bundle_tests tests/bundle.hellfire
 gs_register_tests tests/register.hellfire
 gs_fusion_tests tests/fusion.hellfire
 gs_editor_tests tests/editor.hellfire

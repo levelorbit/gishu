@@ -323,11 +323,16 @@ fn arm_operands(line: ArmLine) -> List<Text> {
     }
     var parts = [slice(s, 0, stop)]
     if stop < byte_count(s) {
-        values = gs_split(slice(s, stop, byte_count(s)), 44)
-        var i = 0
-        while i < len(values) {
-            set parts = append(parts, gs_trim(values[i]))
-            set i = i + 1
+        var i = stop
+        while i <= byte_count(s) {
+            start = j_ws(s, i)
+            comma = native_character(s, start, 44)
+            var end = comma
+            while end > start and byte_at(s, end - 1) <= 32 {
+                set end = end - 1
+            }
+            set parts = append(parts, slice(s, start, end))
+            set i = comma + 1
         }
     }
     return parts

@@ -106,36 +106,42 @@ fn standalone_sources(root: Text, path: Text) -> Program {
 
 record RebuildCode {
     app: LinkSource,
-    models: List<Int>
+    models: List<Int>,
+    packed: Bool
 }
 
 record RebuildAssembly {
     source: Text,
-    models: List<Int>
+    models: List<Int>,
+    packed: Bool
+}
+
+fn rebuild_packed(program: Program) -> Bool {
+    return native_lookup(program, "bundle_arm_decode") >= 0 and native_lookup(program, "bundle_lz4_decode") >= 0
 }
 
 fn rebuild_assembly(program: Program) -> RebuildAssembly {
-    return RebuildAssembly(compile_native(program, "!gs_tool,gs_error"), model_sources(program))
+    return RebuildAssembly(compile_native(program, "!gs_tool,gs_error"), model_sources(program), rebuild_packed(program))
 }
 
 fn rebuild_code(root: Text, path: Text, target: Text) -> RebuildCode {
     if target == "macos-arm64" {
         generated = rebuild_assembly(standalone_sources(root, path))
-        return RebuildCode(arm_product(generated.source), generated.models)
+        return RebuildCode(arm_product(generated.source), generated.models, generated.packed)
     }
     program = standalone_sources(root, path)
-    return RebuildCode(standalone_x64_unit(program, "!gs_tool,gs_error", target), model_sources(program))
+    return RebuildCode(standalone_x64_unit(program, "!gs_tool,gs_error", target), model_sources(program), rebuild_packed(program))
 }
 
-fn rebuild_bundle(root: Text, models: List<Int>) -> Bundle {
-    var files = bundle_runtime(root)
+fn rebuild_bundle(root: Text, models: List<Int>, packed: Bool) -> Bundle {
+    var files = bundle_runtime(root, packed)
     set files = append(files, BundleFile("std", link_text([], os_read(root + "std/core.hellfire"))))
     set files = append(files, BundleFile("models", models))
     return bundle_pack(files)
 }
 
 fn rebuild_image(root: Text, code: RebuildCode, target: Text) -> LinkSource {
-    resources = rebuild_bundle(root, code.models)
+    resources = rebuild_bundle(root, code.models, code.packed)
     return standalone_merge(code.app, resources, target, true, resources.bytes)
 }
 

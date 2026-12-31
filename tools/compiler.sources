@@ -56,6 +56,7 @@ engine/arm64_runtime.hellfire
 engine/assemble.hellfire
 engine/benchmark.hellfire
 engine/bundle.hellfire
+engine/bundle_arm.hellfire
 engine/check.hellfire
 engine/check_dependencies.hellfire
 engine/check_index.hellfire

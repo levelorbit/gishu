@@ -112,7 +112,11 @@ fn att_arg(s: Text) -> AttArg {
         fail("UnsupportedInstruction  Invalid x64 operand " + s)
     }
     disp = slice(s, 0, at)
-    parts = gs_split(slice(s, at + 1, byte_count(s) - 1), 44)
+    body = slice(s, at + 1, byte_count(s) - 1)
+    var parts = [body]
+    if text_find(body, ",") >= 0 {
+        set parts = gs_split(body, 44)
+    }
     if len(parts) == 1 and parts[0] == "%rip" {
         plus = native_character(disp, 0, 43)
         var value = 0

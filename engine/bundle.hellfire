@@ -39,19 +39,24 @@ fn bundle_open() -> Bundle {
     return Bundle([], entries)
 }
 
-fn bundle_entry(bundle: Bundle, name: Text) -> BundleEntry {
+fn bundle_find(bundle: Bundle, name: Text) -> Int {
+    packed = name + ".lz4"
     var i = 0
     while i < len(bundle.entries) {
-        if bundle.entries[i].name == name {
-            return bundle.entries[i]
+        if bundle.entries[i].name == name or bundle.entries[i].name == packed {
+            return i
         }
         set i = i + 1
     }
-    fail("InvalidBundle  Missing " + name)
+    return -1
 }
 
-fn bundle_text(bundle: Bundle, name: Text) -> Text {
-    return bundle_raw_text(bundle, bundle_entry(bundle, name))
+fn bundle_entry(bundle: Bundle, name: Text) -> BundleEntry {
+    id = bundle_find(bundle, name)
+    if id < 0 {
+        fail("InvalidBundle  Missing " + name)
+    }
+    return bundle.entries[id]
 }
 
 fn bundle_raw_text(bundle: Bundle, item: BundleEntry) -> Text {
@@ -61,22 +66,47 @@ fn bundle_raw_text(bundle: Bundle, item: BundleEntry) -> Text {
     return os_utf8(bundle.bytes, item.start, item.size)
 }
 
-fn bundle_bytes(bundle: Bundle, name: Text) -> List<Int> {
-    return bundle_raw(bundle, bundle_entry(bundle, name))
-}
-
 fn bundle_raw(bundle: Bundle, item: BundleEntry) -> List<Int> {
     if len(bundle.bytes) == 0 {
         return os_bundle(item.start, item.size)
     }
+    return bundle_slice(bundle.bytes, item.start, item.size)
+}
+
+fn bundle_slice(bytes: List<Int>, start: Int, size: Int) -> List<Int> {
     var out: List<Int> = []
-    set out = reserve(out, item.size)
+    set out = reserve(out, size)
     var i = 0
-    while i < item.size {
-        set out = append(out, bundle.bytes[item.start + i])
+    while i < size {
+        set out = append(out, bytes[start + i])
         set i = i + 1
     }
     return out
+}
+
+fn bundle_text(bundle: Bundle, name: Text) -> Text {
+    item = bundle_entry(bundle, name)
+    if item.name == name {
+        return bundle_raw_text(bundle, item)
+    }
+    return bundle_lz4_text(bundle_raw(bundle, item))
+}
+
+fn bundle_bytes(bundle: Bundle, name: Text) -> List<Int> {
+    item = bundle_entry(bundle, name)
+    bytes = bundle_raw(bundle, item)
+    if item.name == name {
+        return bytes
+    }
+    return bundle_lz4_decode(bytes)
+}
+
+fn bundle_compressed(name: Text, data: List<Int>) -> BundleFile {
+    encoded = bundle_lz4_encode(data)
+    if len(encoded) + 4 < len(data) {
+        return BundleFile(name + ".lz4", encoded)
+    }
+    return BundleFile(name, data)
 }
 
 fn bundle_pack(files: List<BundleFile>) -> Bundle {
@@ -149,18 +179,11 @@ fn bundle_hex(bytes: List<Int>) -> Text {
     return digest
 }
 
-fn bundle_runtime(root: Text) -> List<BundleFile> {
-    var files: List<BundleFile> = []
-    names = ["host", "values", "filter", "service", "engine", "arena", "measure", "trial", "darwin", "clock", "account"]
-    var i = 0
-    while i < len(names) {
-        name = names[i] + ".s"
-        set files = append(files, BundleFile(name, link_text([], os_read(root + "runtime/" + name))))
-        set i = i + 1
-    }
+fn bundle_runtime(root: Text, packed: Bool) -> List<BundleFile> {
+    var files = bundle_arm_files(root, packed)
     sources = ["x64.c", "x64.h", "portable.c", "portable.h", "xhost.c", "xhost_linux.h", "xhost_windows.h", "xhost_sha.h", "xmeasure.c", "xmain.c"]
     var inventory = ""
-    set i = 0
+    var i = 0
     while i < len(sources) {
         name = sources[i]
         set inventory = inventory + os_sha(os_read(root + "runtime/" + name)) + "  " + name + "\n"
@@ -191,7 +214,11 @@ fn bundle_runtime(root: Text) -> List<BundleFile> {
         } else {
             set data = pe_object(unit)
         }
-        set files = append(files, BundleFile(name, data))
+        if packed {
+            set files = append(files, bundle_compressed(name, data))
+        } else {
+            set files = append(files, BundleFile(name, data))
+        }
         set i = i + 1
     }
     return files

@@ -3,14 +3,26 @@ fn model_source_text(program: Program) -> Text {
     var selected = native_dependencies(program, roots)
     var marked = native_mark(program, selected)
     var i = 0
+    var initials = check_fill(256, 0)
+    while i < len(program.definitions) {
+        d = program.definitions[i]
+        if d.shape {
+            set initials = put(initials, byte_at(d.name, 0), 1)
+        }
+        set i = i + 1
+    }
+    set i = 0
     while i < len(selected) {
         d = program.definitions[selected[i]]
         var k = d.start
         while k < d.end {
-            id = native_lookup(program, word(program.file, k))
-            if id >= 0 and marked[id] == 0 and program.definitions[id].shape {
-                set selected = append(selected, id)
-                set marked = put(marked, id, 1)
+            token = word(program.file, k)
+            if initials[byte_at(token, 0)] != 0 {
+                id = native_lookup(program, token)
+                if id >= 0 and marked[id] == 0 and program.definitions[id].shape {
+                    set selected = append(selected, id)
+                    set marked = put(marked, id, 1)
+                }
             }
             set k = k + 1
         }
@@ -33,12 +45,12 @@ fn model_source_text(program: Program) -> Text {
 }
 
 fn model_sources(program: Program) -> List<Int> {
-    return model_lz4_encode(model_source_text(program))
+    return bundle_lz4_encode(link_text([], model_source_text(program)))
 }
 
 fn model_program(resource: List<Int>, source: Text, file: Text, options: List<Text>) -> Program {
     driver = gs_model_driver(source, file, options, "gs_tool")
-    return analyze_file(scan(model_lz4_decode(resource) + driver), true)
+    return analyze_file(scan(bundle_lz4_text(resource) + driver), true)
 }
 
 fn model_compile(resource: List<Int>, source: Text, file: Text, options: List<Text>, target: Text) -> LinkSource {

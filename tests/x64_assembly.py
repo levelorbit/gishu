@@ -134,9 +134,42 @@ def compare(name, got, ref):
     print(f'PASS  {name}  {len(got.data["code"])} code bytes  {len(got.relocations)} relocations')
 
 
+def unpack_block(data):
+    size, = struct.unpack_from('<I', data)
+    out = bytearray()
+    pos = 4
+
+    def length(n):
+        nonlocal pos
+        if n == 15:
+            while True:
+                add = data[pos]
+                pos += 1
+                n += add
+                if add < 255:
+                    break
+        return n
+
+    while pos < len(data):
+        token = data[pos]
+        pos += 1
+        n = length(token >> 4)
+        out.extend(data[pos:pos+n])
+        pos += n
+        if pos == len(data):
+            assert len(out) == size
+            return bytes(out)
+        distance, = struct.unpack_from('<H', data, pos)
+        pos += 2
+        assert 0 < distance <= len(out)
+        for _ in range(4 + length(token & 15)):
+            out.append(out[-distance])
+    raise AssertionError("Truncated LZ4 block")
+
+
 def resources(path):
     image = path.read_bytes()
-    start = image.index(b'GS7\x01\x06')
+    start = image.index(b'GS7\x01')
     limit = start + struct.unpack_from('<Q', image, start - 8)[0]
     pos = start + 4
     result = {}
@@ -145,18 +178,25 @@ def resources(path):
         pos += 5
         name = image[pos:pos+n].decode()
         pos += n
-        result[name] = image[pos:pos+size]
+        raw = image[pos:pos+size]
+        if name.endswith('.lz4'):
+            name = name[:-4]
+            raw = unpack_block(raw)
+        assert name not in result
+        result[name] = raw
         pos += size
     assert pos == limit
     return result
 
 
 def test(path, folder):
+    bundle = resources(path)
+    for name in ('values.s', 'filter.s'):
+        assert bundle[name] == (ROOT / 'runtime' / name).read_bytes()
     llvm = shutil.which('llvm-mc', path=os.getenv('LLVM_BIN'))
     if not llvm:
         print('SKIP  x64 runtime reference assembly requires llvm-mc')
         return
-    bundle = resources(path)
     for target, triple, read in [('linux-x64', 'x86_64-linux-gnu', elf), ('windows-x64', 'x86_64-pc-windows-msvc', coff)]:
         for unit in ('x64', 'xhost', 'xmeasure', 'xmain'):
             name = f'{target}-{unit}.o'

@@ -271,6 +271,12 @@ fn arm_expand(rows: List<ArmLine>, known: List<ArmMacro>, initial: List<ArmDefin
         fail("UnsupportedInstruction  ARM64 macro nesting exceeds 32")
     }
     var macros = known
+    var shortest = 2147483647
+    var key = 0
+    while key < len(macros) {
+        set shortest = ir_min(shortest, byte_count(macros[key].signature[0]))
+        set key = key + 1
+    }
     var constants = initial
     var serial = instance
     var result: List<ArmRow> = []
@@ -326,6 +332,7 @@ fn arm_expand(rows: List<ArmLine>, known: List<ArmMacro>, initial: List<ArmDefin
                 rest = gs_trim(slice(s, byte_count(op), byte_count(s)))
                 if op == ".macro" {
                     signature = arm_operands(ArmLine(rest, line.row))
+                    set shortest = ir_min(shortest, byte_count(signature[0]))
                     set macros = append(macros, ArmMacro(signature, body))
                 } else {
                     parts = arm_operands(line)
@@ -374,6 +381,9 @@ fn arm_expand(rows: List<ArmLine>, known: List<ArmMacro>, initial: List<ArmDefin
                 }
             } else {
                 var j = 0
+                if byte_count(op) < shortest {
+                    set j = len(macros)
+                }
                 while j < len(macros) and macros[j].signature[0] != op {
                     set j = j + 1
                 }
@@ -400,12 +410,16 @@ fn arm_expand(rows: List<ArmLine>, known: List<ArmMacro>, initial: List<ArmDefin
 }
 
 fn arm_runtime_rows(source: Text) -> List<ArmRow> {
-    lines = gs_split(source, 10)
+    lines = arm_rows(source)
     var rows: List<ArmLine> = []
     var i = 0
-    while i < len(lines) {
-        s = lines[i]
-        var cursor = 0
+    while i + 1 < len(lines.offsets) {
+        var row = arm_row(lines, i)
+        s = row.source
+        var cursor = byte_count(s)
+        if text_find(s, "//") >= 0 or text_find(s, "\"") >= 0 {
+            set cursor = 0
+        }
         while cursor < byte_count(s) and (byte_at(s, cursor) != 47 or j_char(s, cursor + 1) != 47) {
             if byte_at(s, cursor) == 34 {
                 set cursor = j_string_after(s, cursor)
@@ -413,9 +427,11 @@ fn arm_runtime_rows(source: Text) -> List<ArmRow> {
                 set cursor = cursor + 1
             }
         }
-        line = gs_trim(slice(s, 0, cursor))
-        if line != "" {
-            set rows = append(rows, ArmLine(line, i + 1))
+        if cursor < byte_count(s) {
+            set row = ArmLine(gs_trim(slice(s, 0, cursor)), i + 1)
+        }
+        if row.source != "" {
+            set rows = append(rows, row)
         }
         set i = i + 1
     }
