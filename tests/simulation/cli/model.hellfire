@@ -57,9 +57,9 @@ scenario transitive_clock {
     names = ["clock", "ClockError"]
     path = "main -> helper -> os_now"
     report = clock_reports[command]
-    expect report[0] == ["1", "", "2", "2"]
-    expect report[1 + finding] == [codes[finding], "true", path]
-    expect report[3 + finding] == [kinds[finding], names[finding], path, "helper -> os_now -> os_now"]
+    expect report[0] == ["1", "", "2", "2", "false", ""]
+    expect report[3 + finding] == [codes[finding], "true", "proven", path, "helper"]
+    expect report[5 + finding] == [kinds[finding], names[finding], path, "helper -> os_now -> os_now"]
 }
 
 scenario contract_before_substitution {
@@ -81,4 +81,63 @@ scenario named_failure {
     expect month_code == "InvalidMonth"
     expect month_message == "InvalidMonth  Expected a month from 1 to 12"
     expect month_path == "main -> require_month"
+}
+
+scenario explicit_clock {
+    expect allowed_clock[0] == ["0", "", "0", "2", "false", ""]
+    expect allowed_clock[1] == ["clock", "ClockError"]
+    expect allowed_clock[2] == allowed_clock[1]
+    expect partial_clock[0] == ["1", "", "1", "2", "false", ""]
+    expect partial_clock[1] == allowed_clock[1]
+    expect partial_clock[2] == ["clock", ""]
+    expect partial_clock[3] == ["UndeclaredFailure", "true", "proven", "main -> helper -> os_now", "helper"]
+}
+
+scenario recursive_effects {
+    choose route in 0..1
+    choose finding in 0..1
+    paths = ["main -> first -> second -> oracle", "main -> oracle"]
+    callers = ["first", "oracle"]
+    codes = ["UndeclaredEffect", "UndeclaredFailure"]
+    kinds = ["service", "failure"]
+    names = ["network", "Offline"]
+    labels = [["first -> second -> oracle -> network", "first -> second -> oracle -> Offline"], ["oracle -> network", "oracle -> Offline"]]
+    report = recursive_reports[route]
+    expect report[0] == ["1", "", "2", "2", "false", "host_contract"]
+    expect report[1] == ["network", "Offline"]
+    expect report[3 + finding] == [codes[finding], "true", "proven", paths[route], callers[route]]
+    expect report[5 + finding] == [kinds[finding], names[finding], paths[route], labels[route][finding]]
+}
+
+scenario unverified_host {
+    expect unknown_host[0] == ["0", "", "0", "1", "true", "unknown"]
+    expect unknown_host[2] == ["null"]
+    expect unknown_host[3] == ["unknown", "oracle", "main -> oracle", "oracle -> oracle"]
+}
+
+scenario unknown_effects {
+    choose source in 0..1
+    paths = ["main -> oracle", "main"]
+    names = ["oracle", "fail"]
+    sites = ["oracle -> oracle", "fail"]
+    bases = ["unknown", ""]
+    declared = [["clock", "Offline"], ["", "Offline"]]
+    report = unknown_reports[source]
+    expect report[0] == ["1", "", "1", "1", "true", bases[source]]
+    expect report[1] == ["", ""]
+    expect report[2] == declared[source]
+    expect report[3] == ["UnknownEffect", "true", "unverified", paths[source], names[source]]
+    expect report[4] == ["unknown", names[source], paths[source], sites[source]]
+}
+
+scenario redundant_permissions {
+    choose command in 0..2
+    statuses = ["0", "1", "0"]
+    blocking = ["false", "true", "false"]
+    report = unused_reports[command]
+    expect report[0] == [statuses[command], "", "2", "0", "false", ""]
+    expect report[1] == ["", ""]
+    expect report[2] == ["clock", "Typo"]
+    expect report[3] == ["RedundantEffect", blocking[command], "proven", "main", "clock"]
+    expect report[4] == ["RedundantEffect", blocking[command], "proven", "main", "Typo"]
 }

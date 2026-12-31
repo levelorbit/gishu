@@ -1,0 +1,8 @@
+fn pieces(n: Int) -> Text {
+    var words = ["éé"]
+    kept = words
+    set words = append(words, slice(words[0], 0, n))
+    set words = append(words, slice(words[1], 0, 0))
+    set words = put(words, 0, "二")
+    return kept[0] + ":" + text_join(words, "|")
+}

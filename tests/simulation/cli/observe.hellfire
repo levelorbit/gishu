@@ -80,47 +80,97 @@ fn simulation_cli_save(cli: Text, work: Text) -> Text {
     return output + "save_path = " + j_quote(simulation_path(problem)) + "\n"
 }
 
+fn simulation_cli_summary(report: Text, name: Text) -> Text {
+    outline = j_array(j_get(report, "outline"))
+    var i = 0
+    while i < len(outline) {
+        if j_str(j_get(outline[i], "title")) == name {
+            return j_get(outline[i], "effects")
+        }
+        set i = i + 1
+    }
+    return j_get(j_get(report, "effects"), name)
+}
+
+fn simulation_cli_span(source: Text, span: Text) -> Text {
+    return slice(source, j_num(j_get(span, "start")), j_num(j_get(span, "end")))
+}
+
+fn simulation_cli_permissions(summary: Text) -> Text {
+    if summary == "" or summary == "null" {
+        return gs_strings([summary])
+    }
+    services = text_join(gs_trace_names(j_get(summary, "services")), ", ")
+    failures = text_join(gs_trace_names(j_get(summary, "failures")), ", ")
+    return gs_strings([services, failures])
+}
+
+fn simulation_cli_effect_report(reply: SimulationOutput, source: Text) -> Text {
+    main_summary = simulation_cli_summary(reply.out, "main")
+    oracle = simulation_cli_summary(reply.out, "oracle")
+    findings = j_array(j_get(reply.out, "lints"))
+    paths = j_array(j_get(main_summary, "paths"))
+    head = gs_strings([text(reply.status), reply.err, text(len(findings)), text(len(paths)), j_get(main_summary, "unknown"), j_str(j_get(oracle, "basis"))])
+    var rows = [head, simulation_cli_permissions(main_summary), simulation_cli_permissions(j_get(main_summary, "contract"))]
+    var i = 0
+    while i < len(findings) {
+        item = findings[i]
+        set rows = append(rows, gs_strings([j_str(j_get(item, "code")), j_get(item, "blocking"), j_str(j_get(item, "evidence")), simulation_path(item), simulation_cli_span(source, j_get(item, "span"))]))
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(paths) {
+        item = paths[i]
+        spans = j_array(j_get(item, "spans"))
+        var labels: List<Text> = []
+        while len(labels) < len(spans) {
+            set labels = append(labels, simulation_cli_span(source, spans[len(labels)]))
+        }
+        set rows = append(rows, gs_strings([j_str(j_get(item, "kind")), j_str(j_get(item, "name")), simulation_path(item), text_join(labels, " -> ")]))
+        set i = i + 1
+    }
+    return j_join(rows)
+}
+
+fn simulation_cli_effects(cli: Text, args: List<Text>, source: Text) -> Text {
+    return simulation_cli_effect_report(simulation_capture(cli, append(args, "--json"), source), source)
+}
+
+fn simulation_cli_recursive(extra: Text) -> Text {
+    host = "host fn oracle() -> Int uses(network) fails(Offline)\n"
+    first = "fn first(n: Int) -> Int { return second(n - 1) }\n"
+    second = "fn second(n: Int) -> Int { if n <= 0 { return oracle() } return first(n)" + extra + " }\n"
+    return host + first + second + "fn main(n: Int) -> Int pure { return first(n)" + extra + " }"
+}
+
+fn simulation_cli_boundaries(cli: Text) -> Text {
+    check = ["check", "-"]
+    strict = ["check", "-", "--strict"]
+    library = ["check", "-", "--library"]
+    docs = ["docs", "-"]
+    clock = "host fn os_now() -> Int\nfn helper() -> Int { return os_now() }\nfn main() -> Int uses(clock)"
+    allowed = simulation_cli_effects(cli, strict, clock + " fails(ClockError) { return helper() }")
+    partial = simulation_cli_effects(cli, check, clock + " { return helper() }")
+    var output = "allowed_clock = " + allowed + "\npartial_clock = " + partial + "\n"
+    cycle = simulation_cli_effects(cli, library, simulation_cli_recursive(""))
+    short = simulation_cli_effects(cli, docs, simulation_cli_recursive(" + oracle()"))
+    set output = output + "recursive_reports = " + j_join([cycle, short]) + "\n"
+    foreign = "host fn oracle() -> Int\nfn main() -> Int"
+    inferred = simulation_cli_effects(cli, append(library, "--strict"), foreign + " { return oracle() }")
+    bounded = simulation_cli_effects(cli, library, foreign + " uses(clock) fails(Offline) { return oracle() }")
+    untyped = simulation_cli_effects(cli, check, "fn main() -> Int fails(Offline) { fail(\"Offline  untyped\") }")
+    set output = output + "unknown_host = " + inferred + "\nunknown_reports = " + j_join([bounded, untyped]) + "\n"
+    unused = "fn main() -> Int uses(clock) fails(Typo) { return 1 }"
+    reports = [simulation_cli_effects(cli, check, unused), simulation_cli_effects(cli, strict, unused), simulation_cli_effects(cli, docs, unused)]
+    return output + "unused_reports = " + j_join(reports) + "\n"
+}
+
 fn simulation_cli_clock(cli: Text) -> Text {
     app = "tests/simulation/cli/clock.hellfire"
     source = os_read(app)
-    reports = [simulation_capture(cli, ["check", app, "--json"], ""), simulation_capture(cli, ["docs", app, "--json"], "")]
-    var observations: List<Text> = []
-    while len(observations) < len(reports) {
-        reply = reports[len(observations)]
-        report = reply.out
-        findings = j_array(j_get(report, "lints"))
-        var summary = j_get(j_get(report, "effects"), "main")
-        outline = j_array(j_get(report, "outline"))
-        var i = 0
-        while i < len(outline) {
-            if j_str(j_get(outline[i], "title")) == "main" {
-                set summary = j_get(outline[i], "effects")
-            }
-            set i = i + 1
-        }
-        paths = j_array(j_get(summary, "paths"))
-        var rows = [gs_strings([text(reply.status), reply.err, text(len(findings)), text(len(paths))])]
-        set i = 0
-        while i < len(findings) {
-            item = findings[i]
-            set rows = append(rows, gs_strings([j_str(j_get(item, "code")), j_get(item, "blocking"), simulation_path(item)]))
-            set i = i + 1
-        }
-        set i = 0
-        while i < len(paths) {
-            item = paths[i]
-            spans = j_array(j_get(item, "spans"))
-            var labels: List<Text> = []
-            while len(labels) < len(spans) {
-                span = spans[len(labels)]
-                set labels = append(labels, slice(source, j_num(j_get(span, "start")), j_num(j_get(span, "end"))))
-            }
-            set rows = append(rows, gs_strings([j_str(j_get(item, "kind")), j_str(j_get(item, "name")), simulation_path(item), text_join(labels, " -> ")]))
-            set i = i + 1
-        }
-        set observations = append(observations, j_join(rows))
-    }
-    output = "clock_reports = " + j_join(observations) + "\n"
+    checked = simulation_cli_effect_report(simulation_capture(cli, ["check", app, "--json"], ""), source)
+    documented = simulation_cli_effect_report(simulation_capture(cli, ["docs", app, "--json"], ""), source)
+    output = "clock_reports = " + j_join([checked, documented]) + "\n"
     run = simulation_capture(cli, ["run", app, "--json"], "")
     hidden = "host fn os_now() -> Int\nfn indirect() -> Int { return os_now() }\nfn hidden_clock() -> Int pure { return indirect() }\nfn answer() -> Int pure { return 73 }"
     bound = simulation_capture(cli, ["call", "-", "hidden_clock", "--json", "--provide", "os_now=answer"], hidden)
@@ -158,5 +208,5 @@ fn simulation_cli_contracts(cli: Text, work: Text) -> Text {
 }
 
 fn simulation_cli(cli: Text, work: Text) -> Text {
-    return simulation_cli_providers(cli, work) + simulation_cli_save(cli, work) + simulation_cli_clock(cli) + simulation_cli_month(cli) + simulation_cli_contracts(cli, work)
+    return simulation_cli_providers(cli, work) + simulation_cli_save(cli, work) + simulation_cli_clock(cli) + simulation_cli_month(cli) + simulation_cli_contracts(cli, work) + simulation_cli_boundaries(cli)
 }

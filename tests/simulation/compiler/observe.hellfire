@@ -114,6 +114,27 @@ fn compiler_bounds(cli: Text, path: Text, work: Text) -> Text {
     return calls + ranges + "probe_exits = " + commands + "\nprobe_errors = " + errors + "\nbounds_replay = " + outputs + "\n"
 }
 
+fn compiler_edges(cli: Text) -> Text {
+    folder = "tests/simulation/compiler/"
+    var sums: List<Text> = []
+    while len(sums) < 4 {
+        args = ["call", folder + "intermittent.hellfire", "intermittent", text(len(sums))]
+        set sums = append(sums, compiler_scalar(cli, args, ""))
+    }
+    path = folder + "pieces.hellfire"
+    var slices: List<Text> = []
+    var faults: List<Text> = []
+    while len(slices) < 2 {
+        i = len(slices)
+        valid = simulation_capture(cli, ["call", path, "pieces", ["2", "4"][i], "--json"], "")
+        invalid = simulation_capture(cli, ["call", path, "pieces", ["1", "5"][i], "--json"], "")
+        result = j_parse(valid.out)
+        set slices = append(slices, gs_strings([text(valid.status), j_str(j_get(result, "status")), j_str(j_get(result, "result")), valid.err]))
+        set faults = append(faults, compiler_problem(invalid))
+    }
+    return "conditional_sums = " + j_join(sums) + "\nslice_results = " + j_join(slices) + "\nslice_faults = " + j_join(faults) + "\n"
+}
+
 fn simulation_compiler(cli: Text, work: Text) -> Text {
     path = "tests/integer_paths.hellfire"
     var source = compiler_rejections(cli) + compiler_demand(cli) + compiler_delayed(cli, path, work)
@@ -130,5 +151,5 @@ fn simulation_compiler(cli: Text, work: Text) -> Text {
     set source = source + "edited = " + compiler_scalar(cli, ["call", path, "edit_item", "1"], "") + "\n"
     checked = simulation_capture(cli, ["run", path], "")
     set source = source + "native_program = " + gs_strings([text(checked.status), gs_trim(checked.out), checked.err]) + "\n"
-    return source + compiler_bounds(cli, path, work)
+    return source + compiler_bounds(cli, path, work) + compiler_edges(cli)
 }

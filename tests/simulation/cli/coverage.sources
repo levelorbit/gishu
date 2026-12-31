@@ -9,3 +9,8 @@ transitive_clock 4 tests/effects.sh#pure-clock-check,tests/effects.sh#pure-clock
 contract_before_substitution 2 tests/effects.sh#pure-clock-run,tests/providers.sh#hidden-clock-before-binding
 contract_status 3 tests/effects.sh#contract_failure
 named_failure 1 tests/effects.sh#valid-month,tests/effects.sh#invalid-month
+explicit_clock 1 tests/effects.sh#allowed,tests/effects.sh#partial
+recursive_effects 4 tests/effects.sh#recursive,tests/effects.sh#shorter
+unverified_host 1 tests/effects.sh#unknown
+unknown_effects 2 tests/effects.sh#bounded,tests/effects.sh#untyped
+redundant_permissions 3 tests/effects.sh#redundant-check,tests/effects.sh#redundant-strict,tests/effects.sh#redundant-docs

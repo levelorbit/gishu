@@ -63,14 +63,9 @@ fn more(n: Int) -> Text {
     }
     return s
 }
-fn pieces(n: Int) -> Text {
-    var words = ["éé"]
-    kept = words
-    set words = append(words, slice(words[0], 0, n))
-    set words = append(words, slice(words[1], 0, 0))
-    set words = put(words, 0, "二")
-    return kept[0] + ":" + text_join(words, "|")
-}
+GI
+cat "$(dirname "$0")/simulation/compiler/pieces.hellfire" >>"$src"
+cat >>"$src" <<'GI'
 fn digits(s: Text) -> Int {
     var i = 0
     var result = 0

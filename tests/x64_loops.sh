@@ -109,18 +109,9 @@ fn carried(n: Int) -> Int {
     return product + value
 }
 
-fn intermittent(n: Int) -> Int {
-    var total = 0
-    var ticks = 0
-    var i = 0
-    while i < n {
-        value = i * 7 + 3
-        set total = total + value
-        set ticks = ticks + 1
-        if ticks % 2 == 0 { set i = i + 1 }
-    }
-    return total
-}
+GI
+cat "$(dirname "$0")/simulation/compiler/intermittent.hellfire" >>"$box/loops.hellfire"
+cat >>"$box/loops.hellfire" <<'GI'
 
 record Saved {
     values: List<Int>

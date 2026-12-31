@@ -61,3 +61,15 @@ scenario bounds_provenance {
     expect saved_ranges == [["1", "2", "Bounds", "Bounds", "null", "", ""]]
     expect bounds_replay == ["true", "1", "Bounds", "", ""]
 }
+
+scenario conditional_increment {
+    choose n in 0..3
+    expect conditional_sums[n] == n * (7 * n - 1)
+}
+
+scenario slice_snapshots {
+    choose sample in 0..1
+    expected = ["éé:二|é|", "éé:二|éé|"][sample]
+    expect slice_results[sample] == ["0", "PASS", expected, ""]
+    expect slice_faults[sample] == runtime_fault(["Utf8Boundary", "Bounds"][sample])
+}
