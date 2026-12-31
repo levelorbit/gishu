@@ -254,8 +254,10 @@ fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
             slot = item.args[j].slot
             if slot >= 0 {
                 set needed = put(needed, slot, epoch)
-                set readback = put(readback, slot, -slot - 1)
-                set slots = ir_max(slots, slot + 1)
+                if readback[slot] == 0 {
+                    set slots = slots + 1
+                    set readback = put(readback, slot, -slots)
+                }
             }
             set j = j + 1
         }
