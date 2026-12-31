@@ -63,9 +63,26 @@ fn model_inherit(library: Text, function: Text) -> Text {
         }
     }
     body = text_find_from(library, "{", start)
-    end = text_find_from(library, "\n", start + 1)
-    if body < 0 or end <= body + 1 or byte_at(library, end - 1) != 125 {
-        fail("InvalidBundle  Expected one declaration per line.")
+    if body < 0 {
+        fail("InvalidBundle  Missing worker body.")
+    }
+    var end = body + 1
+    var level = 1
+    while level > 0 and end < byte_count(library) {
+        c = byte_at(library, end)
+        if c == 34 {
+            set end = string_end(library, end)
+        } else {
+            if c == 123 {
+                set level = level + 1
+            } else if c == 125 {
+                set level = level - 1
+            }
+            set end = end + 1
+        }
+    }
+    if level != 0 {
+        fail("InvalidBundle  Incomplete worker body.")
     }
     return slice(library, 0, body) + "{fail(\"InternalError  Expected inherited workers.\")}" + slice(library, end, byte_count(library))
 }

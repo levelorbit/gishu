@@ -70,6 +70,10 @@ fn qa_bundle_sources() -> Bool {
     if not gs_starts(inherited, "fn tu_spawn(n:Int)->Int{fail(") or not gs_ends(inherited, same) or model_inherit(same + worker, "tu_spawn") != same + slice(inherited, 0, byte_count(inherited) - byte_count(same)) {
         fail("BundleTest  Replace only the named worker body and preserve its signature.")
     }
+    previous = "fn tu_spawn(n:Int)->Int{\n    if n < 0 { fail(\"bad } input\") }\n    return process(n)\n}\n"
+    if model_inherit(previous + same, "tu_spawn") != inherited {
+        fail("BundleTest  First-generation workers can have multiline bodies with nested braces.")
+    }
     return true
 }
 
