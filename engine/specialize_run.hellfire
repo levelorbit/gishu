@@ -10,7 +10,7 @@ fn sp_untimed(scene: Decl, request: SpRequest, checked: Int, reason: Text, failu
     return TuReport(scene.name, request.inputs, text(request.total), checked, false, 0, failure, rows, reason)
 }
 
-fn sp_collect(work: AppWorkspace, unit: Unit, args: GsArgs) -> Int {
+fn sp_collect(work: AppWorkspace, unit: Unit, args: GsArgs) -> GsOutput {
     request = sp_request(unit, args)
     scene = request.scene
     limits = gs_limits(args)
@@ -78,5 +78,5 @@ fn sp_collect(work: AppWorkspace, unit: Unit, args: GsArgs) -> Int {
         set evidence = "{\"inputs\":" + gs_ints(witness) + ",\"failure\":" + gs_issue(unit.file, error) + "}"
     }
     trial = Experiment("simulation", program, scene.name, gs_ints(request.inputs), actual.total, actual.checked, actual.complete, error, append(actual.candidates, row), stop, sources, scene.params, request.limit, ["null", "null", "null", "null", evidence], ["", "", "", "", artifact], [0, 0, 0, 0, measurement.peak], AppRounds(1, [], [], []))
-    return gs_deliver(exp_output(unit, args, request.rule, trial, work.products), args.json)
+    return exp_output(unit, args, request.rule, trial, work.products)
 }

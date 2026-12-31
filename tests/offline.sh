@@ -196,6 +196,17 @@ done <"$root/tests/unit.sources" >>engine/standalone.hellfire
 offline ./third rebuild -o units
 (cd "$root" && offline "$scratch/units" @tests "$scratch/hellfire" "$scratch")
 cp "$root/engine/standalone.hellfire" engine/
+# Force an unowned path in a private compiler. A cleanup error must be the
+# only JSON response, even after the measurements have completed.
+sed 's/os_remove(paths\[i\])/os_remove(paths[i] + ".missing")/' "$root/engine/standalone_trials.hellfire" >engine/standalone_trials.hellfire
+offline ./third rebuild -o rejected
+status=0
+offline ./rejected optimize app.hellfire --inputs 1,2 --json >out 2>err || status=$?
+test "$status" -eq 2 && test ! -s err || { cat out err >&2; exit 1; }
+test "$(wc -l <out)" -eq 1
+grep -Fq '"code":"FileError"' out
+grep -Fq 'Cannot remove private trial files' out
+cp "$root/engine/standalone_trials.hellfire" engine/
 printf '\n' >>runtime/x64.c
 failure RuntimeMismatch rebuild -o first
 cmp hellfire first

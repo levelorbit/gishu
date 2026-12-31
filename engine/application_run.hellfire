@@ -301,21 +301,21 @@ fn app_collect(raw: List<Text>) -> Int {
     }
     work = app_artifacts(folder, args, source)
     if gs_flag(args, "specialize") {
-        return sp_collect(work, syn_compile(source), args)
+        return gs_deliver(sp_collect(work, syn_compile(source), args), args.json)
     }
     file = syn_scan(source, true)
     app = app_experiment(file, app_parts(file))
-    return app_observations(work, folder, app, app_target(app, args), source, args)
+    return gs_deliver(app_observations(work, folder, app, app_target(app, args), source, args), args.json)
 }
 
-fn app_observations(work: AppWorkspace, folder: Text, app: AppUnit, entry: Definition, source: Text, args: GsArgs) -> Int {
+fn app_observations(work: AppWorkspace, folder: Text, app: AppUnit, entry: Definition, source: Text, args: GsArgs) -> GsOutput {
     if args.action == "compare" or args.action == "explain" {
         comparison = app_comparison_schedule(folder, work.products[1].source, app.program, entry, args)
         output = app_compare(work, entry, args, comparison)
         if args.action == "explain" {
-            return gs_deliver(impact_output(work.mutation, source, args, entry, output), args.json)
+            return impact_output(work.mutation, source, args, entry, output)
         }
-        return gs_deliver(output, args.json)
+        return output
     }
     schedule = app_schedule(folder, entry, args, false)
     plan = app_plan(app.rules, args)
@@ -343,9 +343,9 @@ fn app_observations(work: AppWorkspace, folder: Text, app: AppUnit, entry: Defin
         set i = i + 1
     }
     if gs_flag(args, "workloads") {
-        return gs_deliver(exp_suite(app.rules, args, plan, trials, schedule, work.products), args.json)
+        return exp_suite(app.rules, args, plan, trials, schedule, work.products)
     }
-    return gs_deliver(exp_output(app.rules, args, plan, trials[0], work.products), args.json)
+    return exp_output(app.rules, args, plan, trials[0], work.products)
 }
 
 fn app_save_builds(work: List<AppProduct>, folder: Text, trial: Experiment, result: ExpResult, report: Text) -> Text {

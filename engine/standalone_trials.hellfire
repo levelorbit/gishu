@@ -29,7 +29,7 @@ fn trial_executable(bytes: NativeFile) -> Text {
     return path
 }
 
-fn trial_cleanup(work: AppWorkspace) -> Bool {
+fn trial_deliver(work: AppWorkspace, result: GsOutput, json: Bool) -> Int {
     var paths = [work.out, work.err]
     var i = 0
     while i < len(work.products) {
@@ -51,7 +51,7 @@ fn trial_cleanup(work: AppWorkspace) -> Bool {
     if first != "" {
         fail("FileError  Cannot remove private trial files at " + first + ".")
     }
-    return true
+    return gs_deliver(result, json)
 }
 
 fn trial_arm_alias(input: LinkSource, entry: Text) -> LinkSource {
@@ -282,8 +282,7 @@ fn standalone_experiment(request: GsArgs, source: Text, file: File, parts: AppPa
     ctx = gs_filename(args.file, source)
     work = AppWorkspace(products, os_temp(), os_temp(), forwarded, mutation)
     result = app_observations(work, "", app, entry, source, args)
-    cleaned = trial_cleanup(work)
-    return result
+    return trial_deliver(work, result, args.json)
 }
 
 fn trial_specialized(runtime: TrialRuntime, source: Text) -> AppProduct {
@@ -310,6 +309,5 @@ fn standalone_specialize(request: GsArgs, source: Text, bundle: Bundle) -> Int {
     product = trial_specialized(runtime, generated)
     work = AppWorkspace([product], os_temp(), os_temp(), "", "")
     result = sp_collect(work, unit, args)
-    cleaned = trial_cleanup(work)
-    return result
+    return trial_deliver(work, result, args.json)
 }
