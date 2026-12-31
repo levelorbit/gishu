@@ -54,21 +54,23 @@ fn trial_cleanup(work: AppWorkspace) -> Bool {
     return true
 }
 
-fn trial_arm_alias(app: LinkUnit, entry: Text) -> LinkUnit {
+fn trial_arm_alias(input: LinkSource, entry: Text) -> LinkSource {
+    app = input.unit
     index = link_lookup(link_index(app.symbols), "_g_" + entry)
     if index < 0 or app.symbols[index].section != 1 {
         fail("MissingEntry  Cannot time the function " + entry + ".")
     }
     alias = LinkSymbol("_gi_clock_trial", 1, app.symbols[index].offset, true)
-    return LinkUnit(app.code, app.rodata, app.data, app.bss, append(app.symbols, alias), app.fixups)
+    unit = LinkUnit(app.code, app.rodata, app.data, app.bss, append(app.symbols, alias), app.fixups)
+    return LinkSource(unit, input.instructions, input.literals)
 }
 
-fn trial_arm_image(app: LinkUnit, runtime: LinkUnit) -> LinkUnit {
-    return link_merge([app, macho_prune(runtime, app)])
+fn trial_arm_image(app: LinkSource, runtime: LinkUnit) -> LinkSource {
+    return link_after(app, [macho_prune(runtime, app.unit)])
 }
 
 fn trial_arm_product(runtime: TrialRuntime, source: Text, entry: Definition, name: Text, assembly: Text, batch: Text) -> AppProduct {
-    app = arm_unit(assembly)
+    app = arm_product(assembly)
     linked = trial_arm_image(app, runtime.application)
     bytes = macho_executable(linked)
     size = standalone_map(app, linked, bytes, "macos-arm64")
@@ -77,21 +79,21 @@ fn trial_arm_product(runtime: TrialRuntime, source: Text, entry: Definition, nam
     var checker = ""
     if batch != "" {
         set caller = "_g_main"
-        set checker = trial_executable(macho_executable(trial_arm_image(arm_unit(batch), runtime.application)))
+        set checker = trial_executable(macho_executable(trial_arm_image(arm_product(batch), runtime.application)))
     }
     var timed = ""
     if len(runtime.timed.code) != 0 {
-        clock = arm_unit(app_instrument(assembly, entry, false, caller))
+        clock = arm_product(app_instrument(assembly, entry, false, caller))
         timer = trial_arm_alias(clock, entry.name)
         set timed = trial_executable(macho_executable(trial_arm_image(timer, runtime.timed)))
     }
-    counter = arm_unit(app_instrument(assembly, entry, true, caller))
+    counter = arm_product(app_instrument(assembly, entry, true, caller))
     counted = trial_executable(macho_executable(trial_arm_image(counter, runtime.counted)))
     return AppProduct(name, entry.name, source, gs_id(source), bundle_digest(bytes), len(bytes), AppImage(size.code, size.constants), path, timed, counted, checker)
 }
 
-fn trial_x64_image(app: LinkUnit, runtime: LinkUnit) -> LinkUnit {
-    return link_merge([app, link_x64_runtime(runtime, app)])
+fn trial_x64_image(app: LinkUnit, runtime: LinkUnit) -> LinkSource {
+    return link_raw(link_merge([app, link_x64_runtime(runtime, app)]))
 }
 
 fn trial_x64_product(runtime: TrialRuntime, program: Program, source: Text, entry: Definition, name: Text, specialized: Bool) -> AppProduct {
@@ -107,7 +109,7 @@ fn trial_x64_product(runtime: TrialRuntime, program: Program, source: Text, entr
     app = x64_unit(program, start, false, windows)
     linked = trial_x64_image(app, runtime.application)
     bytes = standalone_link(linked, target)
-    size = standalone_map(app, linked, bytes, target)
+    size = standalone_map(link_raw(app), linked, bytes, target)
     path = trial_executable(bytes)
     var timed = ""
     if len(runtime.timed.code) != 0 {

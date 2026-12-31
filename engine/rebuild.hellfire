@@ -87,6 +87,28 @@ fn standalone_sources(root: Text, path: Text) -> Program {
     return analyze_file(scan(source), true)
 }
 
+record RebuildCode {
+    app: LinkSource,
+    models: List<Int>
+}
+
+fn rebuild_code(root: Text, path: Text, target: Text) -> RebuildCode {
+    program = standalone_sources(root, path)
+    return RebuildCode(standalone_unit(program, "!gs_tool,gs_error", target), model_sources(program))
+}
+
+fn rebuild_bundle(root: Text, models: List<Int>) -> Bundle {
+    var files = bundle_runtime(root)
+    set files = append(files, BundleFile("std", link_text([], os_read(root + "std/core.hellfire"))))
+    set files = append(files, BundleFile("models", models))
+    return bundle_pack(files)
+}
+
+fn rebuild_image(root: Text, code: RebuildCode, target: Text) -> LinkSource {
+    resources = rebuild_bundle(root, code.models)
+    return standalone_merge(code.app, resources, target, true, resources.bytes)
+}
+
 fn standalone_rebuild(args: GsArgs) -> Int {
     target = standalone_target(gs_option(args, "target", os_target()))
     var fallback = "hellfire-stage"
@@ -99,14 +121,7 @@ fn standalone_rebuild(args: GsArgs) -> Int {
     if gs_source_path(path) or gs_ends(path, ".s") or gs_ends(path, ".sha256") or gs_ends(path, ".c") or gs_ends(path, ".h") {
         fail("OutputConflict  Choose a binary output path.")
     }
-    program = standalone_sources(root, path)
-    var files = bundle_runtime(root)
-    set files = append(files, BundleFile("std", link_text([], os_read(root + "std/core.hellfire"))))
-    set files = append(files, BundleFile("models", model_sources(program)))
-    resources = bundle_pack(files)
-    app = standalone_unit(program, "!gs_tool,gs_error", target)
-    image = standalone_merge(app, resources, target, true, resources.bytes)
-    bytes = standalone_link(image, target)
+    bytes = standalone_link(rebuild_image(root, rebuild_code(root, path, target), target), target)
     saved = standalone_write(path, bytes, true, target)
     return standalone_report(path, bytes, target, args.json)
 }

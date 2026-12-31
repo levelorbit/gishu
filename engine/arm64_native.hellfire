@@ -324,7 +324,7 @@ fn arm_native_object(assembly: Text) -> List<Int> {
     return arm_object_bytes(body.parts, body.strings)
 }
 
-fn arm_unit(assembly: Text) -> LinkUnit {
+fn arm_product(assembly: Text) -> LinkSource {
     image = arm_native_layout(assembly)
     visible = arm_visibility(image.code)
     encoded = arm_native_encode(image, [], 0, true)
@@ -364,5 +364,5 @@ fn arm_unit(assembly: Text) -> LinkUnit {
         set fixups = append(fixups, LinkFix(1, encoded.pending[i + 1], kind, symbols[item % 16777216].name, 0))
         set i = i + 2
     }
-    return LinkUnit(arm_object_bytes([encoded.words], []), arm_object_bytes([image.constants.words], []), [], 0, symbols, fixups)
+    return LinkSource(LinkUnit([], [], [], 0, symbols, fixups), encoded.words, image.constants.words)
 }

@@ -34,86 +34,126 @@ fn link_imports(defined: List<LinkSymbol>, fixes: List<LinkFix>) -> List<LinkSym
     return symbols
 }
 
+record LinkSource {
+    unit: LinkUnit,
+    instructions: List<Int>,
+    literals: List<Int>
+}
+
+fn link_raw(unit: LinkUnit) -> LinkSource {
+    return LinkSource(unit, [], [])
+}
+
+fn link_code_size(input: LinkSource) -> Int {
+    return len(input.unit.code) + 4 * len(input.instructions)
+}
+
+fn link_rodata_size(input: LinkSource) -> Int {
+    return len(input.unit.rodata) + 4 * len(input.literals)
+}
+
 fn link_merge(units: List<LinkUnit>) -> LinkUnit {
-    var code: List<Int> = []
-    var rodata: List<Int> = []
-    var data: List<Int> = []
-    var bss = 0
+    return link_assemble(units, 0, 0)
+}
+
+fn link_after(app: LinkSource, parts: List<LinkUnit>) -> LinkSource {
+    var units = [app.unit]
+    var i = 0
+    while i < len(parts) {
+        set units = append(units, parts[i])
+        set i = i + 1
+    }
+    unit = link_assemble(units, 4 * len(app.instructions), 4 * len(app.literals))
+    return LinkSource(unit, app.instructions, app.literals)
+}
+
+fn link_assemble(units: List<LinkUnit>, code_start: Int, rodata_start: Int) -> LinkUnit {
     var symbols: List<LinkSymbol> = []
     var fixes: List<LinkFix> = []
+    var bases: List<List<Int>> = []
+    var ends = [0, 0, 0, 0, 0]
     var i = 0
     while i < len(units) {
         unit = units[i]
-        index = link_index(unit.symbols)
-        suffix = "$" + text(i)
-        bases = [0, link_align(len(code), 16), link_align(len(rodata), 16), link_align(len(data), 16), link_align(bss, 16)]
-        sizes = [0, len(unit.code), len(unit.rodata), len(unit.data), unit.bss]
+        base = [0, link_align(ends[1], 16), link_align(ends[2], 16), link_align(ends[3], 16), link_align(ends[4], 16)]
+        var size = [0, len(unit.code), len(unit.rodata), len(unit.data), unit.bss]
+        if i == 0 {
+            set size = put(size, 1, code_start + len(unit.code))
+            set size = put(size, 2, rodata_start + len(unit.rodata))
+        }
         var section = 1
         while section <= 4 {
-            total = bases[section] + sizes[section]
-            if sizes[section] < 0 or total > 2147483647 {
+            total = base[section] + size[section]
+            if size[section] < 0 or total > 2147483647 {
                 fail("ObjectTooLarge  Section sizes must fit in 31 bits.")
             }
-            if sizes[section] > 0 {
-                if section == 1 {
-                    while len(code) < bases[1] {
-                        set code = append(code, 0)
-                    }
-                    var c = 0
-                    while c < len(unit.code) {
-                        set code = append(code, unit.code[c])
-                        set c = c + 1
-                    }
-                } else if section == 2 {
-                    while len(rodata) < bases[2] {
-                        set rodata = append(rodata, 0)
-                    }
-                    var r = 0
-                    while r < len(unit.rodata) {
-                        set rodata = append(rodata, unit.rodata[r])
-                        set r = r + 1
-                    }
-                } else if section == 3 {
-                    while len(data) < bases[3] {
-                        set data = append(data, 0)
-                    }
-                    var w = 0
-                    while w < len(unit.data) {
-                        set data = append(data, unit.data[w])
-                        set w = w + 1
-                    }
-                } else {
-                    set bss = total
-                }
+            if size[section] > 0 {
+                set ends = put(ends, section, total)
             }
             set section = section + 1
         }
+        index = link_index(unit.symbols)
+        suffix = "$" + text(i)
+        var names: List<Text> = []
         var j = 0
         while j < len(unit.symbols) {
             sym = unit.symbols[j]
-            if sym.name == "" or sym.section < 0 or sym.section > 4 or sym.offset < 0 or sym.offset > sizes[sym.section] {
+            if sym.name == "" or sym.section < 0 or sym.section > 4 or sym.offset < 0 or sym.offset > size[sym.section] {
                 fail("InvalidObject  Symbol outside its section: " + sym.name)
             }
+            name = link_name(sym, suffix)
+            set names = append(names, name)
             if sym.section > 0 {
-                set symbols = append(symbols, LinkSymbol(link_name(sym, suffix), sym.section, sym.offset + bases[sym.section], sym.public))
+                set symbols = append(symbols, LinkSymbol(name, sym.section, sym.offset + base[sym.section], sym.public))
             }
             set j = j + 1
         }
         set j = 0
         while j < len(unit.fixups) {
             fix = unit.fixups[j]
-            if fix.section < 1 or fix.section > 3 or fix.offset < 0 or fix.offset + link_width(fix.kind) > sizes[fix.section] {
+            if fix.section < 1 or fix.section > 3 or fix.offset < 0 or fix.offset + link_width(fix.kind) > size[fix.section] {
                 fail("InvalidObject  Relocation outside its section: " + fix.name)
             }
             slot = link_lookup(index, fix.name)
             var target = fix.name
             if slot >= 0 {
-                set target = link_name(unit.symbols[slot], suffix)
+                set target = names[slot]
             }
-            set fixes = append(fixes, LinkFix(fix.section, bases[fix.section] + fix.offset, fix.kind, target, fix.addend))
+            set fixes = append(fixes, LinkFix(fix.section, base[fix.section] + fix.offset, fix.kind, target, fix.addend))
             set j = j + 1
+        }
+        set bases = append(bases, base)
+        set i = i + 1
+    }
+    code = link_contents(units, bases, 1, code_start, ends[1])
+    rodata = link_contents(units, bases, 2, rodata_start, ends[2])
+    data = link_contents(units, bases, 3, 0, ends[3])
+    return LinkUnit(code, rodata, data, ends[4], link_imports(symbols, fixes), fixes)
+}
+
+fn link_contents(units: List<LinkUnit>, bases: List<List<Int>>, section: Int, start: Int, end: Int) -> List<Int> {
+    var bytes: List<Int> = []
+    set bytes = reserve(bytes, end - start)
+    var i = 0
+    while i < len(units) {
+        var part = units[i].code
+        if section == 2 {
+            set part = units[i].rodata
+        } else if section == 3 {
+            set part = units[i].data
+        }
+        if len(part) > 0 {
+            at = bases[i][section]
+            while start + len(bytes) < at {
+                set bytes = append(bytes, 0)
+            }
+            var j = 0
+            while j < len(part) {
+                set bytes = append(bytes, part[j])
+                set j = j + 1
+            }
         }
         set i = i + 1
     }
-    return LinkUnit(code, rodata, data, bss, link_imports(symbols, fixes), fixes)
+    return bytes
 }

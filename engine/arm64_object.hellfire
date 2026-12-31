@@ -136,6 +136,13 @@ fn arm_object_header(size: Int, constants: Int, branches: Int, symbols: ArmSymbo
 fn arm_object_bytes(parts: List<List<Int>>, strings: List<Int>) -> List<Int> {
     var bytes: List<Int> = []
     var i = 0
+    var size = len(strings)
+    while i < len(parts) {
+        set size = size + 4 * len(parts[i])
+        set i = i + 1
+    }
+    set bytes = reserve(bytes, size)
+    set i = 0
     while i < len(parts) {
         words = parts[i]
         var j = 0

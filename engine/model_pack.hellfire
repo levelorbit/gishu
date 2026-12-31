@@ -41,7 +41,7 @@ fn model_program(resource: List<Int>, source: Text, file: Text, options: List<Te
     return analyze_file(scan(model_lz4_decode(resource) + driver), true)
 }
 
-fn model_compile(resource: List<Int>, source: Text, file: Text, options: List<Text>, target: Text) -> LinkUnit {
+fn model_compile(resource: List<Int>, source: Text, file: Text, options: List<Text>, target: Text) -> LinkSource {
     platform = standalone_target(target)
     program = model_program(resource, source, file, options)
     return standalone_unit(program, "!gs_tool,gs_error", platform)

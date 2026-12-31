@@ -67,12 +67,13 @@ fn standalone_sections(bytes: List<Int>, target: Text) -> List<SizeSymbol> {
     return sections
 }
 
-fn standalone_symbols(unit: LinkUnit, category: Text, start: Int, prior: List<SizeSymbol>) -> List<SizeSymbol> {
+fn standalone_symbols(input: LinkSource, category: Text, start: Int, prior: List<SizeSymbol>) -> List<SizeSymbol> {
     var section = 1
-    var end = len(unit.code)
+    unit = input.unit
+    var end = link_code_size(input)
     if category == "literal" {
         set section = 2
-        set end = len(unit.rodata)
+        set end = link_rodata_size(input)
     }
     var order: List<Int> = []
     var i = 0
@@ -118,7 +119,7 @@ fn standalone_symbols(unit: LinkUnit, category: Text, start: Int, prior: List<Si
     return out
 }
 
-fn standalone_map(app: LinkUnit, image: LinkUnit, bytes: List<Int>, target: Text) -> SizeMap {
+fn standalone_map(app: LinkSource, image: LinkSource, bytes: List<Int>, target: Text) -> SizeMap {
     sections = standalone_sections(bytes, target)
     var code = 0
     var constants = 0
@@ -133,7 +134,7 @@ fn standalone_map(app: LinkUnit, image: LinkUnit, bytes: List<Int>, target: Text
         set i = i + 1
     }
     var symbols = standalone_symbols(app, "function", 0, [])
-    set symbols = standalone_symbols(image, "runtime", link_align(len(app.code), 16), symbols)
+    set symbols = standalone_symbols(image, "runtime", link_align(link_code_size(app), 16), symbols)
     set symbols = standalone_symbols(app, "literal", 0, symbols)
     var functions = 0
     var runtime = 0
@@ -150,13 +151,13 @@ fn standalone_map(app: LinkUnit, image: LinkUnit, bytes: List<Int>, target: Text
         }
         set i = i + 1
     }
-    if code == 0 or code < len(image.code) or constants < len(image.rodata) or functions + runtime > code or literals > constants {
+    if code == 0 or code < link_code_size(image) or constants < link_rodata_size(image) or functions + runtime > code or literals > constants {
         fail("InvalidLinkMap  The linked sections and symbols do not agree.")
     }
     return SizeMap(code, functions, runtime, constants, literals, sections, symbols)
 }
 
-fn standalone_measure(app: LinkUnit, image: LinkUnit, bytes: List<Int>, target: Text, program: Program, standard: Int, model: Bool) -> StandaloneSize {
+fn standalone_measure(app: LinkSource, image: LinkSource, bytes: List<Int>, target: Text, program: Program, standard: Int, model: Bool) -> StandaloneSize {
     linked = standalone_map(app, image, bytes, target)
     var names: List<Text> = []
     var codes: List<Int> = []

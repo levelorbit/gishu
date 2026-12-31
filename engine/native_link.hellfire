@@ -84,35 +84,35 @@ fn standalone_x64_runtime(bundle: Bundle, target: Text, parts: List<Text>) -> Li
     return link_merge(units)
 }
 
-fn standalone_merge(app: LinkUnit, bundle: Bundle, target: Text, engine: Bool, payload: List<Int>) -> LinkUnit {
-    runtime = standalone_runtime(bundle, target, engine, app)
-    var parts = [app]
+fn standalone_merge(app: LinkSource, bundle: Bundle, target: Text, engine: Bool, payload: List<Int>) -> LinkSource {
+    runtime = standalone_runtime(bundle, target, engine, app.unit)
+    var parts: List<LinkUnit> = []
     if target == "macos-arm64" {
-        set parts = append(parts, macho_prune(runtime, app))
+        set parts = append(parts, macho_prune(runtime, app.unit))
     } else {
-        set parts = append(parts, link_x64_runtime(runtime, app))
+        set parts = append(parts, link_x64_runtime(runtime, app.unit))
     }
     if engine {
         set parts = append(parts, bundle_unit(payload, target))
     }
-    return link_merge(parts)
+    return link_after(app, parts)
 }
 
-fn standalone_link(image: LinkUnit, target: Text) -> List<Int> {
+fn standalone_link(image: LinkSource, target: Text) -> List<Int> {
     if target == "macos-arm64" {
         return macho_executable(image)
     }
     if target == "windows-x64" {
-        return pe_executable(image)
+        return pe_executable(image.unit)
     }
-    return elf_executable(image)
+    return elf_executable(image.unit)
 }
 
-fn standalone_unit(program: Program, entry: Text, target: Text) -> LinkUnit {
+fn standalone_unit(program: Program, entry: Text, target: Text) -> LinkSource {
     if target == "macos-arm64" {
-        return arm_unit(compile_native(program, entry))
+        return arm_product(compile_native(program, entry))
     }
-    return x64_unit(program, entry, false, target == "windows-x64")
+    return link_raw(x64_unit(program, entry, false, target == "windows-x64"))
 }
 
 fn standalone_object(program: Program, entry: Text, target: Text) -> List<Int> {

@@ -25,7 +25,7 @@ fn gs_tool() -> Int {
         runtime = standalone_runtime(bundle_open(os_bundle()), target, len(objects) == 1, program)
         set program = link_merge([program, link_x64_runtime(runtime, program)])
     }
-    image = standalone_link(program, target)
+    image = standalone_link(link_raw(program), target)
     if os_exists(args[2]) or not os_publish(args[2], image, true) {
         fail("FileError  Cannot create " + args[2] + ".")
     }

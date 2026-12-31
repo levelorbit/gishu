@@ -250,9 +250,9 @@ fn standalone_arm_assembly(program: Program, entry: Text, variant: Text, library
     return assembly
 }
 
-fn standalone_codegen(args: GsArgs, program: Program, entry: Text, target: Text) -> LinkUnit {
+fn standalone_codegen(args: GsArgs, program: Program, entry: Text, target: Text) -> LinkSource {
     if target == "macos-arm64" {
-        return arm_unit(standalone_arm_assembly(program, entry, gs_opt(args, "variant"), false))
+        return arm_product(standalone_arm_assembly(program, entry, gs_opt(args, "variant"), false))
     }
     return standalone_unit(program, entry, target)
 }
@@ -296,8 +296,8 @@ fn standalone_bare(args: GsArgs, source: Text, entry: Text, target: Text) -> Int
 }
 
 record StandaloneBuild {
-    app: LinkUnit,
-    image: LinkUnit,
+    app: LinkSource,
+    image: LinkSource,
     bytes: List<Int>,
     program: Program,
     model: Bool,
@@ -309,17 +309,17 @@ fn standalone_compile(args: GsArgs, source: Text, program: Program, entry: Text,
     if gs_flag(args, "std") {
         set standard = byte_count(source) - byte_count(bundle_text(bundle, "std"))
     }
-    var app = LinkUnit([], [], [], 0, [], [])
+    var app = link_raw(LinkUnit([], [], [], 0, [], []))
     if model {
         set app = model_compile(bundle_bytes(bundle, "models"), source, args.file, standalone_model_options(args), target)
     } else {
         set app = standalone_codegen(args, program, entry, target)
     }
     variant = gs_opt(args, "variant")
-    var image = LinkUnit([], [], [], 0, [], [])
+    var image = link_raw(LinkUnit([], [], [], 0, [], []))
     if variant == "chunks64" or variant == "chunks512" {
         runtime = standalone_arm_runtime(bundle, false, variant, "")
-        set image = link_merge([app, macho_prune(runtime, app)])
+        set image = link_after(app, [macho_prune(runtime, app.unit)])
     } else {
         set image = standalone_merge(app, bundle, target, model, [])
     }
@@ -401,7 +401,7 @@ fn standalone_accepts(args: GsArgs, model: Bool) -> Bool {
     return standalone_options(args, allowed)
 }
 
-fn standalone_build(args: GsArgs, source: Text, file: File, parts: AppParts, bundle: Bundle) -> Int {
+fn standalone_build(args: GsArgs, source: Text, file: File, parts: AppParts, resources: Bundle) -> Int {
     target = standalone_target(gs_option(args, "target", os_target()))
     var entry = standalone_entry(args)
     variant = gs_opt(args, "variant")
@@ -430,6 +430,10 @@ fn standalone_build(args: GsArgs, source: Text, file: File, parts: AppParts, bun
     }
     model = gs_opt(args, "profile") == "simulate" or gs_flag(args, "plan") or parts.model and profile == ""
     valid = standalone_accepts(args, model)
+    var bundle = resources
+    if len(bundle.entries) == 0 and (model or args.action != "emit" and not gs_flag(args, "library")) {
+        set bundle = bundle_open(os_bundle())
+    }
     if gs_flag(args, "strict") or gs_flag(args, "no-alloc") or gs_flag(args, "no-new-hosts") {
         check_request = GsArgs("check", args.file, [], args.flags, args.values, args.json, false)
         checked = gs_source_command(check_request, profile, source)
@@ -518,7 +522,7 @@ fn standalone_dispatch(args: GsArgs) -> Int {
     }
     experiment = args.action == "optimize" or args.action == "compare" or args.action == "explain" and (gs_flag(args, "challenge") or gs_flag(args, "inputs") or gs_flag(args, "arg") or gs_flag(args, "workloads"))
     var bundle = Bundle([], [])
-    if gs_flag(args, "std") or args.action == "docs" and args.file == "" or gs_has(["build", "size", "emit", "run", "call", "implicit"], args.action) {
+    if gs_flag(args, "std") or args.action == "docs" and args.file == "" {
         set bundle = bundle_open(os_bundle())
     }
     source = standalone_source(args, bundle)

@@ -19,16 +19,17 @@ record MachEdit {
     signature_size: Int
 }
 
-fn mach_layout(unit: LinkUnit, imports: MachImports, start: Int) -> MachLayout {
+fn mach_layout(source: LinkSource, imports: MachImports, start: Int) -> MachLayout {
+    unit = source.unit
     if len(imports.names) * 8 > 16384 {
         fail("ObjectTooLarge  Mach-O symbol pointers exceed one chained-fixup page.")
     }
-    if len(unit.code) % 4 != 0 or unit.bss < 0 {
+    if link_code_size(source) % 4 != 0 or unit.bss < 0 {
         fail("InvalidObject  Invalid ARM64 code or zero-fill size.")
     }
-    stubs = start + len(unit.code)
+    stubs = start + link_code_size(source)
     constants = link_align(stubs + imports.stubs * 12, 16)
-    got = link_align(constants + len(unit.rodata), 16384)
+    got = link_align(constants + link_rodata_size(source), 16384)
     data = link_align(got + len(imports.names) * 8, 16384)
     bss = link_align(data + len(unit.data), 16)
     edit_file = link_align(bss, 16384)
@@ -44,7 +45,7 @@ fn mach_layout(unit: LinkUnit, imports: MachImports, start: Int) -> MachLayout {
         set segments = segments + 1
     }
     bases = [0, start, constants, data, bss]
-    sizes = [0, len(unit.code), len(unit.rodata), len(unit.data), unit.bss]
+    sizes = [0, link_code_size(source), link_rodata_size(source), len(unit.data), unit.bss]
     return MachLayout(bases, sizes, stubs, got, edit_file, edit_vm, segments)
 }
 
@@ -224,20 +225,21 @@ fn mach_header(layout: MachLayout, imports: MachImports, edit: MachEdit, entry: 
     return link_pad(bytes, link_align(len(bytes), 16))
 }
 
-fn macho_executable(unit: LinkUnit) -> List<Int> {
+fn macho_executable(source: LinkSource) -> List<Int> {
+    unit = source.unit
     index = link_index(unit.symbols)
     main_id = link_lookup(index, "_main")
     if main_id < 0 or unit.symbols[main_id].section != 1 {
         fail("MissingEntry  No _main symbol in __text.")
     }
     entry = unit.symbols[main_id].offset
-    if entry < 0 or entry % 4 != 0 or entry >= len(unit.code) {
+    if entry < 0 or entry % 4 != 0 or entry >= link_code_size(source) {
         fail("InvalidEntry  Expected an aligned ARM64 entry point in __text.")
     }
     imports = mach_imports(unit, index)
     empty = MachEdit([], 0, 0, 0, 0, 0, 0, 0)
-    header_size = len(mach_header(mach_layout(unit, imports, 0), imports, empty, entry))
-    layout = mach_layout(unit, imports, header_size)
+    header_size = len(mach_header(mach_layout(source, imports, 0), imports, empty, entry))
+    layout = mach_layout(source, imports, header_size)
     edit = mach_edit(layout, imports)
     header = mach_header(layout, imports, edit, entry)
     parts = [header, unit.code, mach_stubs(imports, layout), unit.rodata, mach_got(imports), unit.data, edit.bytes]
@@ -250,6 +252,21 @@ fn macho_executable(unit: LinkUnit) -> List<Int> {
         while len(bytes) < addresses[i] {
             set bytes = append(bytes, 0)
         }
+        if i == 1 or i == 3 {
+            var words = source.instructions
+            if i == 3 {
+                set words = source.literals
+            }
+            var k = 0
+            while k < len(words) {
+                word32 = words[k]
+                set bytes = append(bytes, word32 % 256)
+                set bytes = append(bytes, word32 / 256 % 256)
+                set bytes = append(bytes, word32 / 65536 % 256)
+                set bytes = append(bytes, word32 / 16777216)
+                set k = k + 1
+            }
+        }
         part = parts[i]
         var j = 0
         while j < len(part) {
@@ -261,15 +278,11 @@ fn macho_executable(unit: LinkUnit) -> List<Int> {
     if len(bytes) != edit.signature {
         fail("InvalidLayout  Incorrect Mach-O signature offset.")
     }
-    var patched = check_fill(len(unit.code) / 4, 0)
+    valid = mach_sites(unit.fixups, layout.sizes[1])
     set i = 0
     while i < len(unit.fixups) {
         fix = unit.fixups[i]
-        word32 = mach_patch(unit, index, imports, layout, fix)
-        if patched[fix.offset / 4] != 0 {
-            fail("InvalidRelocation  Multiple ARM64 relocations at byte " + text(fix.offset) + ".")
-        }
-        set patched = put(patched, fix.offset / 4, 1)
+        word32 = mach_patch(bytes, unit, index, imports, layout, fix)
         at = header_size + fix.offset
         set bytes = put(bytes, at, word32 % 256)
         set bytes = put(bytes, at + 1, word32 / 256 % 256)

@@ -2,7 +2,8 @@ fn qa_arm_runtime(input: Text, output: Text, generated: Bool) -> Text {
     source = os_read(input)
     var unit = LinkUnit([], [], [], 0, [], [])
     if generated {
-        set unit = arm_unit(source)
+        product = arm_product(source)
+        set unit = LinkUnit(mach_words(product.instructions), mach_words(product.literals), [], 0, product.unit.symbols, product.unit.fixups)
         if not os_save_bytes(output + ".native.o", arm_native_object(source)) {
             fail("FileError  Cannot save ARM64 object")
         }

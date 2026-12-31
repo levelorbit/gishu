@@ -88,10 +88,36 @@ fn mach_page_offset(instruction: Int, target: Int, got: Bool) -> Int {
     return instruction + target % 4096 / scale * 1024
 }
 
-fn mach_patch(unit: LinkUnit, index: LinkIndex, imports: MachImports, layout: MachLayout, fix: LinkFix) -> Int {
-    if fix.section != 1 or fix.offset < 0 or fix.offset % 4 != 0 or fix.offset > len(unit.code) - 4 {
-        fail("InvalidRelocation  Expected an aligned ARM64 instruction in __text.")
+fn mach_sites(fixes: List<LinkFix>, size: Int) -> Bool {
+    var ordered = true
+    var prior = -1
+    var i = 0
+    while i < len(fixes) {
+        fix = fixes[i]
+        if fix.section != 1 or fix.offset < 0 or fix.offset % 4 != 0 or fix.offset > size - 4 {
+            fail("InvalidRelocation  Expected an aligned ARM64 instruction in __text.")
+        }
+        set ordered = ordered and fix.offset > prior
+        set prior = fix.offset
+        set i = i + 1
     }
+    if ordered {
+        return true
+    }
+    var patched = check_fill(size / 4, 0)
+    set i = 0
+    while i < len(fixes) {
+        at = fixes[i].offset / 4
+        if patched[at] != 0 {
+            fail("InvalidRelocation  Multiple ARM64 relocations at byte " + text(fixes[i].offset) + ".")
+        }
+        set patched = put(patched, at, 1)
+        set i = i + 1
+    }
+    return true
+}
+
+fn mach_patch(bytes: List<Int>, unit: LinkUnit, index: LinkIndex, imports: MachImports, layout: MachLayout, fix: LinkFix) -> Int {
     id = link_lookup(index, fix.name)
     if id < 0 {
         fail("UndefinedSymbol  No symbol named '" + fix.name + "'.")
@@ -116,13 +142,13 @@ fn mach_patch(unit: LinkUnit, index: LinkIndex, imports: MachImports, layout: Ma
             fail("InvalidRelocation  Bad section for '" + fix.name + "'.")
         }
         relative = symbol.offset + fix.addend
-        if relative < 0 or relative > layout.sizes[symbol.section] or fix.kind == "call26" and relative == len(unit.code) {
+        if relative < 0 or relative > layout.sizes[symbol.section] or fix.kind == "call26" and relative == layout.sizes[1] {
             fail("InvalidRelocation  Target outside section for '" + fix.name + "'.")
         }
         set target = layout.bases[symbol.section] + relative
     }
     address = layout.bases[1] + fix.offset
-    instruction = link_read32(unit.code, fix.offset)
+    instruction = link_read32(bytes, address)
     if fix.kind == "call26" {
         if instruction != arm_hex("14000000") and instruction != arm_hex("94000000") {
             fail("InvalidRelocation  Expected B or BL with a zero displacement.")
