@@ -92,9 +92,22 @@ record RebuildCode {
     models: List<Int>
 }
 
+record RebuildAssembly {
+    source: Text,
+    models: List<Int>
+}
+
+fn rebuild_assembly(program: Program) -> RebuildAssembly {
+    return RebuildAssembly(compile_native(program, "!gs_tool,gs_error"), model_sources(program))
+}
+
 fn rebuild_code(root: Text, path: Text, target: Text) -> RebuildCode {
+    if target == "macos-arm64" {
+        generated = rebuild_assembly(standalone_sources(root, path))
+        return RebuildCode(arm_product(generated.source), generated.models)
+    }
     program = standalone_sources(root, path)
-    return RebuildCode(standalone_unit(program, "!gs_tool,gs_error", target), model_sources(program))
+    return RebuildCode(standalone_x64_unit(program, "!gs_tool,gs_error", target), model_sources(program))
 }
 
 fn rebuild_bundle(root: Text, models: List<Int>) -> Bundle {

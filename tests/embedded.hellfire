@@ -5,5 +5,16 @@ fn qa_embedded_index() -> Bool {
     if not started or calls < 1 or len(bundle.entries) == 0 or os_meter_bytes() >= os_bundle_size() {
         fail("BundleTest  Opening the index should not load every resource.")
     }
+    data = check_fill(8192, 42)
+    files = [BundleFile("a", data), BundleFile("empty", []), BundleFile("b", data)]
+    packing = os_meter_start()
+    payload = bundle_unit(bundle_pack(files).bytes, os_target()).rodata
+    allocated = os_meter_stop()
+    if not packing or allocated < 1 or os_meter_bytes() >= len(payload) * 11 {
+        fail("BundleTest  Pack the size and resources into a single buffer.")
+    }
+    if link_read64(payload, 0) != len(payload) - 8 or payload[8] != 71 or payload[len(payload) - 1] != 42 {
+        fail("BundleTest  Incorrect size prefix or resource bounds.")
+    }
     return true
 }

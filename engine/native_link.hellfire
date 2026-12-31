@@ -108,10 +108,7 @@ fn standalone_link(image: LinkSource, target: Text) -> List<Int> {
     return elf_executable(image)
 }
 
-fn standalone_unit(program: Program, entry: Text, target: Text) -> LinkSource {
-    if target == "macos-arm64" {
-        return arm_product(compile_native(program, entry))
-    }
+fn standalone_x64_unit(program: Program, entry: Text, target: Text) -> LinkSource {
     return link_x64_source(x64_unit(program, entry, false, target == "windows-x64"))
 }
 

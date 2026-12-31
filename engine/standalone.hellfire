@@ -254,7 +254,7 @@ fn standalone_codegen(args: GsArgs, program: Program, entry: Text, target: Text)
     if target == "macos-arm64" {
         return arm_product(standalone_arm_assembly(program, entry, gs_opt(args, "variant"), false))
     }
-    return standalone_unit(program, entry, target)
+    return standalone_x64_unit(program, entry, target)
 }
 
 fn standalone_emit(args: GsArgs, program: Program, entry: Text, target: Text) -> Int {

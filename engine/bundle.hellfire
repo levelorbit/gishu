@@ -80,8 +80,7 @@ fn bundle_raw(bundle: Bundle, item: BundleEntry) -> List<Int> {
 }
 
 fn bundle_pack(files: List<BundleFile>) -> Bundle {
-    var bytes = [71, 83, 55, 1]
-    var entries: List<BundleEntry> = []
+    var length = 4
     var i = 0
     while i < len(files) {
         item = files[i]
@@ -89,6 +88,16 @@ fn bundle_pack(files: List<BundleFile>) -> Bundle {
         if n == 0 or n > 255 or len(item.bytes) > 4294967295 {
             fail("InvalidBundle  Invalid resource name or size.")
         }
+        set length = length + 5 + n + len(item.bytes)
+        set i = i + 1
+    }
+    header = link_append(link_u64([], length), [71, 83, 55, 1])
+    var bytes = reserve(header, 8 + length)
+    var entries: List<BundleEntry> = []
+    set i = 0
+    while i < len(files) {
+        item = files[i]
+        n = byte_count(item.name)
         set bytes = append(bytes, n)
         size = len(item.bytes)
         set bytes = append(bytes, size % 256)
@@ -116,7 +125,10 @@ fn bundle_unit(bytes: List<Int>, target: Text) -> LinkUnit {
     if target == "macos-arm64" {
         set symbol = "_gi_bundle"
     }
-    payload = link_append(link_u64([], len(bytes)), bytes)
+    var payload = bytes
+    if len(bytes) == 0 {
+        set payload = link_u64([], 0)
+    }
     return LinkUnit([], payload, [], 0, [LinkSymbol(symbol, 2, 0, true)], [])
 }
 

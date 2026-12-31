@@ -43,6 +43,9 @@ fn model_program(resource: List<Int>, source: Text, file: Text, options: List<Te
 
 fn model_compile(resource: List<Int>, source: Text, file: Text, options: List<Text>, target: Text) -> LinkSource {
     platform = standalone_target(target)
+    if platform == "macos-arm64" {
+        return arm_product(compile_native(model_program(resource, source, file, options), "!gs_tool,gs_error"))
+    }
     program = model_program(resource, source, file, options)
-    return standalone_unit(program, "!gs_tool,gs_error", platform)
+    return standalone_x64_unit(program, "!gs_tool,gs_error", platform)
 }
