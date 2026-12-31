@@ -171,6 +171,7 @@ fn x64_block(outer: X64Scope, lines: List<IrStatement>, root: Bool) -> X64Block 
                 branch = x64_branch(scope, line)
                 set part = x64_bound_accesses(scope, lines, i, branch.code)
                 set part = x64_affine(scope, lines, i, part)
+                set part = x64_periodic_branch(scope, lines, i, part)
                 set terminal = branch.terminal
             }
         } else if line.op == "edits" {

@@ -159,7 +159,7 @@ fn x64_signs(code: List<X64Op>, slots: Int, parameters: Int) -> List<Int> {
                 var safe = op == "not" or comparison_operator(op)
                 if op == "copy" or op == "%" or op == "/" {
                     set safe = x64_nonnegative(signs, item.args[0])
-                } else if op == "+" or op == "*" {
+                } else if (op == "+" or op == "*") and item.name != "wrap" {
                     set safe = x64_nonnegative(signs, item.args[0]) and x64_nonnegative(signs, item.args[1])
                 }
                 if not safe {
@@ -692,7 +692,7 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
                 set data = append(data, body[j])
                 set j = j + 1
             }
-            if item.name != "safe" and (op == "+" or op == "-" or op == "*" or op == "neg") or op == "index" {
+            if item.name != "safe" and item.name != "wrap" and (op == "+" or op == "-" or op == "*" or op == "neg") or op == "index" {
                 var fault = overflow
                 var passed = 113
                 if op == "index" {
@@ -722,6 +722,9 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
             } else if branch {
                 var label = i + 1 + item.extra
                 while label < len(code) and code[label].op == "jump" and code[label].extra >= 0 {
+                    set label = label + 1 + code[label].extra
+                }
+                if label < len(code) and code[label].op == "jump" {
                     set label = label + 1 + code[label].extra
                 }
                 set branches = append(branches, X64Branch(x64_max_pc(data, branches), label, 0, body[end]))

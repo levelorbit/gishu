@@ -57,6 +57,36 @@ fn counted(n: Int) -> Int {
     return total
 }
 
+fn upper_period(limit: Int, seed: Int) -> Int {
+    var total = seed
+    var i = 9223372036854775805
+    while i < limit {
+        if i % 5 == 0 {
+            set total = total + 1
+        } else {
+            set total = total - 2
+        }
+        set i = i + 1
+    }
+    return total
+}
+
+fn shortening(n: Int) -> Int {
+    var stop = n
+    var total = 0
+    var i = 0
+    while i < stop {
+        if i % 5 == 0 {
+            set stop = stop - 3
+        } else {
+            if i > n { return -1 }
+            set total = total + 1
+        }
+        set i = i + 1
+    }
+    return total * 100 + i
+}
+
 fn affine(n: Int) -> Int {
     var value = -1
     var i = 0
@@ -171,6 +201,8 @@ fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 19 { return strings(n, limit) }
     if mode == 20 { return hazards(n, limit) }
     if mode == 21 { return intermittent(n) }
+    if mode == 22 { return upper_period(n, limit) }
+    if mode == 23 { return shortening(n) }
     a = 0 == n % 12
     b = n % 3 != 0
     if a { return 1 }
@@ -253,6 +285,15 @@ check 208 17 8 1
 check 308 18 8 2
 check 5 19 12345 0
 check 60 21 3 0
+# The private next multiple crosses MaxInt. The next iteration misses and both arms still trap.
+check 8 22 9223372036854775805 8
+check 9 22 9223372036854775806 8
+check 7 22 "$max" 8
+reject Overflow 22 "$max" "$max"
+reject Overflow 22 "$max" "$min"
+# A shrinking bound can fall below the counter without ever equaling it.
+check 406 23 10 0
+check 1 23 2 0
 reject Bounds 14 8 -1
 reject Bounds 14 8 3
 reject Bounds 15 0 0

@@ -210,3 +210,79 @@ fn x64_affine(scope: X64Scope, lines: List<IrStatement>, at: Int, code: List<X64
     set result = put(result, i + 1, x64_copy(sum_op.dst, x64_slot(slot)))
     return x64_merge([x64_copy(slot, x64_imm(init))], result)
 }
+
+fn x64_periodic_branch(scope: X64Scope, lines: List<IrStatement>, at: Int, code: List<X64Op>) -> List<X64Op> {
+    last = len(code) - 1
+    if at == 0 or last < 5 or lines[at].op != "while" or code[0].op != "branch" or code[0].name != "<" or code[0].extra != last or code[last].op != "branch" or code[last].extra != -last {
+        return code
+    }
+    start = lines[at - 1]
+    if (start.op != "var" and start.op != "set") or start.value.op != "int" or start.value.number < 0 {
+        return code
+    }
+    test = code[0].args
+    increment = code[last - 1]
+    if increment.name != "safe" or increment.op != "+" or increment.args[1].slot != -1 or increment.args[1].number != 1 or increment.dst != test[0].slot or increment.dst != x64_local(scope, start.target) {
+        return code
+    }
+    var gate = 1
+    while gate < last and not x64_is_branch(code[gate].op) {
+        set gate = gate + 1
+    }
+    item = code[gate]
+    if item.op != "branch" or item.name != "nonmultiple" or item.extra <= 0 {
+        return code
+    }
+    if item.args[0].slot != increment.dst {
+        alias = code[gate - 1]
+        if alias.op != "copy" or alias.dst != item.args[0].slot or alias.args[0].slot != increment.dst {
+            return code
+        }
+    }
+    divisor = item.args[1].number
+    arm = gate + 1 + item.extra
+    if ir_power(divisor) > 0 or start.value.number % divisor != 0 or arm >= last - 1 or code[arm - 1].op != "jump" or arm + code[arm - 1].extra != last - 1 {
+        return code
+    }
+    var slot = len(scope.locals)
+    var relation = "!="
+    var i = 1
+    while i < last - 1 {
+        part = code[i]
+        if x64_is_branch(part.op) {
+            target = i + 1 + part.extra
+            if part.extra < 0 or target >= last or i > gate and i < arm and target >= arm and target != last - 1 {
+                return code
+            }
+        }
+        if part.dst >= 0 and part.dst == test[1].slot {
+            set relation = "<"
+        }
+        set slot = ir_max(slot, part.dst + 1)
+        set i = i + 1
+    }
+    multiple = x64_slot(slot)
+    var result = [x64_copy(slot, x64_imm(start.value.number)), X64Op("branch", -1, test, last + 2, "<"), x64_jump(last + 2 - arm)]
+    hit = len(result)
+    set result = append(result, X64Op("+", slot, [multiple, x64_imm(divisor)], 0, "wrap"))
+    set i = arm
+    while i < last {
+        set result = append(result, code[i])
+        set i = i + 1
+    }
+    advance = len(result) - 1
+    set result = append(result, X64Op("branch", -1, test, arm - 1, relation))
+    set i = 1
+    while i < arm {
+        part = code[i]
+        if i == gate {
+            set result = append(result, X64Op("branch", -1, [test[0], multiple], hit - len(result) - 1, "!="))
+        } else if x64_is_branch(part.op) and i + 1 + part.extra == last - 1 {
+            set result = append(result, X64Op(part.op, part.dst, part.args, advance - len(result) - 1, part.name))
+        } else {
+            set result = append(result, part)
+        }
+        set i = i + 1
+    }
+    return result
+}

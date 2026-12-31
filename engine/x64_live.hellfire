@@ -94,7 +94,12 @@ fn x64_copies(ops: List<X64Op>, incoming: List<Int>) -> List<X64Op> {
     while i > 0 {
         set i = i - 1
         item = code[i]
-        if item.op == "copy" and item.args[0].slot >= 0 {
+        if item.op == "copy" and item.args[0].slot == -1 and i > 0 and incoming[i] == 0 {
+            previous = code[i - 1]
+            if previous.op == "branch" and previous.name == "==" and previous.args[0].slot == item.dst and previous.args[1].slot == -1 and previous.args[1].number == item.args[0].number {
+                set code = put(code, i, skip)
+            }
+        } else if item.op == "copy" and item.args[0].slot >= 0 {
             if not x64_live_after(code, i, item.dst) {
                 set code = put(code, i, skip)
             } else {
