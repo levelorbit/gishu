@@ -5313,7 +5313,7 @@ gi_linux_icu.once:
 .L__const.gi_resolve_icu.path:
 	.asciz	"libicuuc.so.00"
 .L.str.18:
-	.asciz	"UnicodeError  Install the system ICU runtime (libicuuc).\n"
+	.asciz	"UnicodeError: Install the system ICU runtime (libicuuc).\n"
 .L.str.19:
 	.asciz	"ucasemap_open"
 

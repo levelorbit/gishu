@@ -138,7 +138,7 @@ static void gi_resolve_icu(void) {
         suffix[2] = path[13] = (char)('0' + version % 10);
         library = dlopen(path, 2 /* RTLD_NOW */);
     }
-    if (!library) gi_fault("UnicodeError  Install the system ICU runtime (libicuuc).");
+    if (!library) gi_fault("UnicodeError: Install the system ICU runtime (libicuuc).");
     if (dlsym(library, "ucasemap_open")) suffix[0] = 0;
 #define GI_ICU(dest, name) do { \
     void *address = gi_icu_symbol(library, name, suffix); \

@@ -62,6 +62,28 @@ failure Bounds probe "$integers" bounds_or_fault --arg index=1..2 --save-failure
 offline ./hellfire replay bounds.gtrace --json >out
 grep -Fq '"match":true' out
 if grep -Fq '"path":' out; then echo 'Assigned a typed path to a replayed trap' >&2; exit 1; fi
+if [ "${header##* }" = linux-x64 ]; then
+    # Missing ICU is a runtime fault even when another branch declares the same name.
+    cat >unicode.hellfire <<'GI'
+fn named() -> Text fails(UnicodeError) {
+    fail(UnicodeError, "deliberate")
+}
+
+fn main(x: Text) -> Text fails(UnicodeError) {
+    if x == "stop" { return named() }
+    return text_upper(x)
+}
+GI
+    failure '"path":["main","named"]' run unicode.hellfire stop
+    if offline ./hellfire run unicode.hellfire é >out 2>err; then
+        test "$(cat out)" = É
+        test ! -s err
+    else
+        failure '"code":"UnicodeError"' run unicode.hellfire é
+        grep -Fq 'Install the system ICU runtime' out
+        if grep -Fq '"path":' out; then echo 'Assigned a typed path to missing ICU' >&2; exit 1; fi
+    fi
+fi
 offline ./hellfire docs --json >api
 grep -Fq '"title":"parse_int"' api
 failure 'primary source file' docs --with missing.hellfire

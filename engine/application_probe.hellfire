@@ -5,6 +5,9 @@ record AppInterval {
 }
 
 fn app_status(message: Text) -> Text {
+    if message == "UnicodeError" or gs_starts(message, "UnicodeError: ") {
+        return "UnicodeError"
+    }
     if gs_has(["Bounds", "Overflow", "DivideByZero", "Utf8Boundary", "StackLimit", "InvalidUtf8", "OutOfMemory"], message) {
         return message
     }
