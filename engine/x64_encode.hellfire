@@ -385,6 +385,12 @@ fn x64_immediate_op(op: Text, n: Int) -> List<Int> {
 }
 
 fn x64_immediate_reg(op: Text, n: Int, reg: Int) -> List<Int> {
+    if (n == 1 or n == -1) and (op == "+" or op == "-") {
+        if (op == "+") == (n == 1) {
+            return [72 + reg / 8, 255, 192 + reg % 8]
+        }
+        return [72 + reg / 8, 255, 200 + reg % 8]
+    }
     var extension = 248
     if op == "+" {
         set extension = 192

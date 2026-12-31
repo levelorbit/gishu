@@ -203,6 +203,8 @@ fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 21 { return intermittent(n) }
     if mode == 22 { return upper_period(n, limit) }
     if mode == 23 { return shortening(n) }
+    if mode == 24 { return n - -1 }
+    if mode == 25 { return n + -1 }
     a = 0 == n % 12
     b = n % 3 != 0
     if a { return 1 }
@@ -294,6 +296,10 @@ reject Overflow 22 "$max" "$min"
 # A shrinking bound can fall below the counter without ever equaling it.
 check 406 23 10 0
 check 1 23 2 0
+check -6 24 -7 0
+check -8 25 -7 0
+reject Overflow 24 "$max" 0
+reject Overflow 25 "$min" 0
 reject Bounds 14 8 -1
 reject Bounds 14 8 3
 reject Bounds 15 0 0
