@@ -364,5 +364,5 @@ fn arm_product(assembly: Text) -> LinkSource {
         set fixups = append(fixups, LinkFix(1, encoded.pending[i + 1], kind, symbols[item % 16777216].name, 0))
         set i = i + 2
     }
-    return LinkSource(LinkUnit([], [], [], 0, symbols, fixups), encoded.words, image.constants.words)
+    return LinkSource(LinkUnit([], [], [], 0, symbols, fixups), encoded.words, image.constants.words, 4)
 }

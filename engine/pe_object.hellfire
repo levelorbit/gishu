@@ -4,9 +4,10 @@ record PeReferences {
     unwind_size: Int
 }
 
-fn pe_references(unit: LinkUnit, index: LinkIndex) -> PeReferences {
+fn pe_references(source: LinkSource, index: LinkIndex) -> PeReferences {
+    unit = source.unit
     var fixes = unit.fixups
-    sizes = [0, len(unit.code), len(unit.rodata), len(unit.data), unit.bss]
+    sizes = [0, link_code_size(source), link_rodata_size(source), len(unit.data), unit.bss]
     var last_end = 0
     var unwind_size = 0
     var i = 0
@@ -23,15 +24,21 @@ fn pe_references(unit: LinkUnit, index: LinkIndex) -> PeReferences {
                 fail("InvalidUnwind  Missing or overlapping Windows function range for '" + key + "'.")
             }
             data = unit.symbols[info]
-            if data.section != 2 or data.offset % 4 != 0 or data.offset + 4 > len(unit.rodata) {
+            var bytes = source.literals
+            var at = data.offset
+            if at >= len(bytes) {
+                set at = at - len(bytes)
+                set bytes = unit.rodata
+            }
+            if data.section != 2 or data.offset < 0 or data.offset % 4 != 0 or at + 4 > len(bytes) {
                 fail("InvalidUnwind  Invalid Windows unwind record for '" + key + "'.")
             }
-            if unit.rodata[data.offset] != 1 {
+            if bytes[at] != 1 {
                 fail("UnsupportedObject  Expected version 1 Windows unwind data without handlers or chaining.")
             }
-            prologue = unit.rodata[data.offset + 1]
-            codes = unit.rodata[data.offset + 2]
-            if prologue > unit.symbols[end].offset - symbol.offset or data.offset + 4 + link_align(2 * codes, 4) > len(unit.rodata) {
+            prologue = bytes[at + 1]
+            codes = bytes[at + 2]
+            if prologue > unit.symbols[end].offset - symbol.offset or at + 4 + link_align(2 * codes, 4) > len(bytes) {
                 fail("InvalidUnwind  Invalid Windows prologue or truncated unwind codes for '" + key + "'.")
             }
             set fixes = append(fixes, LinkFix(5, unwind_size, "rva32", symbol.name, 0))
@@ -43,6 +50,7 @@ fn pe_references(unit: LinkUnit, index: LinkIndex) -> PeReferences {
         set i = i + 1
     }
     var targets: List<Int> = []
+    set targets = reserve(targets, len(fixes))
     set i = 0
     while i < len(fixes) {
         fix = fixes[i]
@@ -214,7 +222,7 @@ fn coff_emit_relocs(refs: PeReferences, section: Int) -> List<Int> {
 }
 
 fn pe_object(unit: LinkUnit) -> List<Int> {
-    refs = pe_references(unit, link_index(unit.symbols))
+    refs = pe_references(link_raw(unit), link_index(unit.symbols))
     var count = 4
     if refs.unwind_size > 0 {
         set count = 5

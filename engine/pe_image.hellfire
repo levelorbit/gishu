@@ -103,9 +103,10 @@ fn pe_optional(sections: List<PeSection>, tables: PeTables, entry: Int, headers:
     return pe_directory(opt, 12, tables.iat, tables.iat_size)
 }
 
-fn pe_image(unit: LinkUnit, refs: PeReferences, bases: List<Int>, entry: Int, tables: PeTables, reloc: List<Int>, addresses: List<Int>) -> List<Int> {
-    code = len(unit.code) + len(tables.thunks)
-    rodata = link_align(len(unit.rodata), 8) + len(tables.imports)
+fn pe_image(source: LinkSource, refs: PeReferences, bases: List<Int>, entry: Int, tables: PeTables, reloc: List<Int>, addresses: List<Int>) -> List<Int> {
+    unit = source.unit
+    code = link_code_size(source) + len(tables.thunks)
+    rodata = link_align(link_rodata_size(source), 8) + len(tables.imports)
     writable = bases[4] - bases[3] + unit.bss
     extent = bases[6] + link_align(len(reloc), 4096)
     if extent > 2147483648 {
@@ -153,23 +154,30 @@ fn pe_image(unit: LinkUnit, refs: PeReferences, bases: List<Int>, entry: Int, ta
     coff = pe_file_header(count, 0, 0, 240, 34)
     opt = pe_optional(sections, tables, entry, size, cursor, extent)
     header = link_append(link_append(link_append(signature, coff), opt), headers)
-    parts = [unit.code, tables.thunks, unit.rodata, tables.imports, unit.data, reloc]
-    starts = [files[1], files[1] + len(unit.code), files[2], files[2] + link_align(len(unit.rodata), 8), files[3], files[6]]
+    parts = [source.instructions, unit.code, tables.thunks, source.literals, unit.rodata, tables.imports, unit.data, reloc]
+    starts = [
+        files[1], files[1] + len(source.instructions), files[1] + link_code_size(source),
+        files[2], files[2] + len(source.literals), files[2] + link_align(link_rodata_size(source), 8),
+        files[3], files[6]
+    ]
     return pe_emit(header, parts, starts, cursor, refs, files, bases, addresses)
 }
 
-fn pe_executable(unit: LinkUnit) -> List<Int> {
+fn pe_executable(source: LinkSource) -> List<Int> {
+    unit = source.unit
+    code_size = link_code_size(source)
+    rodata_size = link_align(link_rodata_size(source), 8)
     index = link_index(unit.symbols)
     start = link_lookup(index, "gi_start")
-    if start < 0 or unit.symbols[start].section != 1 or unit.symbols[start].offset >= len(unit.code) {
+    if start < 0 or unit.symbols[start].section != 1 or unit.symbols[start].offset >= code_size {
         fail("MissingEntry  PE32+ requires executable code at gi_start.")
     }
-    refs = pe_references(unit, index)
+    refs = pe_references(source, index)
     deps = pe_dependencies(index)
     code = 4096
-    rodata = link_align(code + len(unit.code) + deps.code_size, 4096)
-    tables = pe_tables(deps, len(unit.symbols), rodata + link_align(len(unit.rodata), 8), code + len(unit.code))
-    data = link_align(rodata + link_align(len(unit.rodata), 8) + len(tables.imports), 4096)
+    rodata = link_align(code + code_size + deps.code_size, 4096)
+    tables = pe_tables(deps, len(unit.symbols), rodata + rodata_size, code + code_size)
+    data = link_align(rodata + rodata_size + len(tables.imports), 4096)
     bss = data + link_align(len(unit.data), 16)
     unwind = link_align(bss + unit.bss, 4096)
     reloc = link_align(unwind + refs.unwind_size, 4096)
@@ -187,5 +195,5 @@ fn pe_executable(unit: LinkUnit) -> List<Int> {
         set i = i + 1
     }
     blocks = pe_base_relocs(refs, bases, reloc)
-    return pe_image(unit, refs, bases, addresses[start], tables, blocks, addresses)
+    return pe_image(source, refs, bases, addresses[start], tables, blocks, addresses)
 }

@@ -70,7 +70,7 @@ fn elf_header(entry: Int, segment_count: Int, table: Int, names: Int) -> List<In
     return link_u16(out, names)
 }
 
-fn elf_file(parts: List<ElfSection>, offsets: List<Int>, entry: Int, segments: List<Int>) -> List<Int> {
+fn elf_file(source: LinkSource, parts: List<ElfSection>, offsets: List<Int>, entry: Int, segments: List<Int>) -> List<Int> {
     var names = [0]
     var positions: List<Int> = []
     var i = 0
@@ -96,13 +96,24 @@ fn elf_file(parts: List<ElfSection>, offsets: List<Int>, entry: Int, segments: L
         }
         row = [positions[i] + part.kind * 4294967296, part.flags, address, offset, part.size, part.link + part.info * 4294967296, part.alignment, part.stride]
         set entries = link_append(entries, elf_words(row))
-        if offset < len(bytes) or part.kind != 8 and part.size != len(part.bytes) {
+        var prefix: List<Int> = []
+        if part.name == ".text" {
+            set prefix = source.instructions
+        } else if part.name == ".rodata" {
+            set prefix = source.literals
+        }
+        if offset < len(bytes) or part.kind != 8 and part.size != len(part.bytes) + len(prefix) {
             fail("InvalidObject  Inconsistent ELF layout for " + part.name)
         }
         while len(bytes) < offset {
             set bytes = append(bytes, 0)
         }
         var k = 0
+        while k < len(prefix) {
+            set bytes = append(bytes, prefix[k])
+            set k = k + 1
+        }
+        set k = 0
         while k < len(part.bytes) {
             set bytes = append(bytes, part.bytes[k])
             set k = k + 1
@@ -176,11 +187,12 @@ fn elf_object_symbols(symbols: List<LinkSymbol>) -> ElfSymbols {
     return ElfSymbols(names, table, first_global, slots)
 }
 
-fn elf_fixes(unit: LinkUnit, index: LinkIndex) -> List<Int> {
+fn elf_fixes(source: LinkSource, index: LinkIndex) -> List<Int> {
+    unit = source.unit
     if unit.bss < 0 or unit.bss > 2147483647 {
         fail("InvalidObject  Invalid ELF zero-fill size")
     }
-    sizes = [0, len(unit.code), len(unit.rodata), len(unit.data), unit.bss]
+    sizes = [0, link_code_size(source), link_rodata_size(source), len(unit.data), unit.bss]
     var i = 0
     while i < len(unit.symbols) {
         sym = unit.symbols[i]
@@ -190,6 +202,7 @@ fn elf_fixes(unit: LinkUnit, index: LinkIndex) -> List<Int> {
         set i = i + 1
     }
     var targets: List<Int> = []
+    set targets = reserve(targets, len(unit.fixups))
     set i = 0
     while i < len(unit.fixups) {
         fix = unit.fixups[i]
@@ -238,7 +251,8 @@ fn elf_object_rela(unit: LinkUnit, targets: List<Int>, slots: List<Int>, section
 }
 
 fn elf_object(unit: LinkUnit) -> List<Int> {
-    targets = elf_fixes(unit, link_index(unit.symbols))
+    source = link_raw(unit)
+    targets = elf_fixes(source, link_index(unit.symbols))
     symbols = elf_object_symbols(unit.symbols)
     var sections = [
         elf_part(".text", 1, 6, 16, 0, 0, 0, 0, unit.code),
@@ -257,5 +271,5 @@ fn elf_object(unit: LinkUnit) -> List<Int> {
         set i = i + 1
     }
     set sections = append(sections, elf_part(".note.GNU-stack", 1, 0, 1, 0, 0, 0, 0, []))
-    return elf_file(sections, elf_offsets(sections, 0), 0, [])
+    return elf_file(source, sections, elf_offsets(sections, 0), 0, [])
 }

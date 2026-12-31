@@ -62,7 +62,7 @@ fn trial_arm_alias(input: LinkSource, entry: Text) -> LinkSource {
     }
     alias = LinkSymbol("_gi_clock_trial", 1, app.symbols[index].offset, true)
     unit = LinkUnit(app.code, app.rodata, app.data, app.bss, append(app.symbols, alias), app.fixups)
-    return LinkSource(unit, input.instructions, input.literals)
+    return LinkSource(unit, input.instructions, input.literals, input.width)
 }
 
 fn trial_arm_image(app: LinkSource, runtime: LinkUnit) -> LinkSource {
@@ -93,7 +93,7 @@ fn trial_arm_product(runtime: TrialRuntime, source: Text, entry: Definition, nam
 }
 
 fn trial_x64_image(app: LinkUnit, runtime: LinkUnit) -> LinkSource {
-    return link_raw(link_merge([app, link_x64_runtime(runtime, app)]))
+    return link_after(link_x64_source(app), [link_x64_runtime(runtime, app)])
 }
 
 fn trial_x64_product(runtime: TrialRuntime, program: Program, source: Text, entry: Definition, name: Text, specialized: Bool) -> AppProduct {

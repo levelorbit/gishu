@@ -81,7 +81,8 @@ fn elf_imports(unit: LinkUnit, targets: List<Int>) -> ElfImports {
     return ElfImports(names, table, hash, symbols, got, stubs, slots, pointers)
 }
 
-fn elf_image_parts(unit: LinkUnit, imports: ElfImports) -> List<ElfSection> {
+fn elf_image_parts(source: LinkSource, imports: ElfImports) -> List<ElfSection> {
+    unit = source.unit
     interpreter = append(link_text([], "/lib64/ld-linux-x86-64.so.2"), 0)
     slots = len(imports.got)
     var data = unit.data
@@ -94,8 +95,8 @@ fn elf_image_parts(unit: LinkUnit, imports: ElfImports) -> List<ElfSection> {
         elf_part(".dynsym", 11, 2, 8, 24, 2, 1, 0, imports.table),
         elf_part(".hash", 5, 2, 4, 4, 3, 0, 0, imports.hash),
         ElfSection(".rela.dyn", 4, 2, 8, 24, 3, 0, 0, (slots + len(imports.pointers)) * 24, []),
-        elf_part(".rodata", 1, 2, 16, 0, 0, 0, 0, unit.rodata),
-        elf_part(".text", 1, 6, 16, 0, 0, 0, 4096, unit.code),
+        ElfSection(".rodata", 1, 2, 16, 0, 0, 0, 0, link_rodata_size(source), unit.rodata),
+        ElfSection(".text", 1, 6, 16, 0, 0, 0, 4096, link_code_size(source), unit.code),
         ElfSection(".plt", 1, 6, 2, 6, 0, 0, 4096, imports.stubs * 6, []),
         ElfSection(".dynamic", 6, 3, 8, 16, 2, 0, 8192, 13 * 16, []),
         elf_part(".got", 1, 3, 8, 8, 0, 0, 8192, check_fill(slots * 8, 0)),
@@ -226,21 +227,22 @@ fn elf_contents(part: ElfSection, bytes: List<Int>) -> ElfSection {
     return ElfSection(part.name, part.kind, part.flags, part.alignment, part.stride, part.link, part.info, part.bias, part.size, bytes)
 }
 
-fn elf_executable(unit: LinkUnit) -> List<Int> {
+fn elf_executable(source: LinkSource) -> List<Int> {
+    unit = source.unit
     index = link_index(unit.symbols)
-    targets = elf_fixes(unit, index)
+    targets = elf_fixes(source, index)
     start = link_lookup(index, "gi_start")
-    if start < 0 or unit.symbols[start].section != 1 or unit.symbols[start].offset >= len(unit.code) {
+    if start < 0 or unit.symbols[start].section != 1 or unit.symbols[start].offset >= link_code_size(source) {
         fail("MissingEntry  Expected gi_start in the Linux x64 runtime")
     }
     imports = elf_imports(unit, targets)
-    var parts = elf_image_parts(unit, imports)
+    var parts = elf_image_parts(source, imports)
     layout = elf_layout(parts)
     set parts = put(parts, 4, elf_contents(parts[4], elf_dynamic_rela(unit, layout, targets, imports)))
     set parts = put(parts, 7, elf_contents(parts[7], elf_stubs(layout, imports.stubs)))
     set parts = put(parts, 8, elf_contents(parts[8], elf_dynamic(parts, layout)))
     entry = layout.addresses[1] + unit.symbols[start].offset
-    var bytes = elf_file(parts, layout.offsets, entry, elf_segments(parts, layout))
+    var bytes = elf_file(source, parts, layout.offsets, entry, elf_segments(parts, layout))
     var i = 0
     while i < len(targets) {
         fix = unit.fixups[i]

@@ -51,7 +51,7 @@ fn qa_pe_extended() -> Bool {
         fail("PeTest  COFF relocation count lost on read.")
     }
     started = os_meter_start()
-    image = pe_executable(unit)
+    image = pe_executable(link_raw(unit))
     calls = os_meter_stop()
     if not started or calls < 1 or os_meter_bytes() >= 16 * len(image) {
         fail("PeTest  Patching relocations allocated a second image.")
@@ -69,7 +69,7 @@ fn qa_pe_relative_bias(object: List<Int>, image: List<Int>) -> Bool {
     var extra = 1
     while extra <= 5 {
         biased = link_set32(link_set16(object, reloc + 8, 4 + extra), code + 5, extra)
-        if pe_executable(coff_read(biased)) != image {
+        if pe_executable(link_raw(coff_read(biased))) != image {
             fail("PeTest  Incorrect displacement for IMAGE_REL_AMD64_REL32_" + text(extra))
         }
         set extra = extra + 1
@@ -95,8 +95,29 @@ fn qa_pe_prune() -> Bool {
     app = LinkUnit([], [], [], 0, [], [])
     first = link_x64_runtime(link_merge([entry, unused]), app)
     second = link_x64_runtime(link_merge([unused, entry]), app)
-    if pe_executable(first) != pe_executable(entry) or pe_executable(second) != pe_executable(entry) {
+    if pe_executable(link_raw(first)) != pe_executable(link_raw(entry)) or pe_executable(link_raw(second)) != pe_executable(link_raw(entry)) {
         fail("PeTest  Pruning must keep only the live function's unwind record and exclusive end.")
+    }
+    return true
+}
+
+fn qa_pe_stream() -> Bool {
+    entry = qa_pe_fixture()
+    symbols = append(entry.symbols, LinkSymbol("worker", 0, 0, true))
+    refs = append(entry.fixups, LinkFix(2, 8, "abs64", "worker", 0))
+    app = LinkUnit(link_pad(entry.code, 65539), link_pad(entry.rodata, 65557), entry.data, entry.bss, symbols, append(refs, LinkFix(2, 16, "rva32", "zeroed", 0)))
+    worker = qa_pe_function("worker")
+    back = [LinkFix(1, 5, "rel32", "gi_start", -4), LinkFix(2, 8, "abs64", "long_static_name", 0)]
+    runtime = LinkUnit(put(worker.code, 4, 232), worker.rodata, [], 0, link_imports(worker.symbols, back), back)
+    expected = pe_executable(link_raw(link_merge([app, runtime])))
+    started = os_meter_start()
+    image = pe_executable(link_after(link_x64_source(app), [runtime]))
+    calls = os_meter_stop()
+    if not started or calls < 1 or os_meter_bytes() >= 11 * len(image) {
+        fail("PeTest  Streaming app code and literals allocated another section buffer.")
+    }
+    if image != expected or pe_executable(link_x64_source(entry)) != pe_executable(link_raw(entry)) {
+        fail("PeTest  Streaming changed PE section alignment, relocations or unwind records.")
     }
     return true
 }
@@ -105,8 +126,8 @@ fn gs_pe_tests() -> Text {
     unit = qa_pe_fixture()
     object = pe_object(unit)
     decoded = coff_read(object)
-    image = pe_executable(unit)
-    if pe_executable(decoded) != image or pe_object(unit) != object {
+    image = pe_executable(link_raw(unit))
+    if pe_executable(link_raw(decoded)) != image or pe_object(unit) != object {
         fail("PeTest  COFF round trip or deterministic output failed.")
     }
     signature = link_read32(image, 60)
@@ -140,6 +161,6 @@ fn gs_pe_tests() -> Text {
     if link_read64(image, data) != base + entry + 4 or link_read32(image, data + 8) != page + 12 or link_read64(image, data + 4096) != base + page + 4112 {
         fail("PeTest  Invalid absolute address, image-relative address or .bss placement.")
     }
-    checked = qa_pe_extended() and qa_pe_prune() and qa_pe_relative_bias(object, image)
+    checked = qa_pe_extended() and qa_pe_prune() and qa_pe_relative_bias(object, image) and qa_pe_stream()
     return "PASS     PE32+ imports, relocation pages, x64 unwind data and AMD64 COFF round trips"
 }

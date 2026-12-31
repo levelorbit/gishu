@@ -103,16 +103,16 @@ fn standalone_link(image: LinkSource, target: Text) -> List<Int> {
         return macho_executable(image)
     }
     if target == "windows-x64" {
-        return pe_executable(image.unit)
+        return pe_executable(image)
     }
-    return elf_executable(image.unit)
+    return elf_executable(image)
 }
 
 fn standalone_unit(program: Program, entry: Text, target: Text) -> LinkSource {
     if target == "macos-arm64" {
         return arm_product(compile_native(program, entry))
     }
-    return link_raw(x64_unit(program, entry, false, target == "windows-x64"))
+    return link_x64_source(x64_unit(program, entry, false, target == "windows-x64"))
 }
 
 fn standalone_object(program: Program, entry: Text, target: Text) -> List<Int> {

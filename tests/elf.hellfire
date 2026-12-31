@@ -85,9 +85,25 @@ fn gs_elf_tests() -> Text {
     }
     unit = qa_elf_unit()
     decoded = qa_elf_object(unit)
-    bytes = elf_executable(decoded)
-    if bytes != elf_executable(unit) or link_read16(bytes, 16) != 3 {
+    bytes = elf_executable(link_raw(decoded))
+    if bytes != elf_executable(link_raw(unit)) or link_read16(bytes, 16) != 3 {
         fail("EncoderFailed  Linking the object and the original must produce identical ELF PIE files")
+    }
+    if bytes != elf_executable(link_x64_source(unit)) {
+        fail("EncoderFailed  ELF image changed when all code and literals came from the application")
+    }
+    app_code = [232, 0, 0, 0, 0, 72, 141, 5, 0, 0, 0, 0]
+    literals = [1, 2, 3, 4, 0, 0, 0, 0, 7]
+    symbols = [LinkSymbol("gi_start", 0, 0, true), LinkSymbol("mark", 2, 4, true), LinkSymbol("write", 0, 0, true)]
+    fixes = [
+        LinkFix(1, 1, "rel32", "gi_start", -4), LinkFix(1, 8, "rel32", "mark", -4),
+        LinkFix(2, 0, "got32", "write", 0), LinkFix(2, 4, "got32", "gi_start", 0),
+        LinkFix(3, 0, "abs64", "mark", 2), LinkFix(3, 8, "abs64", "write", 0)
+    ]
+    app = LinkUnit(app_code, literals, check_fill(16, 0), 0, symbols, fixes)
+    split = link_after(link_x64_source(app), [unit])
+    if elf_executable(split) != elf_executable(link_raw(link_merge([app, unit]))) {
+        fail("EncoderFailed  ELF padding or relocations changed when linking application and runtime separately")
     }
     entry = qa_elf_entry(bytes)
     table = link_read64(bytes, 40)

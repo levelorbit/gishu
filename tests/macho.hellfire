@@ -77,7 +77,7 @@ fn qa_macho_packed(runtime: LinkUnit) -> Bool {
     literals = [0, 1, 4294967295]
     symbols = [LinkSymbol("value", 2, 8, false)]
     fixes = [LinkFix(1, 4, "page21", "value", 0), LinkFix(1, 0, "call26", "_main", 0)]
-    prefix = LinkSource(LinkUnit([], [], [], 0, symbols, fixes), code, literals)
+    prefix = LinkSource(LinkUnit([], [], [], 0, symbols, fixes), code, literals, 4)
     started = os_meter_start()
     linked = link_after(prefix, [runtime])
     calls = os_meter_stop()
