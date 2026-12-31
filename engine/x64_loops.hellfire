@@ -106,7 +106,7 @@ fn x64_multiple(item: X64Op, layout: X64Layout, left: Int) -> List<Int> {
         if item.name == "multiple" {
             set cc = cc + 1
         }
-        return link_append(data, [15, 128 + cc, 0, 0, 0, 0])
+        return append(data, 112 + cc)
     }
     if item.op == "!=" {
         set cc = cc + 1

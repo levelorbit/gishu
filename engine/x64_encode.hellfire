@@ -14,12 +14,17 @@ record X64Frame {
 record X64Machine {
     code: List<Int>,
     fixups: List<LinkFix>,
-    unwind: List<Int>
+    unwind: List<Int>,
+    branches: List<X64Branch>,
+    labels: List<Int>,
+    widths: List<Int>
 }
 
 record X64Branch {
     site: Int,
-    target: Int
+    target: Int,
+    offset: Int,
+    opcode: Int
 }
 
 fn x64_abi(windows: Bool) -> X64ABI {
@@ -497,13 +502,13 @@ fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, layout: X64Layo
         return x64_memory(137, right, left, item.extra)
     }
     if op == "jump" {
-        return [233, 0, 0, 0, 0]
+        return [235]
     }
     if op == "true" {
-        return [133, 192, 15, 133, 0, 0, 0, 0]
+        return [133, 192, 117]
     }
     if op == "false" {
-        return [133, 192, 15, 132, 0, 0, 0, 0]
+        return [133, 192, 116]
     }
     if op == "not" {
         return [131, 240, 1]
@@ -540,7 +545,7 @@ fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, layout: X64Layo
         set compare = x64_immediate_reg(op, item.args[1].number, left)
     }
     if op == "branch" {
-        return link_append(compare, [15, 128 + x64_cc(ir_inverse(item.name)), 0, 0, 0, 0])
+        return append(compare, 112 + x64_cc(ir_inverse(item.name)))
     }
     return link_append(compare, [15, 144 + x64_cc(op), 192, 15, 182, 192])
 }
@@ -569,8 +574,8 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
     var fixups: List<LinkFix> = []
     var labels: List<Int> = []
     var branches: List<X64Branch> = []
-    var overflow = -1
-    var bounds = -1
+    var overflow = X64Branch(-1, 0, 0, 112)
+    var bounds = X64Branch(-1, 0, 0, 115)
     var i = 0
     while i < count {
         if layout.places[i] != 0 {
@@ -593,7 +598,7 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
     while i < len(code) {
         item = code[i]
         op = item.op
-        set labels = append(labels, len(data))
+        set labels = append(labels, x64_max_pc(data, branches))
         var destination = 0
         if item.dst >= 0 and layout.spill[i] != 0 {
             set destination = layout.places[item.dst]
@@ -677,36 +682,36 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
         } else if op != "call" {
             set target = ""
             body = x64_opcode(item, frame, immediate_rhs, layout, left, right, output)
+            branch = x64_is_branch(op)
+            var end = len(body)
+            if branch {
+                set end = end - 1
+            }
             set j = 0
-            while j < len(body) {
+            while j < end {
                 set data = append(data, body[j])
                 set j = j + 1
             }
             if item.name != "safe" and (op == "+" or op == "-" or op == "*" or op == "neg") or op == "index" {
                 var fault = overflow
                 var passed = 113
-                var failed = 112
                 if op == "index" {
                     set fault = bounds
                     set passed = 114
-                    set failed = 115
                 }
-                if fault < 0 {
+                if fault.site < 0 {
                     set data = append(data, passed)
                     set data = append(data, 5)
+                    trap = X64Branch(x64_max_pc(data, branches), i, 0, fault.opcode)
                     if op == "index" {
-                        set bounds = len(data)
+                        set bounds = trap
                         set target = "gi_bounds"
                     } else {
-                        set overflow = len(data)
+                        set overflow = trap
                         set target = "gi_overflow"
                     }
-                } else if len(data) - fault <= 126 {
-                    set data = append(data, failed)
-                    set data = append(data, 255 + fault - len(data))
                 } else {
-                    delta = fault - len(data) - 6
-                    set data = link_u32(append(append(data, 15), failed + 16), delta)
+                    set branches = append(branches, X64Branch(x64_max_pc(data, branches), fault.target, fault.site - labels[fault.target], fault.opcode))
                 }
             } else if op == "probe" {
                 set target = "gi_at"
@@ -714,12 +719,12 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
                 set target = "gi_stack"
             } else if op == "arity" {
                 set target = "gi_arity"
-            } else if x64_is_branch(op) {
+            } else if branch {
                 var label = i + 1 + item.extra
                 while label < len(code) and code[label].op == "jump" and code[label].extra >= 0 {
                     set label = label + 1 + code[label].extra
                 }
-                set branches = append(branches, X64Branch(len(data), label))
+                set branches = append(branches, X64Branch(x64_max_pc(data, branches), label, 0, body[end]))
             }
         }
         if target != "" {
@@ -749,22 +754,56 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
         }
         set i = i + 1
     }
-    set labels = append(labels, len(data))
-    set i = 0
-    while i < len(branches) {
-        branch = branches[i]
-        delta = labels[branch.target] - branch.site
-        if delta < -2147483648 or delta >= 2147483648 {
-            fail("BranchTooFar  x64 branch exceeds signed 32 bits.")
+    set labels = append(labels, x64_max_pc(data, branches))
+    return x64_relax(data, fixups, x64_unwind(frame), labels, branches)
+}
+
+fn x64_max_pc(data: List<Int>, branches: List<X64Branch>) -> Int {
+    return len(data) + len(branches) * 6
+}
+
+fn x64_relax(data: List<Int>, fixups: List<LinkFix>, unwind: List<Int>, positions: List<Int>, branches: List<X64Branch>) -> X64Machine {
+    var labels: List<Int> = []
+    var widths: List<Int> = []
+    var removed = 0
+    var i = 0
+    while i < len(positions) and len(branches) > 0 {
+        while len(widths) < len(branches) and branches[len(widths)].site < positions[i] {
+            branch = branches[len(widths)]
+            var delta = positions[branch.target] + branch.offset - branch.site - 6
+            if branch.target < i {
+                set delta = labels[branch.target] + branch.offset - branch.site + removed - 2
+            }
+            var width = 6
+            if delta >= -128 and delta <= 127 {
+                set width = 2
+            } else if branch.opcode == 235 {
+                set width = 5
+            }
+            set widths = append(widths, width)
+            set removed = removed + 6 - width
         }
-        var n = (delta + 4294967296) % 4294967296
-        var j = branch.site - 4
-        while j < branch.site {
-            set data = put(data, j, n % 256)
-            set n = n / 256
-            set j = j + 1
-        }
+        set labels = append(labels, positions[i] - removed)
         set i = i + 1
     }
-    return X64Machine(data, fixups, x64_unwind(frame))
+    return X64Machine(data, fixups, unwind, branches, labels, widths)
+}
+
+fn x64_branch_bytes(machine: X64Machine, index: Int, pc: Int) -> List<Int> {
+    branch = machine.branches[index]
+    width = machine.widths[index]
+    delta = machine.labels[branch.target] + branch.offset - pc - width
+    if width == 2 {
+        if delta < -128 or delta > 127 {
+            fail("InternalError  Short x64 branch exceeds signed 8 bits.")
+        }
+        return [branch.opcode, link_low(delta)]
+    }
+    if delta < -2147483648 or delta >= 2147483648 {
+        fail("BranchTooFar  x64 branch exceeds signed 32 bits.")
+    }
+    if width == 5 {
+        return link_u32([233], delta)
+    }
+    return link_u32([15, branch.opcode + 16], delta)
 }

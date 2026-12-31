@@ -77,6 +77,21 @@ fn qa_elf_entry(bytes: List<Int>) -> Int {
 }
 
 fn gs_elf_tests() -> Text {
+    forward = [X64Branch(0, 1, 0, 116)]
+    near = x64_relax(check_fill(127, 144), [], [], [0, 133], forward)
+    far = x64_relax(check_fill(128, 144), [], [], [0, 134], forward)
+    if x64_branch_bytes(near, 0, 0) != [116, 127] or x64_branch_bytes(far, 0, 0) != [15, 132, 128, 0, 0, 0] {
+        fail("EncoderFailed  Incorrect forward x64 branch at signed byte boundary")
+    }
+    loop = x64_relax(check_fill(126, 144), [], [], [0, 132], [X64Branch(126, 0, 0, 235)])
+    wide = x64_relax(check_fill(127, 144), [], [], [0, 133], [X64Branch(127, 0, 0, 235)])
+    if x64_branch_bytes(loop, 0, 126) != [235, 128] or x64_branch_bytes(wide, 0, 127) != [233, 124, 255, 255, 255] {
+        fail("EncoderFailed  Incorrect backward x64 branch at signed byte boundary")
+    }
+    mixed = x64_relax([144, 232, 0, 0, 0, 0, 144], [], [], [0, 6, 12, 18, 19], [X64Branch(6, 4, 0, 116), X64Branch(12, 0, 1, 235)])
+    if mixed.labels != [0, 6, 8, 10, 11] or x64_branch_bytes(mixed, 0, 6) != [116, 3] or x64_branch_bytes(mixed, 1, 8) != [235, 247] {
+        fail("EncoderFailed  Crossed x64 branches missed a shared trap")
+    }
     if att_instruction("divw", "%si").bytes != [102, 247, 246] or att_instruction("divw", "%r8w").bytes != [102, 65, 247, 240] {
         fail("EncoderFailed  Lost operand width in the x64 timer calibration")
     }
