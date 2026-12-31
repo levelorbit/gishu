@@ -87,7 +87,9 @@ Exit status `0` means success, `1` means failure or no solution, `2` means inval
 
 ## Measure the compiler
 
-Run [benchmark.sh](../tools/benchmark.sh) for process measurements and in-process function trials. It writes raw observations and a CSV summary to a fresh directory. Use [the Python harness](../tools/independence_bench.py) with `--baseline` for a paired comparison against a working 0.6 checkout. On Windows use [the PowerShell harness](../tools/independence_bench.ps1). See [verification](verification.md) for the comparison method and regressions.
+Run [benchmark.sh](../tools/benchmark.sh) for process measurements and in-process function trials. It writes raw observations and a CSV summary to a fresh directory. Two scenarios check the workload choices and the exported rows on both simulation backends. They recompute the latency percentiles from measured samples. If a scenario fails or the backends disagree, replay the saved `summary.hellfire` with `hellfire verify`.
+
+Use [the Python harness](../tools/independence_bench.py) with `--baseline` for a paired comparison against a working 0.6 checkout. On Windows use [the PowerShell harness](../tools/independence_bench.ps1). See [verification](verification.md) for the comparison method and regressions.
 
 ## Stage a private build
 

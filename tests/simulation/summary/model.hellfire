@@ -1,0 +1,34 @@
+fn per_call(batch_ns: Int, batch: Int) -> Int pure {
+    return 1 + (batch_ns - 1) / batch
+}
+
+fn measured_row(i: Int) -> Bool pure {
+    raw = sorted_ns[i]
+    batch = batch_sizes[i]
+    values = metrics[i]
+    valid = counts[i] == 1000 and len(raw) == 1000 and raw[0] > 0 and batch > 0
+    return valid and [values[0], values[1], values[2]] == [per_call(raw[499], batch), per_call(raw[949], batch), per_call(raw[989], batch)]
+}
+
+scenario measured_workloads {
+    choose sample in 0..5
+    expect len(manifest) == 6 and measured == manifest
+    expect inputs[sample] == [requested[sample]]
+    expect completed[sample] == [true, true]
+    expect regressions[sample] == [0, 0]
+    choice = selections[sample][0]
+    expect choice == selections[sample][1] and choice >= -1
+    ids = exported[sample]
+    expect (choice <= 0 and ids == [0]) or (choice > 0 and ids == [0, choice])
+    native = first_row[sample]
+    expect labels[native][2] == "native"
+    expect metrics[native][6] == native_bytes[sample]
+    expect measured_row(native)
+    expect choice <= 0 or measured_row(native + 1)
+}
+
+scenario exported_csv {
+    expect header == ["workload", "n", "backend", "p50_ns", "p95_ns", "p99_ns", "allocations", "requested_bytes", "heap_allocations", "executable_bytes"]
+    expect csv_labels == labels
+    expect csv_metrics == metrics
+}
