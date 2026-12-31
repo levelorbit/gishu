@@ -43,7 +43,11 @@ fn simulation_bench_trial(cli: Text, source: Text, path: Text, name: Text, budge
         set ranks = append(ranks, gs_ints([below, through]))
     }
     exported = j_parse(os_read(path + "-samples.json"))
+    platform = j_str(j_get(report, "os"))
+    flags = j_str(j_get(report, "flags"))
+    metadata = [platform, slice(platform, 0, gs_find(platform, " ") + 1), slice(flags, 0, gs_find(flags, ", arena scopes ") + 1)]
     var out = name + "_result = " + gs_strings([text(trial.status), trial.err, j_str(j_get(report, "status")), j_get(report, "p99_under_ns")]) + "\n"
+    set out = out + name + "_metadata = " + gs_strings(metadata) + "\n"
     set out = out + name + "_workload = " + gs_strings([j_str(j_get(report, "program_id")), j_str(j_get(report, "scenario")), j_get(report, "inputs")]) + "\n"
     set out = out + name + "_counts = " + gs_ints([j_num(j_get(report, "samples")), len(entries), len(samples)]) + "\n"
     set out = out + name + "_min_ns = " + text(minimum) + "\n"
@@ -54,11 +58,15 @@ fn simulation_bench_trial(cli: Text, source: Text, path: Text, name: Text, budge
 
 fn simulation_bench(cli: Text, work: Text) -> Text {
     source = "examples/guarded.hellfire"
+    version = simulation_capture(cli, ["--version"], "")
+    words = gs_split(gs_trim(version.out), 32)
     run = simulation_capture(cli, ["simulate", source, "--scenario", "exact_limit", "--json"], "")
     report = j_parse(run.out)
     committed = j_get(report, "committed")
     workload = j_get(report, "workload")
     var out = "source_id = " + j_quote(gs_id(os_read(source))) + "\n"
+    set out = out + "host_target = " + j_quote(os_target()) + "\n"
+    set out = out + "version_host = " + gs_strings([text(version.status), version.err, words[len(words) - 1]]) + "\n"
     set out = out + "simulation = " + gs_strings([text(run.status), run.err, j_str(j_get(report, "status")), j_str(j_get(workload, "kind"))]) + "\n"
     set out = out + "simulated_workload = " + gs_strings([j_str(j_get(report, "program_id")), j_str(j_get(workload, "name")), j_get(workload, "inputs")]) + "\n"
     set out = out + "draws = " + text(j_num(j_get(committed, "tick"))) + "\n"

@@ -1,5 +1,12 @@
 expected_workload = [source_id, "exact_limit", "[]"]
 
+fn matches_host(target: Text, metadata: List<Text>) -> Bool pure {
+    mac = target == "macos-arm64" and metadata[1] == "macOS " and metadata[2] == "simulate, arm64, dead_strip,"
+    linux = target == "linux-x64" and metadata[1] == "Linux " and metadata[2] == "simulate, linux-x64,"
+    windows = target == "windows-x64" and metadata[0] == "Windows x64" and metadata[2] == "simulate, windows-x64,"
+    return mac or linux or windows
+}
+
 fn at_rank(bounds: List<Int>, rank: Int) -> Bool pure {
     return bounds[0] < rank and rank <= bounds[1]
 }
@@ -9,6 +16,8 @@ fn correct_summary(ranks: List<List<Int>>) -> Bool pure {
 }
 
 scenario measured_exact_limit {
+    expect version_host == ["0", "", host_target]
+    expect matches_host(host_target, measured_metadata)
     expect simulation == ["0", "", "PASS", "scenario"]
     expect simulated_workload == expected_workload
     expect draws == 2
@@ -23,6 +32,7 @@ scenario measured_exact_limit {
 }
 
 scenario rejected_zero_budget {
+    expect matches_host(host_target, limited_metadata)
     expect limited_workload == expected_workload
     expect limited_result == ["1", "", "FAIL", "0"]
     expect limited_counts == [1000, 1000, 1000]

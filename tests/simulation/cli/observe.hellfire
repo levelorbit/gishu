@@ -23,6 +23,15 @@ fn simulation_cli_fakes(path: Text) -> Text {
     return text_join(tokens, " ")
 }
 
+fn simulation_cli_omission(cli: Text, args: List<Text>, fakes: Text) -> Text {
+    plain = simulation_capture(cli, args, fakes)
+    json = simulation_capture(cli, append(args, "--json"), fakes)
+    issue = j_get(j_parse(json.out), "diagnostic")
+    route = simulation_path(issue)
+    described = route != "" and text_find(plain.err, route) >= 0
+    return gs_strings([text(json.status), j_str(j_get(issue, "code")), route, json.err, text(plain.status), plain.out, text(described)])
+}
+
 fn simulation_cli_providers(cli: Text, work: Text) -> Text {
     path = work + "/notes"
     if not os_save(path, "real file\n", false) {
@@ -36,15 +45,15 @@ fn simulation_cli_providers(cli: Text, work: Text) -> Text {
     second = simulation_capture(cli, options, fakes)
     twice = os_read(path)
     clock = simulation_capture(cli, ["call", "--with", "-", "--provide", "os_now=fixed_clock", app, "stamp"], fakes)
-    missing_save = simulation_capture(cli, ["run", "--json", "--with", "-", "--provide", "os_now=fixed_clock", "--provide", "os_read=stored", app, path], fakes)
+    missing_save = simulation_cli_omission(cli, ["run", "--with", "-", "--provide", "os_now=fixed_clock", "--provide", "os_read=stored", app, path], fakes)
     after_save = os_read(path)
-    missing_clock = simulation_capture(cli, ["run", "--json", "--with", "-", "--provide", "os_save=decline", "--provide", "os_read=stored", app, path], fakes)
+    missing_clock = simulation_cli_omission(cli, ["run", "--with", "-", "--provide", "os_save=decline", "--provide", "os_read=stored", app, path], fakes)
     after_clock = os_read(path)
     var output = "test_exits = " + gs_ints([first.status, second.status, clock.status]) + "\n"
     set output = output + "test_stdout = " + gs_strings([first.out, second.out, clock.out]) + "\n"
     set output = output + "test_stderr = " + gs_strings([first.err, second.err, clock.err]) + "\n"
     set output = output + "real_notes = " + gs_strings([once, twice, after_save, after_clock]) + "\n"
-    set output = output + simulation_cli_issues("omissions", [missing_save, missing_clock])
+    set output = output + "omissions = " + j_join([missing_save, missing_clock]) + "\n"
     duplicate = simulation_capture(cli, ["call", "--json", "--with", "-", "--provide", "os_now=fixed_clock", "--provide", "os_now=fixed_clock", app, "stamp"], fakes)
     var rejected = [duplicate]
     bindings = ["os_now", "stamp=fixed_clock", "os_now=missing", "os_now=stored", "os_now=os_now"]
@@ -199,10 +208,18 @@ fn simulation_cli_contracts(cli: Text, work: Text) -> Text {
         args = commands[len(rows)]
         plain = simulation_capture(cli, args, "")
         json = simulation_capture(cli, append(args, "--json"), "")
-        issue = j_get(json.out, "diagnostic")
+        issue = j_get(j_parse(json.out), "diagnostic")
         route = simulation_path(issue)
         described = route != "" and text_find(plain.out, route) >= 0
-        set rows = append(rows, gs_strings([text(plain.status), text(json.status), plain.err, json.err, j_str(j_get(issue, "category")), j_str(j_get(issue, "code")), route, text(described)]))
+        heading = text_find(plain.out, "FAIL  UndeclaredEffect") >= 0
+        helper = text_find(plain.out, "'helper' calls 'os_now'") >= 0
+        notes = j_array(j_get(issue, "notes"))
+        var span = ""
+        if len(notes) > 0 {
+            set span = j_get(notes[0], "span")
+        }
+        noted = j_int(j_get(span, "start")) and j_int(j_get(span, "end"))
+        set rows = append(rows, gs_strings([text(plain.status), text(json.status), plain.err, json.err, j_str(j_get(issue, "category")), j_str(j_get(issue, "code")), route, text(described), text(heading), text(helper), text(noted)]))
     }
     return "contract_results = " + j_join(rows) + "\ncontract_emitted = " + text(os_exists(output)) + "\n"
 }

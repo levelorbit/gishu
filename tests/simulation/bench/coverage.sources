@@ -1,2 +1,2 @@
-measured_exact_limit 1 examples/guarded.hellfire#exact_limit
+measured_exact_limit 1 examples/guarded.hellfire#exact_limit,tests/offline.sh#bench-host,tests/offline.ps1#bench-host
 rejected_zero_budget 1 tests/spec.sh#exact_limit_p99_under_zero

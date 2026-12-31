@@ -15,7 +15,7 @@ scenario clock_only {
 scenario missing_provider {
     choose omitted in 0..1
     expected = ["main -> os_save", "main -> stamp -> os_now"]
-    expect omissions[omitted] == ["2", "MissingProvider", expected[omitted], ""]
+    expect omissions[omitted] == ["2", "MissingProvider", expected[omitted], "", "2", "", "true"]
     expect real_notes[omitted + 2] == "real file\n"
 }
 
@@ -70,7 +70,7 @@ scenario contract_before_substitution {
 
 scenario contract_status {
     choose command in 0..2
-    expect contract_results[command] == ["1", "1", "", "", "Contract", "UndeclaredEffect", "main -> helper -> os_now", "true"]
+    expect contract_results[command] == ["1", "1", "", "", "Contract", "UndeclaredEffect", "main -> helper -> os_now", "true", "true", "true", "true"]
     expect not contract_emitted
 }
 
