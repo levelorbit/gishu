@@ -97,6 +97,26 @@ fn x64_unit(source: Program, entry: Text, library: Bool, windows: Bool) -> LinkU
     return x64_program(source, entry, library, windows, "", "")
 }
 
+record X64Unwind {
+    name: Text,
+    bytes: List<Int>,
+    previous: Int
+}
+
+fn x64_unwind_slot(rows: List<X64Unwind>, slots: List<Int>, bytes: List<Int>) -> Int {
+    var hash = 0
+    var i = 0
+    while i < len(bytes) {
+        set hash = (hash * 131 + bytes[i]) % 36028797018963968
+        set i = i + 1
+    }
+    var slot = hash % len(slots)
+    while slots[slot] >= 0 and rows[slots[slot]].bytes != bytes {
+        set slot = (slot + 1) % len(slots)
+    }
+    return slot
+}
+
 fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subject: Text, mode: Text) -> LinkUnit {
     var program = source
     multi = gs_starts(entry, "!")
@@ -137,6 +157,12 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
         if mode != "" {
             set roots = append(roots, -2)
         }
+    }
+    var rows: List<X64Unwind> = []
+    var slots: List<Int> = []
+    var groups: List<Int> = []
+    if windows {
+        set slots = check_fill(len(roots) * 2 + 1, -1)
     }
     var i = 0
     while i < len(roots) {
@@ -200,13 +226,31 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
             if len(machine.unwind) > 0 {
                 set symbols = append(symbols, LinkSymbol(".pdata." + name, 1, base, false))
                 set symbols = append(symbols, LinkSymbol(".pend." + name, 1, len(code), false))
-                set symbols = append(symbols, LinkSymbol(".unwind." + name, 2, len(rodata), false))
-                set j = 0
-                while j < len(machine.unwind) {
-                    set rodata = append(rodata, machine.unwind[j])
-                    set j = j + 1
+                var bytes = machine.unwind
+                slot = x64_unwind_slot(rows, slots, bytes)
+                if slots[slot] < 0 {
+                    set groups = append(groups, slot)
+                } else {
+                    set bytes = rows[slots[slot]].bytes
                 }
+                set rows = append(rows, X64Unwind(name, bytes, slots[slot]))
+                set slots = put(slots, slot, len(rows) - 1)
             }
+        }
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(groups) {
+        var row = slots[groups[i]]
+        bytes = rows[row].bytes
+        while row >= 0 {
+            set symbols = append(symbols, LinkSymbol(".unwind." + rows[row].name, 2, len(rodata), false))
+            set row = rows[row].previous
+        }
+        var j = 0
+        while j < len(bytes) {
+            set rodata = append(rodata, bytes[j])
+            set j = j + 1
         }
         set i = i + 1
     }

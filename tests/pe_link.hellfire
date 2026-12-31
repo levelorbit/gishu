@@ -89,6 +89,22 @@ fn qa_pe_function(name: Text) -> LinkUnit {
     return coff_read(pe_object(unit))
 }
 
+fn qa_pe_shared_unwind() -> Bool {
+    source = "fn first(n: Int) -> Int { return n + 1 } fn second(n: Int) -> Int { return n - 1 }"
+    unit = x64_unit(analyze_file(scan(source), true), "", true, true)
+    index = link_index(unit.symbols)
+    first = link_lookup(index, ".unwind.g_first")
+    second = link_lookup(index, ".unwind.g_second")
+    if first < 0 or second < 0 or unit.symbols[first].offset != unit.symbols[second].offset {
+        fail("PeTest  Matching x64 prologues must share their unwind bytes.")
+    }
+    decoded = coff_read(pe_object(unit))
+    if pe_references(link_raw(decoded), link_index(decoded.symbols)).unwind_size != 24 {
+        fail("PeTest  Each function still needs a distinct Windows address range.")
+    }
+    return true
+}
+
 fn qa_pe_prune() -> Bool {
     entry = qa_pe_function("gi_start")
     unused = qa_pe_function("unused")
@@ -175,6 +191,6 @@ fn gs_pe_tests() -> Text {
     if link_read64(image, data) != base + entry + 4 or link_read32(image, data + 8) != page + 12 or link_read64(image, data + 4096) != base + page + 4112 {
         fail("PeTest  Invalid absolute address, image-relative address or .bss placement.")
     }
-    checked = qa_pe_extended() and qa_pe_prune() and qa_pe_relative_bias(object, image) and qa_pe_stream()
+    checked = qa_pe_extended() and qa_pe_shared_unwind() and qa_pe_prune() and qa_pe_relative_bias(object, image) and qa_pe_stream()
     return "PASS     PE32+ imports, relocation pages, x64 unwind data and AMD64 COFF round trips"
 }
