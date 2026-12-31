@@ -1,4 +1,4 @@
-fn x64_section(unit: LinkUnit, section: Int, windows: Bool) -> Text {
+fn x64_section(unit: LinkUnit, section: Int, windows: Bool, numbers: List<Text>) -> Text {
     var bytes = unit.code
     var out = ".text\n"
     if section == 2 {
@@ -9,12 +9,6 @@ fn x64_section(unit: LinkUnit, section: Int, windows: Bool) -> Text {
         }
     }
     set out = out + ".p2align 4\n"
-    var numbers: List<Text> = []
-    var i = 0
-    while i < 256 {
-        set numbers = append(numbers, text(i))
-        set i = i + 1
-    }
     var cursor = 0
     var label = 0
     var ref = 0
@@ -77,12 +71,18 @@ fn x64_listing(unit: LinkUnit, windows: Bool) -> Text {
     if len(unit.data) != 0 or unit.bss != 0 {
         fail("InternalError  Expected an unlinked x64 application.")
     }
-    sections = x64_section(unit, 1, windows) + x64_section(unit, 2, windows)
-    if not windows {
-        return sections + ".section .note.GNU-stack,\"\",@progbits\n"
-    }
-    var out = sections + ".section .pdata,\"dr\"\n.p2align 2\n"
+    var numbers: List<Text> = []
     var i = 0
+    while i < 256 {
+        set numbers = append(numbers, text(i))
+        set i = i + 1
+    }
+    var out = x64_section(unit, 1, windows, numbers) + x64_section(unit, 2, windows, numbers)
+    if not windows {
+        return out + ".section .note.GNU-stack,\"\",@progbits\n"
+    }
+    set out = out + ".section .pdata,\"dr\"\n.p2align 2\n"
+    set i = 0
     while i < len(unit.symbols) {
         name = unit.symbols[i].name
         if gs_starts(name, ".pdata.") {
