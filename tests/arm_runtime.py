@@ -166,6 +166,14 @@ def test(work, seed):
     runtime["pooled"] = b".set GS_ARENA, 1\n" + runtime["values"]
     runtime["io"] = b".set GS_ENGINE, 1\n" + runtime["host"]
     runtime["masks"] = logical_masks()
+    # Cached imports may repeat. Local calls with identical spellings need different displacements.
+    runtime["rows"] = (
+        b"\n  .subsections_via_symbols\n.text\n.globl _g_entry\n_g_entry:\n"
+        b"  bl _gi_drop\n\n  bl _g_next\r\n"
+        b"  .section __TEXT,__const\n.p2align 3\nliteral_table_a:\n.byte 5,6,7\n.text\n"
+        b"adrp x12, literal_table_a@PAGE\nadd x12, x12, literal_table_a@PAGEOFF\n"
+        b"bl _gi_drop\nbl _g_next\n  1:  \n  b.eq 1b\n_g_next:\nbl _g_next\nret"
+    )
     for bits in (6, 9):
         for variant in ("values", "pooled"):
             runtime[f"{variant}-{bits}"] = f".set Lchunk_bits, {bits}\n".encode() + runtime[variant]
@@ -183,7 +191,7 @@ def test(work, seed):
                     "14.0", "14.0", "-dead_strip", "-lSystem", "encode.o", "host.o", "values.o", "service.o",
                     "-o", "encode"], cwd=work, check=True)
     for name in sorted(runtime):
-        check(work, name, name in ("encode", "gs_tool"))
+        check(work, name, name in ("encode", "gs_tool", "rows"))
     for bad in ("b missing", "ldr w0, [x1, x2, lsl #3]", "mov w4, #4294967296",
                 "ldp x0, x0, [x1]", "ldp x0, x1, [x1], #8", "ldr x1, [x1], #8", "str w0, [x0, #4]!",
                 "mov xzr, #0x3333333333333333", "and xzr, x3, #255", "orr xzr, x3, #255", "eor xzr, x3, #255",
@@ -191,7 +199,13 @@ def test(work, seed):
         (work / "bad.s").write_text(bad + "\n")
         result = subprocess.run([work / "encode", "bad.s", "bad", "false"], cwd=work, capture_output=True)
         assert result.returncode and b"UnsupportedInstruction" in result.stderr, (bad, result)
-    print("PASS  malformed ARM64 inputs rejected")
+    prefix = runtime["rows"] + b"\n\n  "
+    (work / "bad.s").write_bytes(prefix + b"b missing \r\n")
+    result = subprocess.run([work / "encode", "bad.s", "bad", "true"], cwd=work, capture_output=True)
+    row = prefix.count(b"\n") + 1
+    expected = f"UnsupportedInstruction  ARM64 line {row}  Unresolved branch target 'missing'  b missing"
+    assert result.returncode and result.stderr.decode().strip() == expected, result
+    print("PASS  malformed ARM64 inputs rejected with original row numbers")
 
 
 if __name__ == "__main__":

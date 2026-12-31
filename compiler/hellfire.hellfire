@@ -437,9 +437,13 @@ fn lookup(definitions: List<Definition>, name: Text) -> Int {
 }
 
 fn check_hash(name: Text, size: Int) -> Int {
+    return check_hash_range(name, 0, byte_count(name), size)
+}
+
+fn check_hash_range(name: Text, start: Int, end: Int, size: Int) -> Int {
     var hash = 0
-    var i = 0
-    while i < byte_count(name) {
+    var i = start
+    while i < end {
         set hash = (hash * 131 + byte_at(name, i)) % 36028797018963968
         set i = i + 1
     }

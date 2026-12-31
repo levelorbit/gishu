@@ -122,53 +122,54 @@ fn mach_patch(bytes: List<Int>, unit: LinkUnit, index: LinkIndex, imports: MachI
     if id < 0 {
         fail("UndefinedSymbol  No symbol named '" + fix.name + "'.")
     }
-    symbol = unit.symbols[id]
-    got = fix.kind == "gotpage21" or fix.kind == "gotpageoff12"
+    address = layout.bases[1] + fix.offset
+    return mach_word(link_read32(bytes, address), address, unit.symbols[id], imports.slots[id], imports.stubs, layout, fix.kind, fix.addend)
+}
+
+fn mach_word(instruction: Int, address: Int, symbol: LinkSymbol, slot: Int, stubs: Int, layout: MachLayout, kind: Text, addend: Int) -> Int {
+    got = kind == "gotpage21" or kind == "gotpageoff12"
     var target = 0
     if symbol.section == 0 {
-        slot = imports.slots[id]
-        if fix.addend != 0 {
-            fail("InvalidRelocation  Unsupported addend for imported symbol '" + fix.name + "'.")
+        if addend != 0 {
+            fail("InvalidRelocation  Unsupported addend for imported symbol '" + symbol.name + "'.")
         }
         if got {
             set target = layout.got + slot * 8
-        } else if fix.kind == "call26" and slot < imports.stubs {
+        } else if kind == "call26" and slot < stubs {
             set target = layout.stubs + slot * 12
         } else {
-            fail("InvalidRelocation  Bad reference to imported symbol '" + fix.name + "'.")
+            fail("InvalidRelocation  Bad reference to imported symbol '" + symbol.name + "'.")
         }
     } else {
-        if got or symbol.section < 1 or symbol.section > 4 or fix.kind == "call26" and symbol.section != 1 {
-            fail("InvalidRelocation  Bad section for '" + fix.name + "'.")
+        if got or symbol.section < 1 or symbol.section > 4 or kind == "call26" and symbol.section != 1 {
+            fail("InvalidRelocation  Bad section for '" + symbol.name + "'.")
         }
-        relative = symbol.offset + fix.addend
-        if relative < 0 or relative > layout.sizes[symbol.section] or fix.kind == "call26" and relative == layout.sizes[1] {
-            fail("InvalidRelocation  Target outside section for '" + fix.name + "'.")
+        relative = symbol.offset + addend
+        if relative < 0 or relative > layout.sizes[symbol.section] or kind == "call26" and relative == layout.sizes[1] {
+            fail("InvalidRelocation  Target outside section for '" + symbol.name + "'.")
         }
         set target = layout.bases[symbol.section] + relative
     }
-    address = layout.bases[1] + fix.offset
-    instruction = link_read32(bytes, address)
-    if fix.kind == "call26" {
+    if kind == "call26" {
         if instruction != arm_hex("14000000") and instruction != arm_hex("94000000") {
             fail("InvalidRelocation  Expected B or BL with a zero displacement.")
         }
         delta = target - address
         if delta < -134217728 or delta >= 134217728 or delta % 4 != 0 {
-            fail("RelocationOverflow  Branch to '" + fix.name + "' is unaligned or beyond 128 MiB.")
+            fail("RelocationOverflow  Branch to '" + symbol.name + "' is unaligned or beyond 128 MiB.")
         }
         return instruction + (delta / 4 + 67108864) % 67108864
     }
-    if fix.kind == "page21" or fix.kind == "gotpage21" {
+    if kind == "page21" or kind == "gotpage21" {
         if instruction / 32 * 32 != arm_hex("90000000") {
             fail("InvalidRelocation  Expected ADRP with a zero displacement.")
         }
         return mach_adrp(instruction % 32, address, target)
     }
-    if fix.kind == "pageoff12" or fix.kind == "gotpageoff12" {
+    if kind == "pageoff12" or kind == "gotpageoff12" {
         return mach_page_offset(instruction, target, got)
     }
-    fail("InvalidRelocation  Unsupported ARM64 relocation '" + fix.kind + "'.")
+    fail("InvalidRelocation  Unsupported ARM64 relocation '" + kind + "'.")
 }
 
 fn mach_stubs(imports: MachImports, layout: MachLayout) -> List<Int> {

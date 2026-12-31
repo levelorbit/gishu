@@ -38,16 +38,17 @@ record LinkSource {
     unit: LinkUnit,
     instructions: List<Int>,
     literals: List<Int>,
-    width: Int
+    width: Int,
+    arm_sites: List<Int>
 }
 
 fn link_raw(unit: LinkUnit) -> LinkSource {
-    return LinkSource(unit, [], [], 1)
+    return LinkSource(unit, [], [], 1, [])
 }
 
 fn link_x64_source(unit: LinkUnit) -> LinkSource {
     tail = LinkUnit([], [], unit.data, unit.bss, unit.symbols, unit.fixups)
-    return LinkSource(tail, unit.code, unit.rodata, 1)
+    return LinkSource(tail, unit.code, unit.rodata, 1, [])
 }
 
 fn link_code_size(input: LinkSource) -> Int {
@@ -70,7 +71,7 @@ fn link_after(app: LinkSource, parts: List<LinkUnit>) -> LinkSource {
         set i = i + 1
     }
     unit = link_assemble(units, app.width * len(app.instructions), app.width * len(app.literals))
-    return LinkSource(unit, app.instructions, app.literals, app.width)
+    return LinkSource(unit, app.instructions, app.literals, app.width, arm_link_sites(app, unit))
 }
 
 fn link_assemble(units: List<LinkUnit>, code_start: Int, rodata_start: Int) -> LinkUnit {

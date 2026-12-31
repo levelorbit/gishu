@@ -101,6 +101,13 @@ fn gs_encoder_tests() -> Text {
     if layout.lines != [4, 5, 7] or arm_row(layout.rows, layout.lines[2]) != ArmLine("ret", 8) or arm_named_label(layout, "last") != 1 {
         fail("EncoderFailed  Lost source positions while indexing instructions")
     }
+    if arm_native_object(source) != arm_native_object("start:\nb last\nret\nlast:\nret\n") {
+        fail("EncoderFailed  Blank or indented rows changed a hosted branch target")
+    }
+    prefixes = "mov x0, x1\nmov x0, x12\nmov x0, x16\nret\n"
+    if arm_native_object(prefixes) != arm_object(prefixes) {
+        fail("EncoderFailed  Cached instructions must match the entire row")
+    }
     blanks = qa_arm_bytes("branches with empty rows", source, [
         2, 0, 0, 20, 192, 3, 95, 214, 192, 3, 95, 214
     ])

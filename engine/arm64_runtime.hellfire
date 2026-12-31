@@ -74,7 +74,9 @@ fn arm_runtime_layout(rows: List<ArmRow>, component: Text) -> ArmRuntime {
     }
     var symbols: List<LinkSymbol> = []
     var heads = check_fill(len(rows) / 4 + 17, -1)
-    var labels: List<ArmLabel> = []
+    var labels: List<Text> = []
+    var positions: List<Int> = []
+    var previous: List<Int> = []
     var lines: List<ArmLine> = []
     var bindings: List<List<ArmDefine>> = []
     var names: List<ArmDefine> = []
@@ -103,7 +105,9 @@ fn arm_runtime_layout(rows: List<ArmRow>, component: Text) -> ArmRuntime {
             numeric = digit(byte_at(name, 0))
             if code {
                 bucket = check_hash(name, len(heads))
-                set labels = append(labels, ArmLabel(name, len(lines), heads[bucket]))
+                set labels = append(labels, name)
+                set positions = append(positions, len(lines))
+                set previous = append(previous, heads[bucket])
                 set heads = put(heads, bucket, len(labels) - 1)
             } else if cstring {
                 set string_names = append(string_names, ArmDefine(name, len(strings)))
@@ -195,7 +199,7 @@ fn arm_runtime_layout(rows: List<ArmRow>, component: Text) -> ArmRuntime {
         }
         set i = i + 1
     }
-    return ArmRuntime(ArmCode(ArmRows("", []), [], labels, heads, [], []), lines, bindings, names, data, bss, index)
+    return ArmRuntime(ArmCode(ArmRows("", []), [], labels, positions, previous, heads, [], []), lines, bindings, names, data, bss, index)
 }
 
 fn arm_runtime(source: Text, component: Text) -> LinkUnit {
@@ -209,8 +213,8 @@ fn arm_runtime(source: Text, component: Text) -> LinkUnit {
     var current = ""
     var pc = 0
     while pc < len(image.lines) {
-        while cursor < len(image.code.labels) and image.code.labels[cursor].pc <= pc {
-            name = image.code.labels[cursor].name
+        while cursor < len(image.code.labels) and image.code.positions[cursor] <= pc {
+            name = image.code.labels[cursor]
             if not digit(byte_at(name, 0)) and not gs_starts(name, "L") {
                 set current = name
             }

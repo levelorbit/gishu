@@ -3,12 +3,6 @@ record ArmLine {
     row: Int
 }
 
-record ArmLabel {
-    name: Text,
-    pc: Int,
-    older: Int
-}
-
 record ArmRows {
     source: Text,
     offsets: List<Int>
@@ -17,7 +11,9 @@ record ArmRows {
 record ArmCode {
     rows: ArmRows,
     lines: List<Int>,
-    labels: List<ArmLabel>,
+    labels: List<Text>,
+    positions: List<Int>,
+    previous: List<Int>,
     heads: List<Int>,
     exports: List<ArmLine>,
     sections: List<Int>
@@ -44,13 +40,16 @@ fn arm_name(name: Text) -> Bool {
 }
 
 fn arm_rows(source: Text) -> ArmRows {
-    var offsets = [0]
+    var offsets: List<Int> = []
+    set offsets = reserve(offsets, byte_count(source) / 32 + 2)
+    set offsets = append(offsets, 0)
     var pos = text_find_from(source, "\n", 0)
     while pos >= 0 {
         set offsets = append(offsets, pos + 1)
         set pos = text_find_from(source, "\n", pos + 1)
     }
-    return ArmRows(source, append(offsets, byte_count(source) + 1))
+    set offsets = append(offsets, byte_count(source) + 1)
+    return ArmRows(source, offsets)
 }
 
 fn arm_row(rows: ArmRows, i: Int) -> ArmLine {
@@ -68,21 +67,37 @@ fn arm_layout(assembly: Text) -> ArmCode {
     return arm_read_lines(arm_rows(assembly), false)
 }
 
+record ArmIndex {
+    code: ArmCode,
+    count: Int,
+    spans: List<Int>
+}
+
 fn arm_read_lines(rows: ArmRows, hosted: Bool) -> ArmCode {
+    return arm_index(rows, hosted, false).code
+}
+
+fn arm_index(rows: ArmRows, hosted: Bool, compact: Bool) -> ArmIndex {
     count = len(rows.offsets) - 1
     var lines: List<Int> = []
-    set lines = reserve(lines, count)
-    var labels: List<ArmLabel> = []
+    var spans: List<Int> = []
+    if not compact {
+        set lines = reserve(lines, count)
+    }
+    var pc = 0
+    var prior = -2
+    var labels: List<Text> = []
+    var positions: List<Int> = []
+    var previous: List<Int> = []
     var exports: List<ArmLine> = []
     var sections: List<Int> = []
-    var heads = check_fill(count / 4 + 17, -1)
+    var heads = check_fill(count / 8 + 17, -1)
     var i = 0
     while i < count {
         start = rows.offsets[i]
         end = rows.offsets[i + 1] - 1
-        if start < end and byte_at(rows.source, start) > 32 and byte_at(rows.source, start) != 46 and byte_at(rows.source, end - 1) > 32 and byte_at(rows.source, end - 1) != 58 {
-            set lines = append(lines, i)
-        } else {
+        var instruction = start < end and byte_at(rows.source, start) > 32 and byte_at(rows.source, start) != 46 and byte_at(rows.source, end - 1) > 32 and byte_at(rows.source, end - 1) != 58
+        if not instruction {
             line = arm_row(rows, i)
             s = line.source
             if hosted and s == ".section __TEXT,__const" {
@@ -101,14 +116,16 @@ fn arm_read_lines(rows: ArmRows, hosted: Bool) -> ArmCode {
                     set older = heads[bucket]
                     var j = older
                     while j >= 0 {
-                        if labels[j].name == name {
+                        if labels[j] == name {
                             fail(arm_error(line, "Duplicate label"))
                         }
-                        set j = labels[j].older
+                        set j = previous[j]
                     }
                     set heads = put(heads, bucket, len(labels))
                 }
-                set labels = append(labels, ArmLabel(name, len(lines), older))
+                set labels = append(labels, name)
+                set positions = append(positions, pc)
+                set previous = append(previous, older)
             } else if gs_starts(s, ".globl ") {
                 name = gs_trim(slice(s, 7, byte_count(s)))
                 if not arm_name(name) or digit(byte_at(name, 0)) {
@@ -119,21 +136,31 @@ fn arm_read_lines(rows: ArmRows, hosted: Bool) -> ArmCode {
                 if gs_starts(s, ".") {
                     fail(arm_error(line, "Unsupported directive"))
                 }
-                set lines = append(lines, i)
+                set instruction = true
             }
+        }
+        if instruction {
+            if not compact {
+                set lines = append(lines, i)
+            } else if prior + 1 != i {
+                set spans = append(spans, pc)
+                set spans = append(spans, i)
+            }
+            set prior = i
+            set pc = pc + 1
         }
         set i = i + 1
     }
-    return ArmCode(rows, lines, labels, heads, exports, sections)
+    return ArmIndex(ArmCode(rows, lines, labels, positions, previous, heads, exports, sections), pc, spans)
 }
 
 fn arm_named_label(code: ArmCode, name: Text) -> Int {
     var i = code.heads[check_hash(name, len(code.heads))]
     while i >= 0 {
-        if code.labels[i].name == name {
+        if code.labels[i] == name {
             return i
         }
-        set i = code.labels[i].older
+        set i = code.previous[i]
     }
     return -1
 }
@@ -145,7 +172,7 @@ fn arm_target(code: ArmCode, pc: Int, line: ArmLine, ref: Text) -> Int {
         var high = len(code.labels)
         while low < high {
             mid = (low + high) / 2
-            if code.labels[mid].pc <= pc {
+            if code.positions[mid] <= pc {
                 set low = mid + 1
             } else {
                 set high = mid
@@ -157,15 +184,15 @@ fn arm_target(code: ArmCode, pc: Int, line: ArmLine, ref: Text) -> Int {
             set stride = -1
         }
         while low >= 0 and low < len(code.labels) {
-            if code.labels[low].name == name {
-                return code.labels[low].pc
+            if code.labels[low] == name {
+                return code.positions[low]
             }
             set low = low + stride
         }
     } else {
         index = arm_named_label(code, ref)
         if index >= 0 {
-            return code.labels[index].pc
+            return code.positions[index]
         }
     }
     fail(arm_error(line, "Unresolved branch target '" + ref + "'"))

@@ -247,6 +247,7 @@ fn macho_executable(source: LinkSource) -> List<Int> {
     size = edit.signature + edit.signature_size
     var bytes: List<Int> = []
     set bytes = reserve(bytes, size)
+    var pending = 0
     var i = 0
     while i < len(parts) {
         while len(bytes) < addresses[i] {
@@ -259,7 +260,13 @@ fn macho_executable(source: LinkSource) -> List<Int> {
             }
             var k = 0
             while k < len(words) {
-                word32 = words[k]
+                var word32 = words[k]
+                if i == 1 and pending < len(source.arm_sites) and source.arm_sites[pending] / 4294967296 == k {
+                    site = source.arm_sites[pending]
+                    id = site % 16777216
+                    set word32 = mach_word(word32, len(bytes), unit.symbols[id], imports.slots[id], imports.stubs, layout, arm_site_kind(site), 0)
+                    set pending = pending + 1
+                }
                 set bytes = append(bytes, word32 % 256)
                 set bytes = append(bytes, word32 / 256 % 256)
                 set bytes = append(bytes, word32 / 65536 % 256)
@@ -274,6 +281,9 @@ fn macho_executable(source: LinkSource) -> List<Int> {
             set j = j + 1
         }
         set i = i + 1
+    }
+    if pending != len(source.arm_sites) {
+        fail("InvalidRelocation  Expected ordered relocation sites inside the ARM64 code.")
     }
     if len(bytes) != edit.signature {
         fail("InvalidLayout  Incorrect Mach-O signature offset.")

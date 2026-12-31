@@ -77,7 +77,7 @@ fn qa_macho_packed(runtime: LinkUnit) -> Bool {
     literals = [0, 1, 4294967295]
     symbols = [LinkSymbol("value", 2, 8, false)]
     fixes = [LinkFix(1, 4, "page21", "value", 0), LinkFix(1, 0, "call26", "_main", 0)]
-    prefix = LinkSource(LinkUnit([], [], [], 0, symbols, fixes), code, literals, 4)
+    prefix = LinkSource(LinkUnit([], [], [], 0, symbols, fixes), code, literals, 4, [])
     started = os_meter_start()
     linked = link_after(prefix, [runtime])
     calls = os_meter_stop()
@@ -88,6 +88,23 @@ fn qa_macho_packed(runtime: LinkUnit) -> Bool {
     reference = link_raw(link_merge([expanded, runtime]))
     if macho_executable(linked) != macho_executable(reference) {
         fail("MachTest  Packed instructions, constants, padding or relocations changed the image.")
+    }
+    imports = append(symbols, LinkSymbol("_main", 0, 0, true))
+    empty = LinkUnit([], [], [], 0, imports, [])
+    direct = LinkSource(empty, code, literals, 4, [arm_hex("2D000001"), 4294967296 + arm_hex("3D000000")])
+    if macho_executable(link_after(direct, [runtime])) != macho_executable(reference) {
+        fail("MachTest  Lost a local or runtime target while merging generated relocations.")
+    }
+    var pending: List<Int> = []
+    while len(pending) < len(code) {
+        set pending = append(pending, len(pending) * 4294967296 + arm_hex("2D000001"))
+    }
+    dense = LinkSource(empty, code, literals, 4, pending)
+    recording = os_meter_start()
+    bound = link_after(dense, [runtime])
+    requests = os_meter_stop()
+    if not recording or requests < 1 or len(bound.arm_sites) != len(pending) or os_meter_bytes() >= 12 * len(pending) {
+        fail("MachTest  Binding generated relocations should require one word per site.")
     }
     return true
 }

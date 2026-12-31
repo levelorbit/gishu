@@ -3,7 +3,15 @@ fn qa_arm_runtime(input: Text, output: Text, generated: Bool) -> Text {
     var unit = LinkUnit([], [], [], 0, [], [])
     if generated {
         product = arm_product(source)
-        set unit = LinkUnit(mach_words(product.instructions), mach_words(product.literals), [], 0, product.unit.symbols, product.unit.fixups)
+        var fixes: List<LinkFix> = []
+        var site = 0
+        while site < len(product.arm_sites) {
+            item = product.arm_sites[site]
+            name = product.unit.symbols[item % 16777216].name
+            set fixes = append(fixes, LinkFix(1, item / 4294967296 * 4, arm_site_kind(item), name, 0))
+            set site = site + 1
+        }
+        set unit = LinkUnit(mach_words(product.instructions), mach_words(product.literals), [], 0, product.unit.symbols, fixes)
         if not os_save_bytes(output + ".native.o", arm_native_object(source)) {
             fail("FileError  Cannot save ARM64 object")
         }

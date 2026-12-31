@@ -40,14 +40,13 @@ fn arm_symbols(code: ArmCode) -> ArmSymbols {
     while external <= 1 {
         set i = 0
         while i < len(code.labels) {
-            label = code.labels[i]
-            name = label.name
+            name = code.labels[i]
             private = digit(byte_at(name, 0)) or gs_starts(name, "L")
             if visible[i] == external and (external == 1 or not private) {
                 set slots = put(slots, i, len(entries) / 4)
                 set entries = append(entries, len(strings))
                 set entries = append(entries, arm_hex("010E") + external)
-                set entries = append(entries, label.pc * 4)
+                set entries = append(entries, code.positions[i] * 4)
                 set entries = append(entries, 0)
                 var j = 0
                 while j < byte_count(name) {
@@ -147,13 +146,11 @@ fn arm_object_bytes(parts: List<List<Int>>, strings: List<Int>) -> List<Int> {
         words = parts[i]
         var j = 0
         while j < len(words) {
-            var value = words[j]
-            var k = 0
-            while k < 4 {
-                set bytes = append(bytes, value % 256)
-                set value = value / 256
-                set k = k + 1
-            }
+            value = words[j]
+            set bytes = append(bytes, value % 256)
+            set bytes = append(bytes, value / 256 % 256)
+            set bytes = append(bytes, value / 65536 % 256)
+            set bytes = append(bytes, value / 16777216 % 256)
             set j = j + 1
         }
         set i = i + 1
@@ -178,7 +175,7 @@ fn arm_object(assembly: Text) -> List<Int> {
     var cursor = 0
     var current = -1
     while pc < len(code.lines) {
-        while cursor < len(code.labels) and code.labels[cursor].pc <= pc {
+        while cursor < len(code.labels) and code.positions[cursor] <= pc {
             if symbols.slots[cursor] >= 0 {
                 set current = cursor
             }
