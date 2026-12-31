@@ -85,6 +85,8 @@ In [the save example](../examples/providers.hellfire), `stamp` reads a clock. Ch
 
 Hellfire knows the signatures of `os_now`, `os_read` and `os_save`. It trusts declared contracts on other host functions. An unannotated external function or a one-argument `fail(message)` leaves behavior unknown. A contract that depends on that unknown behavior fails verification. In models, functions still obey the existing purity rules. Use steps for state changes.
 
+A contract violation exits with status 1 in both text and JSON. Use `check` or `docs` to see the call path.
+
 ### Test a failed save
 
 ```sh

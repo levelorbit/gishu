@@ -71,7 +71,9 @@ fn app_parts(file: File) -> AppParts {
 }
 
 fn app_check(file: File, parts: AppParts) -> AppUnit {
-    return app_validate(file, parts, analyze(parts.file))
+    app = app_validate(file, parts, analyze(parts.file))
+    checked = effects_require(app.program)
+    return app
 }
 
 fn app_validate(file: File, parts: AppParts, program: Program) -> AppUnit {

@@ -26,7 +26,9 @@ fn standalone_help() -> Int {
     set usage = usage + "  --max-growth N         Limit growth in bytes relative to --against.\n\n"
     set usage = usage + "Effects and testing\n"
     set usage = usage + "  Add pure or uses(...) fails(...) after a function's return type.\n"
-    set usage = usage + "  Use fail(Name, message) to give a failure a type. See docs FILE for paths.\n"
+    set usage = usage + "  Use fail(Name, message) to give a failure a type.\n"
+    set usage = usage + "  A contract violation exits with status 1 in both text and JSON.\n"
+    set usage = usage + "  Use check or docs to see the call path.\n"
     set usage = usage + "  For run and call, repeat --provide HOST=FUNCTION for every reachable host.\n\n"
     set usage = usage + "Experiments\n"
     set usage = usage + "  hellfire optimize FILE [--entry NAME] [--inputs VALUES] [--workloads FILE]\n"
@@ -219,9 +221,7 @@ fn standalone_application(args: GsArgs, file: File, parts: AppParts, entry: Text
     allow = gs_flag(args, "library") or gs_flag(args, "provide")
     parsed = analyze_file(parts.file, allow)
     var program = app_validate(file, parts, parsed).program
-    if args.json and effect_contracts(program) {
-        checked = effects_checked(program)
-    }
+    checked = effects_require(program)
     variant = gs_opt(args, "variant")
     if app_source_variant(variant) {
         var export = "!"
@@ -285,7 +285,9 @@ fn standalone_bare(args: GsArgs, source: Text, entry: Text, target: Text) -> Int
         fail("UnsupportedTarget  Bare programs require ARM64.")
     }
     valid = standalone_options(args, ["entry", "profile", "target", "std", "with", "format", "out", "max-bytes"])
-    assembly = bare_assembly(bare_program(source), entry)
+    program = bare_program(source)
+    checked = effects_require(program)
+    assembly = bare_assembly(program, entry)
     if args.action == "emit" {
         return gs_deliver(GsOutput(0, assembly), false)
     }

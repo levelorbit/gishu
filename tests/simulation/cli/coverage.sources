@@ -7,4 +7,5 @@ invalid_save_path 1 tests/providers.sh#embedded-nul
 complete_replacement 1 tests/providers.sh#complete-replacement
 transitive_clock 4 tests/effects.sh#pure-clock-check,tests/effects.sh#pure-clock-docs
 contract_before_substitution 2 tests/effects.sh#pure-clock-run,tests/providers.sh#hidden-clock-before-binding
+contract_status 3 tests/effects.sh#contract_failure
 named_failure 1 tests/effects.sh#valid-month,tests/effects.sh#invalid-month

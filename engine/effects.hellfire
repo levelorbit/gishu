@@ -66,6 +66,13 @@ fn effects_checked(program: Program) -> List<EffectSummary> {
     return effects_verified(program)
 }
 
+fn effects_require(program: Program) -> Bool {
+    if effect_contracts(program) {
+        checked = effects_checked(program)
+    }
+    return true
+}
+
 fn effects_verified(program: Program) -> List<EffectSummary> {
     summaries = effects_infer(program)
     errors = effect_findings(program, summaries, 0)

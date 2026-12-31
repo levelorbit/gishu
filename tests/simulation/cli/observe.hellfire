@@ -140,6 +140,23 @@ fn simulation_cli_month(cli: Text) -> Text {
     return output + "month_path = " + j_quote(simulation_path(problem)) + "\n"
 }
 
+fn simulation_cli_contracts(cli: Text, work: Text) -> Text {
+    file = "tests/simulation/cli/clock.hellfire"
+    output = work + "/invalid"
+    commands = [["run", file], ["build", file, "-o", output], ["check", file, "--profile", "bare"]]
+    var rows: List<Text> = []
+    while len(rows) < len(commands) {
+        args = commands[len(rows)]
+        plain = simulation_capture(cli, args, "")
+        json = simulation_capture(cli, append(args, "--json"), "")
+        issue = j_get(json.out, "diagnostic")
+        route = simulation_path(issue)
+        described = route != "" and text_find(plain.out, route) >= 0
+        set rows = append(rows, gs_strings([text(plain.status), text(json.status), plain.err, json.err, j_str(j_get(issue, "category")), j_str(j_get(issue, "code")), route, text(described)]))
+    }
+    return "contract_results = " + j_join(rows) + "\ncontract_emitted = " + text(os_exists(output)) + "\n"
+}
+
 fn simulation_cli(cli: Text, work: Text) -> Text {
-    return simulation_cli_providers(cli, work) + simulation_cli_save(cli, work) + simulation_cli_clock(cli) + simulation_cli_month(cli)
+    return simulation_cli_providers(cli, work) + simulation_cli_save(cli, work) + simulation_cli_clock(cli) + simulation_cli_month(cli) + simulation_cli_contracts(cli, work)
 }

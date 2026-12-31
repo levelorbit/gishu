@@ -22,11 +22,7 @@ expect() {
     shift
     result=0
     "$cli" "$@" >out 2>err || result=$?
-    if [ "$expected" = reject ]; then
-        [ "$result" = 1 ] || [ "$result" = 2 ] || failed "Expected rejection of $*, got $result"
-    else
-        [ "$result" = "$expected" ] || failed "Expected exit $expected from $*, got $result"
-    fi
+    [ "$result" = "$expected" ] || failed "Expected exit $expected from $*, got $result"
 }
 
 has() {
@@ -84,11 +80,25 @@ for action in check docs; do
     has '"spans":[{"start":'
     has '"blocking":true'
 done
-expect 1 run clock.hellfire --json
-has '"code":"UndeclaredEffect"'
-has '"path":["main","helper","os_now"]'
-expect reject build clock.hellfire -o invalid
-has 'main -> helper -> os_now'
+contract_failure() {
+    expect 1 "$@"
+    has "FAIL  UndeclaredEffect"
+    has 'main -> helper -> os_now'
+    has "'helper' calls 'os_now'"
+    expect 1 "$@" --json
+    has '"category":"Contract","code":"UndeclaredEffect"'
+    has '"path":["main","helper","os_now"]'
+    has '"notes":[{"span":'
+}
+contract_failure run clock.hellfire
+contract_failure build clock.hellfire -o invalid
+contract_failure check clock.hellfire --profile bare
+contract_failure build clock.hellfire --profile bare --target macos-arm64 -o invalid
+sed 's/main()/main(n: Int)/;s/return helper()/return helper() + n/' clock.hellfire >input.hellfire
+printf '%s\n' 'fn main(n: Int) -> Int pure { return n }' >safe.hellfire
+contract_failure optimize input.hellfire --inputs 1
+contract_failure compare input.hellfire safe.hellfire --inputs 1
+contract_failure compare safe.hellfire input.hellfire --inputs 1
 [ ! -e invalid ] || failed 'Emitted a program with a broken contract'
 sed 's/ pure / uses(clock) fails(ClockError) /' clock.hellfire >allowed.hellfire
 expect 0 check allowed.hellfire --strict --json

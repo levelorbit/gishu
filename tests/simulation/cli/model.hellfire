@@ -68,6 +68,12 @@ scenario contract_before_substitution {
     expect contract[with_provider] == ["1", "UndeclaredEffect", expected[with_provider], ""]
 }
 
+scenario contract_status {
+    choose command in 0..2
+    expect contract_results[command] == ["1", "1", "", "", "Contract", "UndeclaredEffect", "main -> helper -> os_now", "true"]
+    expect not contract_emitted
+}
+
 scenario named_failure {
     expect month_exits == [0, 1]
     expect month_stderr == ["", ""]
