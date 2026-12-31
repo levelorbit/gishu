@@ -29,7 +29,10 @@ reference_test() {
         exit "$code"
     fi
 }
-if command -v python3 >/dev/null; then python3 tests/x64_assembly.py "$cli"; fi
+if command -v python3 >/dev/null; then
+    python3 tests/x64_assembly.py "$cli"
+    python3 -B tests/benchmark_gate.py
+fi
 reference_test tests/elf.sh "$cli"
 reference_test tests/pe_reference.sh "$cli"
 if [ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] && command -v xcrun >/dev/null && xcrun --find as >/dev/null 2>&1; then

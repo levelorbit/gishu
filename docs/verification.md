@@ -37,18 +37,27 @@ The [effect tests](../tests/effects.sh) follow a clock dependency through a help
 
 Use the [eight workloads](../tools/independence_bench.json) and a verified 0.6 checkout at `1358cd2`. This revision uses `.hellfire` filenames. Its compiler matches the one in the published macOS archive. Set `BASELINE` to that checkout and `PACKAGE` to the archive.
 
-On macOS, run these commands from the 0.7 source root.
+On macOS, run these commands from the 0.7 source root. This example assumes a physical, idle Mac. The load flag records the condition you maintain during the run. It does not create or measure contention.
 
 ```sh
-python3 tools/independence_bench.py --baseline "$BASELINE" --package "$PACKAGE" \
-  --candidate ./build/hellfire --source . --breakdown --builds 21 --runs 101 \
-  --rebuilds 7 --function-rounds 3 --output mac.json
+for run in 1 2
+do
+  python3 tools/independence_bench.py --baseline "$BASELINE" --package "$PACKAGE" \
+    --candidate ./build/hellfire --source . --checkout --breakdown \
+    --execution physical --load idle --builds 24 --runs 501 --rebuilds 12 \
+    --function-rounds 3 --function-trials 12 --output "mac-$run.json"
+done
+python3 tools/independence_gate.py mac-1.json mac-2.json --output changes.json
 
 python3 tools/reference_apps.py --baseline "$BASELINE" \
   --candidate ./build/hellfire --output reference
 ```
 
-There was no 0.6 x64 development host. For application comparisons, the second command emits C with 0.6 and saves 0.7 objects for independent callers. Copy `reference` to a Linux development machine with this source tree. Build the controls in fresh directories.
+To include an earlier standalone compiler, add `--checkpoint FILE`, `--checkpoint-source DIR` and `--checkpoint-manifest FILE` to each measurement. The trusted JSON manifest names the `revision` and maps target names to compiler hashes under `sha256`. The harness compares both compilers on the same checkpoint source as well as on their own sources.
+
+Review all planned runs together for each machine, execution mode and load. The comparison checks the raw observations and reports changes for each input. It uses paired sign tests with a Holm correction across the comparisons in that group. A pass can still include increases, especially in the tails where few samples may distinguish the runs. Use `--strict` to reject those increases too. Exit 1 indicates a failed comparison and exit 2 indicates invalid or incomplete evidence.
+
+There was no 0.6 x64 development host. For application comparisons, `reference_apps.py` emits C with 0.6 and saves 0.7 objects for independent callers. Copy `reference` to a Linux development machine with this source tree. Build the controls in fresh directories.
 
 ```sh
 python3 tools/reference_apps.py --sources reference --target linux-x64 --output linux
@@ -60,6 +69,8 @@ The controls used GCC 14.2 and MinGW GCC 14 with `-O2`, section collection and s
 For direct x64 comparisons, run each `NAME-calls` executable with the two values in its workload’s `small` field. For example, run `./linux/orders-calls 2048 304302`. The [caller](../tools/reference_calls.c) checks every result. After 20 warmups, it alternates the order of the implementations over 101 pairs of 128 calls. Divide elapsed ticks by the reported frequency and by 128 to get seconds per call.
 
 ## Builds and application runs
+
+The tables below describe the initial 0.7 checkpoint. They are historical measurements and do not track later changes automatically.
 
 We ran the comparison twice, before and after the final `docs` argument checks. The tables report the second run. All 33 combinations of workload and host, including the additional compiler, model and effect cases, produced byte-identical applications across the two runs.
 

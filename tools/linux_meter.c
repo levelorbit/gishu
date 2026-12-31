@@ -35,9 +35,9 @@ int main(int argc, char **argv) {
         if (errno != EINTR) return 125;
     }
     long long wall = nanos() - start;
-    long long cpu = 1000000000LL * (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec)
-                  + 1000LL * (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec);
-    if (dprintf(result, "%lld %lld %lld\n", wall, cpu, 1024LL * usage.ru_maxrss) < 0)
+    long long user = 1000000000LL * usage.ru_utime.tv_sec + 1000LL * usage.ru_utime.tv_usec;
+    long long system = 1000000000LL * usage.ru_stime.tv_sec + 1000LL * usage.ru_stime.tv_usec;
+    if (dprintf(result, "%lld %lld %lld %lld\n", wall, user, system, 1024LL * usage.ru_maxrss) < 0)
         return 125;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
