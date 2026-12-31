@@ -25,7 +25,9 @@ record Definition {
     start: Int,
     body: Int,
     end: Int,
-    compact: Bool
+    compact: Bool,
+    contract: EffectContract,
+    failures: List<Effect>
 }
 
 record Program {
@@ -390,18 +392,20 @@ fn read_definition(file: File, start: Int, imported: Bool) -> Definition {
     }
     set i = need(file, i, close)
     if shape {
-        return Definition(name, fields, name, true, start, i, i, len(fields) > 0 and len(fields) <= 63)
+        return Definition(name, fields, name, true, start, i, i, len(fields) > 0 and len(fields) <= 63, EffectContract(-1, i, []), [])
     }
     if len(fields) > 255 {
         fail(diagnostic(file, start, "LocalLimit  A function can have up to 255 live bindings"))
     }
     result = type_at(file, need(file, i, "->"))
-    body = result.after
+    contract = effect_contract(file, result.after)
+    body = contract.after
     if imported {
-        return Definition(name, fields, result.kind, false, start, body, body, false)
+        return Definition(name, fields, result.kind, false, start, body, body, false, contract, [])
     }
     set i = need(file, body, "{")
     var nesting = 1
+    var failures: List<Effect> = []
     while nesting != 0 {
         symbol = word(file, i)
         if symbol == "" {
@@ -410,12 +414,15 @@ fn read_definition(file: File, start: Int, imported: Bool) -> Definition {
         if symbol == "{" {
             set nesting = nesting + 1
         }
+        if symbol == "fail" and word(file, i + 1) == "(" {
+            set failures = append(failures, effect_failure(file, i))
+        }
         if symbol == "}" {
             set nesting = nesting - 1
         }
         set i = i + 1
     }
-    return Definition(name, fields, result.kind, false, start, body, i, false)
+    return Definition(name, fields, result.kind, false, start, body, i, false, contract, failures)
 }
 
 fn lookup(definitions: List<Definition>, name: Text) -> Int {
@@ -561,7 +568,7 @@ fn native_exposed_layouts(program: Program, export: Text) -> Program {
         if at >= 0 and seen[at] == 0 {
             set seen = put(seen, at, 1)
             d = definitions[at]
-            set definitions = put(definitions, at, Definition(d.name, d.fields, d.result, d.shape, d.start, d.body, d.end, false))
+            set definitions = put(definitions, at, Definition(d.name, d.fields, d.result, d.shape, d.start, d.body, d.end, false, d.contract, d.failures))
             var j = 0
             while j < len(d.fields) {
                 set pending = append(pending, d.fields[j].kind)
@@ -585,11 +592,14 @@ fn analyze_file(file: File, allow_host: Bool) -> Program {
     var slots: List<Int> = []
     var i = 0
     while word(file, i) != "" {
-        imported = allow_host and word(file, i) == "host" and word(file, i + 1) == "fn"
+        imported = word(file, i) == "host" and word(file, i + 1) == "fn" and (allow_host or effect_builtin(word(file, i + 2)))
         if imported {
             set i = i + 1
         }
         item = read_definition(file, i, imported)
+        if imported and effect_builtin(item.name) {
+            signature = effect_host(file, item)
+        }
         var duplicate = len(slots) == 0 and lookup(definitions, item.name) >= 0
         if len(slots) != 0 {
             at = native_slot(definitions, slots, item.name)
@@ -608,7 +618,7 @@ fn analyze_file(file: File, allow_host: Bool) -> Program {
     if i == 0 {
         fail(diagnostic(file, 0, "EmptyProgram  Expected at least one declaration"))
     }
-    program = native_unit(file, definitions, slots)
+    program = native_unit(effect_lower(file, definitions), definitions, slots)
     set i = 0
     while i < len(definitions) {
         fn_def = definitions[i]
@@ -1984,7 +1994,7 @@ fn native_check(program: Program, fn_def: Definition) -> Bool {
     return native_body(program, fn_def, fn_def.fields, false).terminal
 }
 
-fn native_validate(program: Program) -> Bool {
+fn native_types(program: Program) -> Bool {
     var i = 0
     while i < len(program.definitions) {
         d = program.definitions[i]
@@ -1994,6 +2004,10 @@ fn native_validate(program: Program) -> Bool {
         set i = i + 1
     }
     return true
+}
+
+fn native_validate(program: Program) -> Bool {
+    return native_types(program) and effect_validate(program)
 }
 
 fn native_fallback(program: Program, fn_def: Definition) -> Block {
@@ -2220,6 +2234,16 @@ fn native_dependencies(program: Program, initial: List<Int>) -> List<Int> {
     return native_callees(program, initial, false)
 }
 
+fn native_call_id(program: Program, site: Int) -> Int {
+    if word(program.file, site + 1) == "(" {
+        id = native_lookup(program, word(program.file, site))
+        if id >= 0 and not program.definitions[id].shape {
+            return id
+        }
+    }
+    return -1
+}
+
 fn native_callees(program: Program, initial: List<Int>, unconditional: Bool) -> List<Int> {
     var roots = initial
     var seen = native_mark(program, roots)
@@ -2234,9 +2258,9 @@ fn native_callees(program: Program, initial: List<Int>, unconditional: Bool) -> 
                     set k = d.end
                 }
             }
-            if k < d.end - 1 and word(program.file, k + 1) == "(" {
-                id = native_lookup(program, word(program.file, k))
-                if id >= 0 and not program.definitions[id].shape and seen[id] == 0 {
+            if k < d.end - 1 {
+                id = native_call_id(program, k)
+                if id >= 0 and seen[id] == 0 {
                     set seen = put(seen, id, 1)
                     set roots = append(roots, id)
                 }
@@ -2281,7 +2305,7 @@ fn bare_assembly(program: Program, root_name: Text) -> Text {
             set j = j + 1
         }
         code = bodies[slot]
-        if not supported or native_has(code, "bl _gi_") or native_has(code, ".section") {
+        if not supported or d.body == d.end or native_has(code, "bl _gi_") or native_has(code, ".section") {
             fail(diagnostic(program.file, d.start + 1, "BareUnsupported  '" + d.name + "' requires a hosted operation or a non-scalar interface"))
         }
         set out = out + code

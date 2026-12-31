@@ -54,7 +54,7 @@ fn ir_destination(program: Program, d: Definition, guard: Bool) -> Text {
     }
     body = scalar_records(program, d, native_columns(program, reduction_body(program.file, d, parsed)))
     fields = append(d.fields, native_binding("", d.result, false, d.start))
-    helper = Definition(d.name, fields, d.result, false, d.start, d.body, d.end, false)
+    helper = Definition(d.name, fields, d.result, false, d.start, d.body, d.end, false, d.contract, d.failures)
     result = ir_function(program, helper, 4, prefix, body)
     if result.slot < 0 {
         return ""

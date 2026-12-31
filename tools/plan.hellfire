@@ -120,7 +120,7 @@ fn read_action(file: File, start: Int) -> Definition {
         }
     }
     body = need(file, i, ")")
-    return Definition(name, fields, "", false, start, body, after_body(file, body), false)
+    return Definition(name, fields, "", false, start, body, after_body(file, body), false, EffectContract(-1, body, []), [])
 }
 
 fn gather_functions(file: File) -> Program {

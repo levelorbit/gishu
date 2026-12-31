@@ -1,0 +1,288 @@
+record Effect {
+    tag: Text,
+    name: Text,
+    site: Int,
+    via: Int
+}
+
+record EffectContract {
+    start: Int,
+    after: Int,
+    allows: List<Effect>
+}
+
+record EffectSummary {
+    contract: EffectContract,
+    inferred: List<Effect>
+}
+
+record EffectCall {
+    caller: Int,
+    site: Int
+}
+
+record EffectWork {
+    owner: Int,
+    item: Effect
+}
+
+fn effect_index(effects: List<Effect>, tag: Text, name: Text) -> Int {
+    var i = 0
+    while i < len(effects) {
+        if effects[i].tag == tag and effects[i].name == name {
+            return i
+        }
+        set i = i + 1
+    }
+    return -1
+}
+
+fn effect_contract(file: File, start: Int) -> EffectContract {
+    var i = start
+    var allows: List<Effect> = []
+    if word(file, i) == "pure" {
+        set i = i + 1
+    } else {
+        var group = 0
+        while group < 2 {
+            var tag = "service"
+            var keyword = "uses"
+            if group == 1 {
+                set tag = "failure"
+                set keyword = "fails"
+            }
+            if word(file, i) == keyword {
+                set i = need(file, i + 1, "(")
+                var more = true
+                while more {
+                    name = identifier(file, i)
+                    if effect_index(allows, tag, name) >= 0 {
+                        fail(diagnostic(file, i, "DuplicateEffect  Already declared " + tag + " '" + name + "'"))
+                    }
+                    set allows = append(allows, Effect(tag, name, i, -1))
+                    set i = i + 1
+                    set more = word(file, i) == ","
+                    if more {
+                        set i = i + 1
+                    }
+                }
+                set i = need(file, i, ")")
+            }
+            set group = group + 1
+        }
+    }
+    if word(file, i) == "pure" or word(file, i) == "uses" or word(file, i) == "fails" {
+        fail(diagnostic(file, i, "InvalidContract  Write pure alone, or uses(...) followed by fails(...), each at most once"))
+    }
+    if i == start {
+        return EffectContract(-1, start, [])
+    }
+    return EffectContract(start, i, allows)
+}
+
+fn effect_failure(file: File, site: Int) -> Effect {
+    if word(file, site + 3) == "," {
+        return Effect("failure", identifier(file, site + 2), site, -1)
+    }
+    return Effect("unknown", "fail", site, -1)
+}
+
+fn effect_lower(file: File, definitions: List<Definition>) -> File {
+    var tokens = file.tokens
+    var i = 0
+    while i < len(definitions) {
+        failures = definitions[i].failures
+        var j = 0
+        while j < len(failures) {
+            item = failures[j]
+            if item.tag == "failure" {
+                set tokens = put(tokens, item.site + 2, "\"" + item.name + "  \"")
+                set tokens = put(tokens, item.site + 3, "+")
+            }
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return File(file.source, tokens, file.offsets)
+}
+
+fn effect_builtin(name: Text) -> Bool {
+    return name == "os_now" or name == "os_read" or name == "os_save"
+}
+
+fn effect_host(file: File, d: Definition) -> List<Effect> {
+    site = d.start + 1
+    if d.name == "os_now" {
+        if len(d.fields) != 0 or d.result != "Int" {
+            fail(diagnostic(file, site, "HostSignature  Expected os_now() -> Int"))
+        }
+        return [Effect("service", "clock", site, -1), Effect("failure", "ClockError", site, -1)]
+    }
+    if d.name == "os_read" {
+        if len(d.fields) != 1 or d.fields[0].kind != "Text" or d.result != "Text" {
+            fail(diagnostic(file, site, "HostSignature  Expected os_read(path: Text) -> Text"))
+        }
+        return [Effect("service", "filesystem", site, -1), Effect("failure", "FileError", site, -1)]
+    }
+    if d.name == "os_save" {
+        if len(d.fields) != 3 or d.fields[0].kind != "Text" or d.fields[1].kind != "Text" or d.fields[2].kind != "Bool" or d.result != "Bool" {
+            fail(diagnostic(file, site, "HostSignature  Expected os_save(path: Text, data: Text, replace: Bool) -> Bool"))
+        }
+        return [Effect("service", "filesystem", site, -1), Effect("failure", "FileError", site, -1)]
+    }
+    if d.contract.start >= 0 {
+        return d.contract.allows
+    }
+    return [Effect("unknown", d.name, site, -1)]
+}
+
+fn effect_direct(file: File, d: Definition) -> List<Effect> {
+    if not d.shape and d.body == d.end {
+        return effect_host(file, d)
+    }
+    var local: List<Effect> = []
+    var i = 0
+    while i < len(d.failures) {
+        item = d.failures[i]
+        if effect_index(local, item.tag, item.name) < 0 {
+            set local = append(local, item)
+        }
+        set i = i + 1
+    }
+    return local
+}
+
+fn effects_infer(program: Program) -> List<EffectSummary> {
+    var summaries: List<EffectSummary> = []
+    var callers: List<List<EffectCall>> = []
+    var pending: List<EffectWork> = []
+    var i = 0
+    while i < len(program.definitions) {
+        d = program.definitions[i]
+        local = effect_direct(program.file, d)
+        set summaries = append(summaries, EffectSummary(d.contract, local))
+        set callers = append(callers, [])
+        var j = 0
+        while j < len(local) {
+            set pending = append(pending, EffectWork(i, local[j]))
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    if len(pending) == 0 {
+        return summaries
+    }
+    set i = 0
+    while i < len(program.definitions) {
+        d = program.definitions[i]
+        var j = d.body + 1
+        while j < d.end - 1 {
+            target = native_call_id(program, j)
+            if target >= 0 {
+                set callers = put(callers, target, append(callers[target], EffectCall(i, j)))
+            }
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(pending) {
+        id = pending[i].owner
+        item = pending[i].item
+        var j = 0
+        while j < len(callers[id]) {
+            edge = callers[id][j]
+            parent = summaries[edge.caller]
+            effects = parent.inferred
+            if effect_index(effects, item.tag, item.name) < 0 {
+                reaching = Effect(item.tag, item.name, edge.site, id)
+                set summaries = put(summaries, edge.caller, EffectSummary(parent.contract, append(effects, reaching)))
+                set pending = append(pending, EffectWork(edge.caller, reaching))
+            }
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return summaries
+}
+
+fn effect_chain(summaries: List<EffectSummary>, finding: Effect) -> List<Effect> {
+    var links = [finding]
+    var id = finding.via
+    while id >= 0 {
+        edges = summaries[id].inferred
+        next_edge = edges[effect_index(edges, finding.tag, finding.name)]
+        set links = append(links, next_edge)
+        set id = next_edge.via
+    }
+    return links
+}
+
+fn effect_path(program: Program, summaries: List<EffectSummary>, id: Int, finding: Effect) -> List<Text> {
+    var path = [program.definitions[id].name]
+    links = effect_chain(summaries, finding)
+    var i = 0
+    while i + 1 < len(links) {
+        set path = append(path, program.definitions[links[i].via].name)
+        set i = i + 1
+    }
+    return path
+}
+
+fn effect_missing(summary: EffectSummary, item: Effect) -> Bool {
+    return summary.contract.start >= 0 and effect_index(summary.contract.allows, item.tag, item.name) < 0
+}
+
+fn effect_code(item: Effect) -> Text {
+    if item.tag == "unknown" {
+        return "UnknownEffect"
+    }
+    if item.tag == "failure" {
+        return "UndeclaredFailure"
+    }
+    return "UndeclaredEffect"
+}
+
+fn effect_message(item: Effect, path: List<Text>) -> Text {
+    route = " via " + text_join(path, " -> ") + "."
+    if item.tag == "unknown" {
+        if item.name == "fail" {
+            return "An untyped failure can escape" + route + " Use fail(Name, message) to give it a name."
+        }
+        return "Cannot verify effects" + route + " Give host '" + item.name + "' a contract."
+    }
+    return "The contract on '" + path[0] + "' does not allow " + item.tag + " '" + item.name + "'" + route
+}
+
+fn effect_contracts(program: Program) -> Bool {
+    var i = 0
+    while i < len(program.definitions) {
+        if program.definitions[i].contract.start >= 0 {
+            return true
+        }
+        set i = i + 1
+    }
+    return false
+}
+
+fn effect_validate(program: Program) -> Bool {
+    if not effect_contracts(program) {
+        return true
+    }
+    summaries = effects_infer(program)
+    var i = 0
+    while i < len(summaries) {
+        summary = summaries[i]
+        var j = 0
+        while j < len(summary.inferred) {
+            item = summary.inferred[j]
+            if effect_missing(summary, item) {
+                path = effect_path(program, summaries, i, item)
+                fail(diagnostic(program.file, item.site, effect_code(item) + "  " + effect_message(item, path)))
+            }
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return true
+}

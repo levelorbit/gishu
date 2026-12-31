@@ -1,0 +1,14 @@
+fn valid_month(value: Int) -> Bool pure {
+    return value >= 1 and value <= 12
+}
+
+fn require_month(value: Int) -> Int fails(InvalidMonth) {
+    if not valid_month(value) {
+        fail(InvalidMonth, "Expected a month from 1 to 12")
+    }
+    return value
+}
+
+fn main(value: Int) -> Text fails(InvalidMonth) {
+    return "month " + text(require_month(value))
+}
