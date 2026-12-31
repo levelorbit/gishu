@@ -52,7 +52,7 @@ fn standalone_existing(path: Text, target: Text) -> Bool {
     return standalone_binary(header, target)
 }
 
-fn standalone_write(path: Text, bytes: List<Int>, executable: Bool, target: Text) -> Bool {
+fn standalone_write(path: Text, bytes: NativeFile, executable: Bool, target: Text) -> Bool {
     if os_exists(path) {
         protected = ["bootstrap/hellfirec", "build/hellfirec", "build/hellfire-asm", "build/hellfire-engine", "build/hellfire-plan"]
         var i = 0
@@ -66,16 +66,16 @@ fn standalone_write(path: Text, bytes: List<Int>, executable: Bool, target: Text
             fail("OutputConflict  Output already exists at " + path + ". Choose a different path for " + target + ".")
         }
     }
-    if not os_publish(path, bytes, executable) {
+    if not native_publish(path, bytes, executable) {
         fail("FileError  Cannot publish " + path + ".")
     }
     return true
 }
 
-fn standalone_report(path: Text, bytes: List<Int>, target: Text, json: Bool) -> Int {
+fn standalone_report(path: Text, bytes: NativeFile, target: Text, json: Bool) -> Int {
     if json {
         result = "{\"status\":\"PASS\",\"target\":" + j_quote(target) + ",\"output\":" + j_quote(path)
-        return gs_deliver(GsOutput(0, result + ",\"file_bytes\":" + text(len(bytes)) + ",\"sha256\":" + j_quote(bundle_digest(bytes)) + "}"), true)
+        return gs_deliver(GsOutput(0, result + ",\"file_bytes\":" + text(native_length(bytes)) + ",\"sha256\":" + j_quote(native_digest(bytes)) + "}"), true)
     }
     return os_print(1, "Built  " + path + "\n")
 }

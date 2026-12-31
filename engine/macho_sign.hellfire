@@ -27,7 +27,7 @@ fn mach_page_hashes(image: List<Int>) -> List<Int> {
     var hashes: List<Int> = []
     var start = 0
     while start < len(image) {
-        digest = os_sha_bytes(image, start, ir_min(4096, len(image) - start))
+        digest = os_sha_binary(image, start, ir_min(1024, len(image) - start), true)
         if len(digest) != 32 {
             fail("InvalidSignature  Expected a 32-byte SHA-256 digest.")
         }
@@ -36,7 +36,7 @@ fn mach_page_hashes(image: List<Int>) -> List<Int> {
             set hashes = append(hashes, digest[i])
             set i = i + 1
         }
-        set start = start + 4096
+        set start = start + 1024
     }
     return hashes
 }

@@ -95,6 +95,13 @@ fn main(task: Text, a: Text, b: Text) -> Text {
     if task == "overflow" { return hex(os_bundle(1, 9223372036854775807)) }
     data = os_read_bytes(a)
     if task == "utf8" { return os_utf8(data, 0, len(data)) }
+    if task == "wide" { return hex(os_sha_binary([4294967296], 0, 1, true)) }
+    if task == "negative-word" { return hex(os_sha_binary([-1], 0, 1, true)) }
+    if task == "words" {
+        edits = put(put(data, 127, 4294967295), 4095, 4286578944)
+        if not os_publish_binary(b, edits, false, true) { fail("pack") }
+        return hex(os_sha_binary(edits, 126, 4096, true)) + " " + hex(os_sha_bytes(data, 0, len(data)))
+    }
     if task == "patch" {
         edited = put(put(data, 127, 255), 4095, 0)
         return hex(os_sha_bytes(edited, 126, 4096)) + " " + hex(os_sha_bytes(data, 0, len(data)))
@@ -184,6 +191,17 @@ printf '\377' | dd of=modified bs=1 seek=127 conv=notrunc 2>/dev/null
 printf '\000' | dd of=modified bs=1 seek=4095 conv=notrunc 2>/dev/null
 dd if=modified of=span bs=1 skip=126 count=4096 2>/dev/null
 expect "$(digest span) $(digest "$seed")" patch "$seed" ""
+for task in wide negative-word; do
+    if ./probe "$task" empty "" >out 2>err; then exit 1; fi
+    grep -q 'Bounds' err
+done
+dd if=/dev/zero of=zeros bs=4222 count=1 2>/dev/null
+dd if=/dev/zero of=words bs=16888 count=1 2>/dev/null
+printf '\377\377\377\377' | dd of=words bs=1 seek=508 conv=notrunc 2>/dev/null
+printf '\000\001\200\377' | dd of=words bs=1 seek=16380 conv=notrunc 2>/dev/null
+dd if=words of=span bs=4 skip=126 count=4096 2>/dev/null
+expect "$(digest span) $(digest zeros)" words zeros packed
+cmp words packed
 
 long=$(printf '%0255d' 1)
 expect true copy probe "$long"

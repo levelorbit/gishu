@@ -13,11 +13,11 @@ extern GiWord g_os_meter_start(void), g_os_meter_stop(void), g_os_meter_bytes(vo
 extern GiWord g_os_meter_heap(void), g_os_meter_heap_bytes(void);
 extern GiWord g_os_line(void), g_os_packet(GiWord), g_os_print(GiWord, GiWord);
 extern GiWord g_os_info(GiWord), g_os_scalar(GiWord), g_os_context(GiWord), g_os_current(void);
-extern GiWord g_os_sha(GiWord), g_os_sha_bytes(GiWord, GiWord, GiWord);
+extern GiWord g_os_sha(GiWord), g_os_sha_binary(GiWord, GiWord, GiWord, GiWord);
 extern GiWord g_os_read(GiWord), g_os_exists(GiWord), g_os_remove(GiWord);
 extern GiWord g_os_read_prefix(GiWord, GiWord);
 extern GiWord g_os_open_input(GiWord), g_os_next_line(GiWord), g_os_close_input(GiWord);
-extern GiWord g_os_save(GiWord, GiWord, GiWord), g_os_publish(GiWord, GiWord, GiWord);
+extern GiWord g_os_save(GiWord, GiWord, GiWord), g_os_publish_binary(GiWord, GiWord, GiWord, GiWord);
 extern GiWord g_os_same_file(GiWord, GiWord), g_os_copy_build(GiWord, GiWord);
 extern GiWord g_os_run(GiWord, GiWord);
 extern GiWord g_os_run_capture(GiWord, GiWord, GiWord, GiWord, GiWord);
@@ -55,16 +55,24 @@ static void hashes(void) {
     expect(g_os_sha(gi_string(a, 64)), "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb");
     GiWord list = gi_sequence(GI_INTS, 4098);
     for (int i = 0; i < 4098; ++i) gi_words(list)[i] = (i-1) & 255;
-    GiWord digest = g_os_sha_bytes(list, 1, 4096);
+    GiWord digest = g_os_sha_binary(list, 1, 4096, 0);
     check(gi_byte_count(digest) == 32);
+    GiWord words = gi_sequence(GI_INTS, 1026);
+    for (int i = 1; i <= 1024; ++i) {
+        uint32_t first = (uint32_t)(4 * (i-1)) & 255;
+        gi_words(words)[i] = first * 0x01010101u + 0x03020100u;
+    }
+    GiWord packed = g_os_sha_binary(words, 1, 1024, 1);
+    check(gi_byte_count(packed) == 32);
     char hex[64];
     for (int i = 0; i < 32; ++i) {
         GiWord byte = gi_at(digest, i);
-        check((uint64_t)byte < 256);
+        check((uint64_t)byte < 256 && gi_at(packed, i) == byte);
         hex[2*i] = "0123456789abcdef"[byte >> 4];
         hex[2*i + 1] = "0123456789abcdef"[byte & 15];
     }
     gi_drop(digest);
+    gi_drop(packed);
     expect(gi_string(hex, sizeof hex), "c8f5d0341d54d951a71b136e6e2afcb14d11ed8489a7ae126a8fee0df6ecf193");
 }
 
@@ -99,7 +107,7 @@ static void files(void) {
     GiWord end = g_os_bundle(3, 0);
     check(gi_byte_count(end) == 0);
     gi_drop(end);
-    check(g_os_publish(gi_retain(name), g_os_bundle(0, 3), 0));
+    check(g_os_publish_binary(gi_retain(name), g_os_bundle(0, 3), 0, 0));
     for (GiWord limit = 0; limit <= 4; ++limit) {
         GiWord prefix = g_os_read_prefix(gi_retain(name), limit);
         check(gi_byte_count(prefix) == (limit < 3 ? limit : 3));
@@ -108,6 +116,13 @@ static void files(void) {
     }
     GiWord raw = g_os_read_prefix(gi_retain(name), INT64_MAX);
     check(gi_byte_count(raw) == 3 && gi_at(raw, 0) == 0 && gi_at(raw, 1) == 255 && gi_at(raw, 2) == 1);
+    gi_drop(raw);
+    GiWord word = gi_sequence(GI_INTS, 1);
+    gi_words(word)[0] = 0xff800100u;
+    check(g_os_publish_binary(gi_retain(name), word, 0, 1));
+    raw = g_os_read_prefix(gi_retain(name), 5);
+    check(gi_byte_count(raw) == 4 && gi_at(raw, 0) == 0 && gi_at(raw, 1) == 1 &&
+          gi_at(raw, 2) == 128 && gi_at(raw, 3) == 255);
     gi_drop(raw);
     GiWord encoded = gi_sequence(GI_INTS, 5);
     for (int i = 0; i < 5; ++i) gi_words(encoded)[i] = (unsigned char)"A猫Z"[i];

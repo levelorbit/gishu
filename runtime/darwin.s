@@ -88,8 +88,8 @@ _g_os_utf8:
     ldp x29, x30, [sp], #16
     b _gi_checked_buffer
 
-.globl _g_os_sha_bytes
-_g_os_sha_bytes:
+.globl _g_os_sha_binary
+_g_os_sha_binary:
     stp x29, x30, [sp, #-64]!
     mov x29, sp
     lsr x8, x2, #32
@@ -99,7 +99,7 @@ _g_os_sha_bytes:
 2:
     b _gi_overflow
 1:
-    bl _gi_byte_buffer
+    bl _gi_packed_buffer
     str x0, [sp, #16]
     ldr x1, [x0, #16]
     add x0, x0, #32
@@ -113,15 +113,15 @@ _g_os_sha_bytes:
     ldp x29, x30, [sp], #64
     ret
 
-.globl _g_os_publish
-_g_os_publish:
+.globl _g_os_publish_binary
+_g_os_publish_binary:
     stp x29, x30, [sp, #-32]!
     mov x29, sp
     stp x0, x2, [sp, #16]
     mov x0, x1
     mov x1, #0
     ldr x2, [x0, #16]
-    bl _gi_byte_buffer
+    bl _gi_packed_buffer
     mov x1, x0
     ldp x0, x2, [sp, #16]
     add x2, x2, #2

@@ -190,7 +190,7 @@ fn standalone_output(args: GsArgs, target: Text) -> Text {
     return stem
 }
 
-fn standalone_save(args: GsArgs, target: Text, bytes: List<Int>, executable: Bool, report: Bool) -> Int {
+fn standalone_save(args: GsArgs, target: Text, bytes: NativeFile, executable: Bool, report: Bool) -> Int {
     path = standalone_output(args, target)
     checked = standalone_protect(path, args.file)
     libraries = gs_many(args, "with")
@@ -204,8 +204,8 @@ fn standalone_save(args: GsArgs, target: Text, bytes: List<Int>, executable: Boo
     }
     if not executable {
         limit = standalone_limit(args, "max-bytes")
-        if limit >= 0 and len(bytes) > limit {
-            return gs_deliver(gs_problem(args.file, "", gs_issue(File("", [], [], []), Issue("Contract", "SizeLimit", "Object exceeds --max-bytes by " + text(len(bytes) - limit) + " bytes.", -1, -1, [])), args.json), args.json)
+        if limit >= 0 and native_length(bytes) > limit {
+            return gs_deliver(gs_problem(args.file, "", gs_issue(File("", [], [], []), Issue("Contract", "SizeLimit", "Object exceeds --max-bytes by " + text(native_length(bytes) - limit) + " bytes.", -1, -1, [])), args.json), args.json)
         }
     }
     saved = standalone_write(path, bytes, executable, target)
@@ -294,18 +294,18 @@ fn standalone_bare(args: GsArgs, source: Text, entry: Text, target: Text) -> Int
     }
     format = gs_option(args, "format", "object")
     if format == "flat" {
-        return standalone_save(args, target, arm_encode(assembly), false, true)
+        return standalone_save(args, target, NativeFile(arm_encode(assembly), false), false, true)
     }
     if format != "object" {
         fail("Arguments  Choose object or flat for a bare build.")
     }
-    return standalone_save(args, target, arm_object(assembly), false, true)
+    return standalone_save(args, target, NativeFile(arm_object(assembly), false), false, true)
 }
 
 record StandaloneBuild {
     app: LinkSource,
     image: LinkSource,
-    bytes: List<Int>,
+    bytes: NativeFile,
     program: Program,
     model: Bool,
     standard: Int
@@ -462,9 +462,9 @@ fn standalone_build(args: GsArgs, source: Text, file: File, parts: AppParts, res
     if gs_flag(args, "library") {
         if variant == "reuse" {
             assembly = standalone_arm_assembly(program, entry, variant, true)
-            return standalone_save(args, target, arm_native_object(assembly), false, true)
+            return standalone_save(args, target, NativeFile(arm_native_object(assembly), false), false, true)
         }
-        return standalone_save(args, target, standalone_object(program, entry, target), false, true)
+        return standalone_save(args, target, NativeFile(standalone_object(program, entry, target), false), false, true)
     }
     build = standalone_compile(args, source, program, entry, target, bundle, model)
     if args.action == "run" or args.action == "call" {

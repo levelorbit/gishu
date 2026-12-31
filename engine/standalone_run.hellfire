@@ -62,7 +62,7 @@ fn standalone_result(program: Program, id: Int, prefix: Text, status: Int, raw: 
     return gs_deliver(GsOutput(0, prefix + value + "}"), true)
 }
 
-fn standalone_run(program: Program, entry: Text, args: List<Text>, bytes: List<Int>, json: Bool) -> Int {
+fn standalone_run(program: Program, entry: Text, args: List<Text>, bytes: NativeFile, json: Bool) -> Int {
     id = inf_function(program, entry)
     var wire = StandaloneWire("", "", false)
     var input = ""
@@ -80,7 +80,7 @@ fn standalone_run(program: Program, entry: Text, args: List<Text>, bytes: List<I
     var status = -1
     var problem = ""
     var captured = ""
-    if not os_publish(path, bytes, true) {
+    if not native_publish(path, bytes, true) {
         set problem = "FileError  Cannot write the temporary executable."
     } else if wire.replay and not os_save(input, wire.input, false) {
         set problem = "FileError  Cannot retain standard input for this call."

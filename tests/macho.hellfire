@@ -109,13 +109,40 @@ fn qa_macho_packed(runtime: LinkUnit) -> Bool {
     return true
 }
 
+fn qa_macho_padding() -> Bool {
+    symbols = [LinkSymbol("_main", 1, 0, true)]
+    code = check_fill(65537, arm_hex("D65F03C0"))
+    linked = LinkSource(LinkUnit([], [], [], 0, symbols, []), code, [], 4, [])
+    packing = os_meter_start()
+    file = macho_executable(linked)
+    writes = os_meter_stop()
+    if not packing or writes < 1 or os_meter_bytes() >= 6 * native_length(file) {
+        fail("MachTest  Keep the linked image in 32-bit words.")
+    }
+    var tail: List<Int> = []
+    var i = 1
+    while i < 4 {
+        set tail = append(tail, 250 + i)
+        unit = LinkUnit(mach_words([arm_hex("D65F03C0")]), tail, tail, 0, symbols, [])
+        odd = macho_executable(link_raw(unit))
+        image = mach_words(odd.data)
+        entry = link_read64(image, qa_macho_command(image, arm_hex("80000028")) + 8)
+        expected = link_read32(link_pad(tail, 4), 0)
+        if native_length(odd) != len(image) or native_digest(odd) != bundle_digest(image) or link_read32(image, link_align(entry + 4, 16)) != expected or link_read32(image, 16384) != expected {
+            fail("MachTest  Preserve partial words and zero-fill section padding.")
+        }
+        set i = i + 1
+    }
+    return true
+}
+
 fn gs_macho_tests() -> Text {
     unit = macho_prune(qa_macho_runtime(), LinkUnit([], [], [], 0, [], []))
     if len(unit.code) != 52 or len(unit.fixups) != 9 {
         fail("MachTest  Expected live branches across returns and no unused code.")
     }
-    image = macho_executable(link_raw(unit))
-    if image != macho_executable(link_raw(unit)) or link_read32(image, 0) != arm_hex("FEEDFACF") or link_read32(image, 4) != arm_hex("0100000C") {
+    image = mach_words(macho_executable(link_raw(unit)).data)
+    if image != mach_words(macho_executable(link_raw(unit)).data) or link_read32(image, 0) != arm_hex("FEEDFACF") or link_read32(image, 4) != arm_hex("0100000C") {
         fail("MachTest  Expected reproducible ARM64 Mach-O output.")
     }
     entry = link_read64(image, qa_macho_command(image, arm_hex("80000028")) + 8)
@@ -133,6 +160,7 @@ fn gs_macho_tests() -> Text {
     if link_read32(image, 16388) != arm_hex("80100000") or link_read32(image, 16392) != 1 or link_read32(image, 16396) != arm_hex("80000000") or link_read64(image, 32776) != 42 {
         fail("MachTest  Incorrect chained binds or writable data.")
     }
+    padded = qa_macho_padding()
     signed = qa_macho_signature(image)
     packed = qa_macho_packed(unit)
     return "PASS  ARM64 runtime pruning, Mach-O relocations, chained imports and embedded page hashes"

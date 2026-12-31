@@ -225,7 +225,7 @@ fn mach_header(layout: MachLayout, imports: MachImports, edit: MachEdit, entry: 
     return link_pad(bytes, link_align(len(bytes), 16))
 }
 
-fn macho_executable(source: LinkSource) -> List<Int> {
+fn macho_executable(source: LinkSource) -> NativeFile {
     unit = source.unit
     index = link_index(unit.symbols)
     main_id = link_lookup(index, "_main")
@@ -245,13 +245,13 @@ fn macho_executable(source: LinkSource) -> List<Int> {
     parts = [header, unit.code, mach_stubs(imports, layout), unit.rodata, mach_got(imports), unit.data, edit.bytes]
     addresses = [0, header_size, layout.stubs, layout.bases[2], layout.got, layout.bases[3], layout.edit_file]
     size = edit.signature + edit.signature_size
-    var bytes: List<Int> = []
-    set bytes = reserve(bytes, size)
+    var output: List<Int> = []
+    set output = reserve(output, size / 4)
     var pending = 0
     var i = 0
     while i < len(parts) {
-        while len(bytes) < addresses[i] {
-            set bytes = append(bytes, 0)
+        while 4 * len(output) < addresses[i] {
+            set output = append(output, 0)
         }
         if i == 1 or i == 3 {
             var words = source.instructions
@@ -264,72 +264,67 @@ fn macho_executable(source: LinkSource) -> List<Int> {
                 if i == 1 and pending < len(source.arm_sites) and source.arm_sites[pending] / 4294967296 == k {
                     site = source.arm_sites[pending]
                     id = site % 16777216
-                    set word32 = mach_word(word32, len(bytes), unit.symbols[id], imports.slots[id], imports.stubs, layout, arm_site_kind(site), 0)
+                    set word32 = mach_word(word32, 4 * len(output), unit.symbols[id], imports.slots[id], imports.stubs, layout, arm_site_kind(site), 0)
                     set pending = pending + 1
                 }
-                set bytes = append(bytes, word32 % 256)
-                set bytes = append(bytes, word32 / 256 % 256)
-                set bytes = append(bytes, word32 / 65536 % 256)
-                set bytes = append(bytes, word32 / 16777216)
+                set output = append(output, word32)
                 set k = k + 1
             }
         }
         part = parts[i]
         var j = 0
-        while j < len(part) {
-            set bytes = append(bytes, part[j])
-            set j = j + 1
+        while j + 4 <= len(part) {
+            set output = append(output, link_read32(part, j))
+            set j = j + 4
+        }
+        if j < len(part) {
+            var tail = 0
+            var end = len(part)
+            while end > j {
+                set end = end - 1
+                set tail = tail * 256 + part[end]
+            }
+            set output = append(output, tail)
         }
         set i = i + 1
     }
     if pending != len(source.arm_sites) {
         fail("InvalidRelocation  Expected ordered relocation sites inside the ARM64 code.")
     }
-    if len(bytes) != edit.signature {
+    if 4 * len(output) != edit.signature {
         fail("InvalidLayout  Incorrect Mach-O signature offset.")
     }
     valid = mach_sites(unit.fixups, layout.sizes[1])
     set i = 0
     while i < len(unit.fixups) {
         fix = unit.fixups[i]
-        word32 = mach_patch(bytes, unit, index, imports, layout, fix)
-        at = header_size + fix.offset
-        set bytes = put(bytes, at, word32 % 256)
-        set bytes = put(bytes, at + 1, word32 / 256 % 256)
-        set bytes = put(bytes, at + 2, word32 / 65536 % 256)
-        set bytes = put(bytes, at + 3, word32 / 16777216)
+        word32 = mach_patch(output, unit, index, imports, layout, fix)
+        set output = put(output, (header_size + fix.offset) / 4, word32)
         set i = i + 1
     }
-    var hashes = mach_page_hashes(bytes)
+    var hashes = mach_page_hashes(output)
     uuid = mach_uuid(hashes)
-    uuid_offset = 32 + 8
+    uuid_offset = (32 + 8) / 4
     set i = 0
-    while i < 16 {
-        set bytes = put(bytes, uuid_offset + i, uuid[i])
+    while i < 4 {
+        set output = put(output, uuid_offset + i, link_read32(uuid, i * 4))
         set i = i + 1
     }
-    first = os_sha_bytes(bytes, 0, 4096)
+    first = os_sha_binary(output, 0, 1024, true)
     set i = 0
     while i < 32 {
         set hashes = put(hashes, i, first[i])
         set i = i + 1
     }
-    signature = mach_signature_header(edit.signature, layout.got)
-    set i = 0
-    while i < len(signature) {
-        set bytes = append(bytes, signature[i])
-        set i = i + 1
-    }
-    set i = 0
-    while i < len(hashes) {
-        set bytes = append(bytes, hashes[i])
-        set i = i + 1
-    }
-    if len(bytes) != edit.signature + mach_signature_size(edit.signature) {
+    signature = link_append(mach_signature_header(edit.signature, layout.got), hashes)
+    if len(signature) != mach_signature_size(edit.signature) {
         fail("InvalidSignature  Incorrect Mach-O CodeDirectory size.")
     }
-    while len(bytes) < size {
-        set bytes = append(bytes, 0)
+    padded = link_pad(signature, edit.signature_size)
+    set i = 0
+    while i < len(padded) {
+        set output = append(output, link_read32(padded, i))
+        set i = i + 4
     }
-    return bytes
+    return NativeFile(output, true)
 }

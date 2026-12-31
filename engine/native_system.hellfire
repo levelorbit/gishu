@@ -1,8 +1,8 @@
 host fn os_target() -> Text
 host fn os_worker_image() -> Text
-host fn os_sha_bytes(data: List<Int>, start: Int, size: Int) -> List<Int>
+host fn os_sha_binary(data: List<Int>, start: Int, size: Int, words: Bool) -> List<Int>
 host fn os_read_prefix(path: Text, limit: Int) -> List<Int>
-host fn os_publish(path: Text, data: List<Int>, executable: Bool) -> Bool
+host fn os_publish_binary(path: Text, data: List<Int>, executable: Bool, words: Bool) -> Bool
 host fn os_same_file(a: Text, b: Text) -> Bool
 host fn os_temp() -> Text
 host fn os_run(path: Text, args: List<Text>) -> Int
@@ -12,3 +12,11 @@ host fn os_bundle(start: Int, size: Int) -> List<Int>
 host fn os_exists(path: Text) -> Bool
 host fn os_utf8(data: List<Int>, start: Int, size: Int) -> Text
 host fn os_run_capture(path: Text, args: List<Text>, input: Text, out: Text, err: Text) -> Int
+
+fn os_sha_bytes(data: List<Int>, start: Int, size: Int) -> List<Int> {
+    return os_sha_binary(data, start, size, false)
+}
+
+fn os_publish(path: Text, data: List<Int>, executable: Bool) -> Bool {
+    return os_publish_binary(path, data, executable, false)
+}

@@ -27,8 +27,8 @@ fn gs_tool() -> Int {
         set program = link_merge([program, link_x64_runtime(runtime, program)])
     }
     image = standalone_link(link_raw(program), target)
-    if os_exists(args[2]) or not os_publish(args[2], image, true) {
+    if os_exists(args[2]) or not native_publish(args[2], image, true) {
         fail("FileError  Cannot create " + args[2] + ".")
     }
-    return os_print(1, args[2] + "  " + bundle_digest(image) + "\n")
+    return os_print(1, args[2] + "  " + native_digest(image) + "\n")
 }

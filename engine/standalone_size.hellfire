@@ -22,6 +22,20 @@ fn standalone_sizes(current: StandaloneSize, previous: StandaloneSize, args: GsA
     return size_output(current, args.file, gs_opt(args, "variant"), total, code, growth, baseline, args.json)
 }
 
+fn standalone_header(file: NativeFile) -> List<Int> {
+    if not file.words {
+        return file.data
+    }
+    var words: List<Int> = []
+    count = 8 + file.data[5] / 4
+    var i = 0
+    while i < count {
+        set words = append(words, file.data[i])
+        set i = i + 1
+    }
+    return mach_words(words)
+}
+
 fn standalone_sections(bytes: List<Int>, target: Text) -> List<SizeSymbol> {
     var sections: List<SizeSymbol> = []
     if target == "windows-x64" {
@@ -119,8 +133,8 @@ fn standalone_symbols(input: LinkSource, category: Text, start: Int, prior: List
     return out
 }
 
-fn standalone_map(app: LinkSource, image: LinkSource, bytes: List<Int>, target: Text) -> SizeMap {
-    sections = standalone_sections(bytes, target)
+fn standalone_map(app: LinkSource, image: LinkSource, bytes: NativeFile, target: Text) -> SizeMap {
+    sections = standalone_sections(standalone_header(bytes), target)
     var code = 0
     var constants = 0
     var i = 0
@@ -157,7 +171,7 @@ fn standalone_map(app: LinkSource, image: LinkSource, bytes: List<Int>, target: 
     return SizeMap(code, functions, runtime, constants, literals, sections, symbols)
 }
 
-fn standalone_measure(app: LinkSource, image: LinkSource, bytes: List<Int>, target: Text, program: Program, standard: Int, model: Bool) -> StandaloneSize {
+fn standalone_measure(app: LinkSource, image: LinkSource, bytes: NativeFile, target: Text, program: Program, standard: Int, model: Bool) -> StandaloneSize {
     linked = standalone_map(app, image, bytes, target)
     var names: List<Text> = []
     var codes: List<Int> = []
@@ -191,5 +205,5 @@ fn standalone_measure(app: LinkSource, image: LinkSource, bytes: List<Int>, targ
         set i = i + 1
     }
     origins = size_classify(linked, names, codes, model, true)
-    return StandaloneSize(linked, origins, len(bytes), target)
+    return StandaloneSize(linked, origins, native_length(bytes), target)
 }

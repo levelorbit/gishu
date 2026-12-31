@@ -117,13 +117,13 @@ fn mach_sites(fixes: List<LinkFix>, size: Int) -> Bool {
     return true
 }
 
-fn mach_patch(bytes: List<Int>, unit: LinkUnit, index: LinkIndex, imports: MachImports, layout: MachLayout, fix: LinkFix) -> Int {
+fn mach_patch(words: List<Int>, unit: LinkUnit, index: LinkIndex, imports: MachImports, layout: MachLayout, fix: LinkFix) -> Int {
     id = link_lookup(index, fix.name)
     if id < 0 {
         fail("UndefinedSymbol  No symbol named '" + fix.name + "'.")
     }
     address = layout.bases[1] + fix.offset
-    return mach_word(link_read32(bytes, address), address, unit.symbols[id], imports.slots[id], imports.stubs, layout, fix.kind, fix.addend)
+    return mach_word(words[address / 4], address, unit.symbols[id], imports.slots[id], imports.stubs, layout, fix.kind, fix.addend)
 }
 
 fn mach_word(instruction: Int, address: Int, symbol: LinkSymbol, slot: Int, stubs: Int, layout: MachLayout, kind: Text, addend: Int) -> Int {

@@ -28,14 +28,21 @@ static GiWord bytes(const unsigned char *data, size_t count) {
     return result;
 }
 
-static unsigned char *pack(GiWord list, GiWord start, GiWord size) {
+static unsigned char *pack(GiWord list, GiWord start, GiWord size, int words) {
     if (start < 0 || size < 0 || size > gi_byte_count(list) - start) gi_fault("Bounds");
-    unsigned char *result = storage((size_t)size);
+    if (words && size >= (1LL << 30)) gi_fault("Overflow");
+    unsigned char *result = storage((size_t)size * (words ? 4 : 1));
     int flat = gi_header(list)->kind == GI_INTS;
     for (GiWord i = 0; i < size; ++i) {
         GiWord value = flat ? gi_words(list)[start+i] : gi_at(list, start+i);
-        if ((uint64_t)value > 255) gi_fault("Bounds");
-        result[i] = (unsigned char)value;
+        if (words) {
+            if ((uint64_t)value > 0xffffffffu) gi_fault("Bounds");
+            uint32_t word = (uint32_t)value;
+            memcpy(result + i * 4, &word, 4);
+        } else {
+            if ((uint64_t)value > 255) gi_fault("Bounds");
+            result[i] = (unsigned char)value;
+        }
     }
     return result;
 }
@@ -53,16 +60,16 @@ GiWord g_os_sha(GiWord data) {
     return gi_string(hex, sizeof hex);
 }
 
-GiWord g_os_sha_bytes(GiWord data, GiWord start, GiWord size) {
-    unsigned char digest[32], *p = pack(data, start, size);
+GiWord g_os_sha_binary(GiWord data, GiWord start, GiWord size, GiWord words) {
+    unsigned char digest[32], *p = pack(data, start, size, words);
     gi_drop(data);
-    sha256(p, (size_t)size, digest);
+    sha256(p, (size_t)size * (words ? 4 : 1), digest);
     free(p);
     return bytes(digest, sizeof digest);
 }
 
 GiWord g_os_utf8(GiWord data, GiWord start, GiWord size) {
-    unsigned char *p = pack(data, start, size);
+    unsigned char *p = pack(data, start, size, 0);
     gi_drop(data);
     GiWord result = gi_string((const char *)p, (size_t)size);
     free(p);
@@ -362,24 +369,24 @@ GiWord g_os_save(GiWord path, GiWord data, GiWord replace) {
     return ok;
 }
 
-static GiWord save_bytes(GiWord path, GiWord data, enum Save mode) {
+static GiWord save_bytes(GiWord path, GiWord data, enum Save mode, int words) {
     char *name = cstring(path);
     GiWord n = gi_byte_count(data);
-    unsigned char *p = pack(data, 0, n);
+    unsigned char *p = pack(data, 0, n, words);
     gi_drop(data);
     gi_drop(path);
-    int ok = save_file(name, p, (size_t)n, mode);
+    int ok = save_file(name, p, (size_t)n * (words ? 4 : 1), mode);
     free(p);
     free(name);
     return ok;
 }
 
 GiWord g_os_save_bytes(GiWord path, GiWord data) {
-    return save_bytes(path, data, CREATE_NEW_FILE);
+    return save_bytes(path, data, CREATE_NEW_FILE, 0);
 }
 
-GiWord g_os_publish(GiWord path, GiWord data, GiWord executable) {
-    return save_bytes(path, data, executable ? PUBLISH_PROGRAM : PUBLISH_DATA);
+GiWord g_os_publish_binary(GiWord path, GiWord data, GiWord executable, GiWord words) {
+    return save_bytes(path, data, executable ? PUBLISH_PROGRAM : PUBLISH_DATA, words);
 }
 
 GiWord g_os_copy_build(GiWord source, GiWord destination) {

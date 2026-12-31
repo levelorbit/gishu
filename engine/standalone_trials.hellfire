@@ -21,9 +21,9 @@ fn trial_runtime(bundle: Bundle, target: Text, variant: Text, timed: Bool) -> Tr
     return TrialRuntime(target, standalone_arm_runtime(bundle, false, variant, ""), clock, standalone_arm_runtime(bundle, false, variant, "counted"))
 }
 
-fn trial_executable(bytes: List<Int>) -> Text {
+fn trial_executable(bytes: NativeFile) -> Text {
     path = os_temp()
-    if not os_publish(path, bytes, true) {
+    if not native_publish(path, bytes, true) {
         fail("FileError  Cannot save a temporary measurement program.")
     }
     return path
@@ -89,7 +89,7 @@ fn trial_arm_product(runtime: TrialRuntime, source: Text, entry: Definition, nam
     }
     counter = arm_product(app_instrument(assembly, entry, true, caller))
     counted = trial_executable(macho_executable(trial_arm_image(counter, runtime.counted)))
-    return AppProduct(name, entry.name, source, gs_id(source), bundle_digest(bytes), len(bytes), AppImage(size.code, size.constants), path, timed, counted, checker)
+    return AppProduct(name, entry.name, source, gs_id(source), native_digest(bytes), native_length(bytes), AppImage(size.code, size.constants), path, timed, counted, checker)
 }
 
 fn trial_x64_image(app: LinkUnit, runtime: LinkUnit) -> LinkSource {
@@ -118,7 +118,7 @@ fn trial_x64_product(runtime: TrialRuntime, program: Program, source: Text, entr
     }
     counter = x64_program(program, start, false, windows, entry.name, "counted")
     counted = trial_executable(standalone_link(trial_x64_image(counter, runtime.counted), target))
-    return AppProduct(name, entry.name, source, gs_id(source), bundle_digest(bytes), len(bytes), AppImage(size.code, size.constants), path, timed, counted, checker)
+    return AppProduct(name, entry.name, source, gs_id(source), native_digest(bytes), native_length(bytes), AppImage(size.code, size.constants), path, timed, counted, checker)
 }
 
 fn trial_variant(runtime: TrialRuntime, source: Text, entry: Definition, name: Text, code: Text) -> AppProduct {

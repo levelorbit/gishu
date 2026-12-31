@@ -133,7 +133,10 @@ fn bundle_unit(bytes: List<Int>, target: Text) -> LinkUnit {
 }
 
 fn bundle_digest(data: List<Int>) -> Text {
-    bytes = os_sha_bytes(data, 0, len(data))
+    return bundle_hex(os_sha_bytes(data, 0, len(data)))
+}
+
+fn bundle_hex(bytes: List<Int>) -> Text {
     alphabet = "0123456789abcdef"
     var digest = ""
     var i = 0

@@ -757,11 +757,20 @@ _g_os_save_bytes:
 // UTF-8 on native code, object data or hash inputs.
 .globl _gi_byte_buffer
 _gi_byte_buffer:
-    stp x29, x30, [sp, #-64]!
+    mov x3, #0
+    b _gi_packed_buffer
+
+// x3 selects unsigned 32-bit words (true) or bytes (false).
+// The range is in elements. Only the buffer length is in bytes.
+.globl _gi_packed_buffer
+_gi_packed_buffer:
+    stp x29, x30, [sp, #-80]!
     mov x29, sp
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
     stp x23, x24, [sp, #48]
+    str x25, [sp, #64]
+    lsl x25, x3, #1
     mov x19, x0
     mov x20, x1
     mov x21, x2
@@ -771,7 +780,13 @@ _gi_byte_buffer:
     sub x8, x8, x20
     cmp x21, x8
     b.hi Lbytes_invalid
-    add x0, x21, #32
+    cbz x25, 1f
+    lsr x8, x21, #30
+    cbz x8, 1f
+    b _gi_overflow
+1:
+    lsl x0, x21, x25
+    add x0, x0, #32
     bl _malloc
     cbnz x0, 1f
     b _gi_memory
@@ -779,7 +794,8 @@ _gi_byte_buffer:
     mov x22, x0
     mov x8, #1
     stp x8, xzr, [x22]
-    stp x21, x21, [x22, #16]
+    lsl x8, x21, x25
+    stp x8, x8, [x22, #16]
     cbz x21, Lbytes_done
     add x23, x22, #32
     ldr x8, [x19, #8]
@@ -798,6 +814,16 @@ Lbytes_block:
     add x10, x10, #32
     add x20, x20, x13
     sub x21, x21, x13
+    cbz x25, Lbytes_flat
+Lwords_flat:
+    ldr x8, [x10]
+    lsr x9, x8, #32
+    cbnz x9, Lbytes_invalid
+    str w8, [x23], #4
+    add x10, x10, x24
+    subs x13, x13, #1
+    b.ne Lwords_flat
+    b Lbytes_next
 Lbytes_flat:
     ldr x8, [x10]
     cmp x8, #255
@@ -806,6 +832,7 @@ Lbytes_flat:
     add x10, x10, x24
     subs x13, x13, #1
     b.ne Lbytes_flat
+Lbytes_next:
     cbz x21, Lbytes_done
 Lbytes_tree:
     // Reuse the compiler's checked leaf spans, stopping at pending edits.
@@ -820,21 +847,28 @@ Lbytes_tree:
     csel x13, x13, x21, lo
     b Lbytes_block
 Lbytes_override:
+    cbz x25, 1f
+    lsr x9, x16, #32
+    cbnz x9, Lbytes_invalid
+    str w16, [x23], #4
+    b 2f
+1:
     cmp x16, #255
     b.hi Lbytes_invalid
     strb w16, [x23], #1
+2:
     add x20, x20, #1
-    subs x21, x21, #1
-    b.ne Lbytes_tree
-    b Lbytes_done
+    sub x21, x21, #1
+    b Lbytes_next
 Lbytes_invalid:
     b _gi_bounds
 Lbytes_done:
     mov x0, x19
     bl _gi_drop
     mov x0, x22
+    ldr x25, [sp, #64]
     ldp x23, x24, [sp, #48]
     ldp x21, x22, [sp, #32]
     ldp x19, x20, [sp, #16]
-    ldp x29, x30, [sp], #64
+    ldp x29, x30, [sp], #80
     ret

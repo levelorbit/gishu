@@ -98,14 +98,34 @@ fn standalone_merge(app: LinkSource, bundle: Bundle, target: Text, engine: Bool,
     return link_after(app, parts)
 }
 
-fn standalone_link(image: LinkSource, target: Text) -> List<Int> {
+record NativeFile {
+    data: List<Int>,
+    words: Bool
+}
+
+fn native_length(file: NativeFile) -> Int {
+    if file.words {
+        return len(file.data) * 4
+    }
+    return len(file.data)
+}
+
+fn native_publish(path: Text, file: NativeFile, executable: Bool) -> Bool {
+    return os_publish_binary(path, file.data, executable, file.words)
+}
+
+fn native_digest(file: NativeFile) -> Text {
+    return bundle_hex(os_sha_binary(file.data, 0, len(file.data), file.words))
+}
+
+fn standalone_link(image: LinkSource, target: Text) -> NativeFile {
     if target == "macos-arm64" {
         return macho_executable(image)
     }
     if target == "windows-x64" {
-        return pe_executable(image)
+        return NativeFile(pe_executable(image), false)
     }
-    return elf_executable(image)
+    return NativeFile(elf_executable(image), false)
 }
 
 fn standalone_x64_unit(program: Program, entry: Text, target: Text) -> LinkSource {

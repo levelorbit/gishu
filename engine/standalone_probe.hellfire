@@ -13,7 +13,7 @@ fn standalone_observe(args: GsArgs, source: Text, name: Text, trace: Text) -> In
     image = standalone_merge(app, bundle_open(), os_target(), false, [])
     bytes = standalone_link(image, os_target())
     files = AppTrial(os_temp(), os_temp(), os_temp())
-    if not os_publish(files.program, bytes, true) {
+    if not native_publish(files.program, bytes, true) {
         fail("FileError  Cannot write the temporary executable.")
     }
     var result = GsOutput(0, "")

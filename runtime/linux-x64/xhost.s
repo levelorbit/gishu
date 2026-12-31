@@ -259,19 +259,25 @@ sha256:
 	callq	gi_fault_line@PLT
 
 	.section	.text.003,"ax"
-	.globl	g_os_sha_bytes
+	.globl	g_os_sha_binary
 	.p2align	4
-g_os_sha_bytes:
+g_os_sha_binary:
+	pushq	%rbp
 	pushq	%r15
 	pushq	%r14
 	pushq	%rbx
-	subq	$32, %rsp
+	subq	$40, %rsp
 	movq	%rdx, %rbx
 	movq	%rdi, %r14
+	testq	%rcx, %rcx
+	setne	%bpl
 	callq	pack
 	movq	%rax, %r15
 	movq	%r14, %rdi
 	callq	gi_drop@PLT
+	addb	%bpl, %bpl
+	movl	%ebp, %ecx
+	shlq	%cl, %rbx
 	movq	%rsp, %rdx
 	movq	%r15, %rdi
 	movq	%rbx, %rsi
@@ -370,10 +376,11 @@ g_os_sha_bytes:
 	punpcklwd	%xmm0, %xmm1
 	punpckldq	%xmm0, %xmm1
 	movdqu	%xmm1, 272(%rax)
-	addq	$32, %rsp
+	addq	$40, %rsp
 	popq	%rbx
 	popq	%r14
 	popq	%r15
+	popq	%rbp
 	retq
 
 	.section	.text.004,"ax"
@@ -385,53 +392,80 @@ pack:
 	pushq	%r13
 	pushq	%r12
 	pushq	%rbx
-	pushq	%rax
+	subq	$24, %rsp
 	movq	%rdx, %rax
 	orq	%rsi, %rax
-	js	.LBB3_11
-	movq	%rdx, %rbx
+	js	.LBB3_16
+	movq	%rdx, %r14
+	movq	%rsi, %r15
 	movq	16(%rdi), %rax
 	subq	%rsi, %rax
 	cmpq	%rax, %rdx
-	jg	.LBB3_11
-	movq	%rsi, (%rsp)
-	movq	%rdi, %r14
-	cmpq	$1, %rbx
-	movq	%rbx, %rdi
+	jg	.LBB3_16
+	testl	%ecx, %ecx
+	sete	%al
+	cmpq	$1073741824, %r14
+	setl	%dl
+	orb	%al, %dl
+	je	.LBB3_17
+	movq	%rdi, %r12
+	movl	%ecx, 8(%rsp)
+	testl	%ecx, %ecx
+	setne	%cl
+	addb	%cl, %cl
+	movq	%r14, %rdi
+	shlq	%cl, %rdi
+	cmpq	$1, %rdi
 	adcq	$0, %rdi
 	callq	malloc@PLT
+	movq	%rax, 16(%rsp)
 	testq	%rax, %rax
-	je	.LBB3_12
-	movq	%rax, %r12
-	testq	%rbx, %rbx
-	movq	(%rsp), %rcx
-	jle	.LBB3_10
-	movq	8(%r14), %r13
-	leaq	(%r14,%rcx,8), %rbp
-	addq	$32, %rbp
-	xorl	%r15d, %r15d
+	je	.LBB3_18
+	testq	%r14, %r14
+	jle	.LBB3_15
+	movq	8(%r12), %rbp
+	movq	16(%rsp), %rbx
+	movq	%rbx, %r13
+	jmp	.LBB3_6
 	.p2align	4
-.LBB3_5:
-	cmpq	$2, %r13
-	jne	.LBB3_7
-	movq	(%rbp,%r15,8), %rax
-	jmp	.LBB3_8
-	.p2align	4
-.LBB3_7:
-	movq	(%rsp), %rax
-	leaq	(%rax,%r15), %rsi
-	movq	%r14, %rdi
-	callq	gi_at@PLT
-.LBB3_8:
-	cmpq	$256, %rax
-	jae	.LBB3_11
-	movb	%al, (%r12,%r15)
+.LBB3_14:
 	incq	%r15
-	cmpq	%r15, %rbx
-	jne	.LBB3_5
-.LBB3_10:
-	movq	%r12, %rax
-	addq	$8, %rsp
+	incq	%rbx
+	addq	$4, %r13
+	decq	%r14
+	je	.LBB3_15
+.LBB3_6:
+	cmpq	$2, %rbp
+	jne	.LBB3_8
+	movq	32(%r12,%r15,8), %rax
+	jmp	.LBB3_9
+	.p2align	4
+.LBB3_8:
+	movq	%r12, %rdi
+	movq	%r15, %rsi
+	callq	gi_at@PLT
+.LBB3_9:
+	movl	8(%rsp), %ecx
+	testl	%ecx, %ecx
+	je	.LBB3_12
+	movq	%rax, %rcx
+	shrq	$32, %rcx
+	jne	.LBB3_16
+	movl	%eax, 12(%rsp)
+	movl	$4, %edx
+	movq	%r13, %rdi
+	leaq	12(%rsp), %rsi
+	callq	memcpy@PLT
+	jmp	.LBB3_14
+	.p2align	4
+.LBB3_12:
+	cmpq	$256, %rax
+	jae	.LBB3_16
+	movb	%al, (%rbx)
+	jmp	.LBB3_14
+.LBB3_15:
+	movq	16(%rsp), %rax
+	addq	$24, %rsp
 	popq	%rbx
 	popq	%r12
 	popq	%r13
@@ -439,11 +473,15 @@ pack:
 	popq	%r15
 	popq	%rbp
 	retq
-.LBB3_11:
+.LBB3_16:
 	leaq	.L.str.1(%rip), %rdi
 	movl	$7, %esi
 	callq	gi_fault_line@PLT
-.LBB3_12:
+.LBB3_17:
+	leaq	.L.str.10(%rip), %rdi
+	movl	$9, %esi
+	callq	gi_fault_line@PLT
+.LBB3_18:
 	leaq	.L.str.11(%rip), %rdi
 	movl	$12, %esi
 	callq	gi_fault_line@PLT
@@ -457,6 +495,7 @@ g_os_utf8:
 	pushq	%rbx
 	movq	%rdx, %rbx
 	movq	%rdi, %r14
+	xorl	%ecx, %ecx
 	callq	pack
 	movq	%rax, %r15
 	movq	%r14, %rdi
@@ -2675,6 +2714,7 @@ save_file:
 	.p2align	4
 g_os_save_bytes:
 	xorl	%edx, %edx
+	xorl	%ecx, %ecx
 	jmp	save_bytes
 
 	.section	.text.050,"ax"
@@ -2687,12 +2727,13 @@ save_bytes:
 	pushq	%r12
 	pushq	%rbx
 	pushq	%rax
-	movl	%edx, %ebx
-	movq	%rsi, %r15
+	movl	%ecx, %ebp
+	movl	%edx, 4(%rsp)
+	movq	%rsi, %r12
 	movq	%rdi, %r14
 	movq	16(%rdi), %r13
-	leaq	32(%rdi), %rbp
-	movq	%rbp, %rdi
+	leaq	32(%rdi), %rbx
+	movq	%rbx, %rdi
 	xorl	%esi, %esi
 	movq	%r13, %rdx
 	callq	memchr@PLT
@@ -2705,31 +2746,37 @@ save_bytes:
 	callq	malloc@PLT
 	testq	%rax, %rax
 	je	.LBB49_4
-	movq	%rax, %r12
+	movq	%rax, %r15
 	movq	%rax, %rdi
-	movq	%rbp, %rsi
+	movq	%rbx, %rsi
 	movq	%r13, %rdx
 	callq	memcpy@PLT
-	movb	$0, (%r12,%r13)
-	movq	16(%r15), %r13
-	movq	%r15, %rdi
+	movb	$0, (%r15,%r13)
+	movq	16(%r12), %rbx
+	movq	%r12, %rdi
 	xorl	%esi, %esi
-	movq	%r13, %rdx
+	movq	%rbx, %rdx
+	movl	%ebp, %ecx
 	callq	pack
-	movq	%rax, %rbp
-	movq	%r15, %rdi
+	movq	%rax, %r13
+	testl	%ebp, %ebp
+	setne	%bpl
+	movq	%r12, %rdi
 	callq	gi_drop@PLT
 	movq	%r14, %rdi
 	callq	gi_drop@PLT
-	movq	%r12, %rdi
-	movq	%rbp, %rsi
-	movq	%r13, %rdx
-	movl	%ebx, %ecx
+	addb	%bpl, %bpl
+	movl	%ebp, %ecx
+	shlq	%cl, %rbx
+	movq	%r15, %rdi
+	movq	%r13, %rsi
+	movq	%rbx, %rdx
+	movl	4(%rsp), %ecx
 	callq	save_file
 	movl	%eax, %ebx
-	movq	%rbp, %rdi
+	movq	%r13, %rdi
 	callq	free@PLT
-	movq	%r12, %rdi
+	movq	%r15, %rdi
 	callq	free@PLT
 	movl	%ebx, %eax
 	addq	$8, %rsp
@@ -2749,9 +2796,9 @@ save_bytes:
 	callq	gi_fault_line@PLT
 
 	.section	.text.051,"ax"
-	.globl	g_os_publish
+	.globl	g_os_publish_binary
 	.p2align	4
-g_os_publish:
+g_os_publish_binary:
 	cmpq	$1, %rdx
 	movl	$3, %edx
 	sbbl	$0, %edx
