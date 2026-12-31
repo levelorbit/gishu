@@ -112,13 +112,16 @@ for target in linux-x64 windows-x64; do
     stem="$work/$target"
     if [ "$target" = linux-x64 ]; then
         triple=x86_64-unknown-linux-gnu
-        first=rdi second=rsi frame=16 sections=".text .rodata"
+        first=rdi second=rsi setup= restore= sections=".text .rodata"
         program="$stem"
         chains="$stem.chains"
         object="$stem.o"
     else
         triple=x86_64-pc-windows-msvc
-        first=rcx second=rdx frame=48 sections=".text .rdata .pdata"
+        first=r10 second=rdx sections=".text .rdata .pdata"
+        setup='subq $32, %rsp
+    movq %rcx, %r10'
+        restore='addq $32, %rsp'
         program="$stem.exe"
         chains="$stem.chains.exe"
         object="$stem.obj"
@@ -165,13 +168,9 @@ for target in linux-x64 windows-x64; do
 .globl g_mix
 g_mix:
     pushq %rbp
-    movq %rsp, %rbp
-    subq \$$frame, %rsp
-    movq %$first, -8(%rbp)
-    movq %$second, -16(%rbp)
-    movq -8(%rbp), %rax
-    movq -16(%rbp), %rcx
-    addq %rcx, %rax
+    $setup
+    movq %$first, %rax
+    addq %$second, %rax
     jno 1f
 0:
     callq gi_overflow
@@ -180,7 +179,7 @@ g_mix:
     jo 0b
     subq \$7, %rax
     jo 0b
-    addq \$$frame, %rsp
+    $restore
     popq %rbp
     retq
 EOF
@@ -195,27 +194,22 @@ EOF
     # One unsigned comparison rejects both negative and oversized indexes.
     for entry in read_byte read_word; do
         if [ "$entry" = read_byte ]; then
-            load='movzbl 32(%rax,%rcx), %eax'
+            load="movzbl 32(%$first,%$second), %eax"
         else
-            load='movq 32(%rax,%rcx,8), %rax'
+            load="movq 32(%$first,%$second,8), %rax"
         fi
         cat >"$stem.$entry.s" <<EOF
 .text
 .globl g_$entry
 g_$entry:
     pushq %rbp
-    movq %rsp, %rbp
-    subq \$$frame, %rsp
-    movq %$first, -8(%rbp)
-    movq %$second, -16(%rbp)
-    movq -8(%rbp), %rax
-    movq -16(%rbp), %rcx
-    cmpq 16(%rax), %rcx
+    $setup
+    cmpq 16(%$first), %$second
     jb 1f
     callq gi_bounds
 1:
     $load
-    addq \$$frame, %rsp
+    $restore
     popq %rbp
     retq
 EOF

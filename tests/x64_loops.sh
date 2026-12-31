@@ -176,6 +176,10 @@ fn hazards(n: Int, index: Int) -> Int {
     return values[0]
 }
 
+fn dividends(n: Int, b: Int, c: Int) -> Int {
+    return n / 7 + b * 3 + n % 17 - c
+}
+
 fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 0 { return forward(n, limit) }
     if mode == 1 { return backward(n, limit) }
@@ -205,6 +209,7 @@ fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 23 { return shortening(n) }
     if mode == 24 { return n - -1 }
     if mode == 25 { return n + -1 }
+    if mode == 26 { return dividends(n, limit, n - limit) }
     a = 0 == n % 12
     b = n % 3 != 0
     if a { return 1 }
@@ -300,6 +305,9 @@ check -6 24 -7 0
 check -8 25 -7 0
 reject Overflow 24 "$max" 0
 reject Overflow 25 "$min" 0
+# Win64 passes b in RDX and System V passes c in RDX. Both must survive division.
+check 116 26 -97 11
+check -39 26 101 8
 reject Bounds 14 8 -1
 reject Bounds 14 8 3
 reject Bounds 15 0 0

@@ -88,8 +88,7 @@ fn x64_loop_weights(code: List<X64Op>, places: List<Int>, signs: List<Int>) -> X
     return X64Weights(weights, constants)
 }
 
-fn x64_registers(abi: X64ABI, code: List<X64Op>, count: Int, stack: List<Int>, calls: Bool, signs: List<Int>) -> X64Homes {
-    usage = x64_loop_weights(code, stack, signs)
+fn x64_registers(abi: X64ABI, count: Int, stack: List<Int>, calls: Bool, reserve_rdx: Bool, usage: X64Weights) -> X64Homes {
     weights = usage.locals
     var places = stack
     var available: List<Int> = []
@@ -99,20 +98,22 @@ fn x64_registers(abi: X64ABI, code: List<X64Op>, count: Int, stack: List<Int>, c
     var i = 0
     while not calls and i < len(abi.registers) {
         reg = abi.registers[i]
-        if reg > 2 {
+        if reg > 2 or reg == 2 and not reserve_rdx {
             if i >= count or stack[i] == 0 {
                 set available = append(available, reg)
-            } else if weights[i] > 0 {
+            } else {
                 set places = put(places, i, reg)
             }
         }
         set i = i + 1
     }
     volatile = len(available)
-    if abi.shadow != 0 {
-        set available = append(append(available, 7), 6)
+    if len(weights) > 0 {
+        if abi.shadow != 0 {
+            set available = append(append(available, 7), 6)
+        }
+        set available = link_append(available, [3, 12, 13, 14, 15])
     }
-    set available = link_append(available, [3, 12, 13, 14, 15])
     var saved: List<Int> = []
     set i = 0
     var constants: List<X64Arg> = []
@@ -142,19 +143,26 @@ fn x64_registers(abi: X64ABI, code: List<X64Op>, count: Int, stack: List<Int>, c
                 set more = false
             }
         }
-        if more and i >= volatile {
-            set saved = append(saved, available[i])
+        if more {
+            if i >= volatile {
+                set saved = append(saved, available[i])
+            }
+            set i = i + 1
         }
-        set i = i + 1
     }
     var slots = len(saved)
-    set i = 0
-    while i < len(places) {
-        if places[i] < 0 {
-            set slots = slots + 1
-            set places = put(places, i, -slots)
+    var j = 0
+    while j < len(places) {
+        if places[j] < 0 {
+            if i < volatile {
+                set places = put(places, j, available[i])
+                set i = i + 1
+            } else {
+                set slots = slots + 1
+                set places = put(places, j, -slots)
+            }
         }
-        set i = i + 1
+        set j = j + 1
     }
     return X64Homes(places, slots, saved, constants)
 }

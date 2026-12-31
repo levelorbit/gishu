@@ -120,7 +120,7 @@ fn x64_stack_probe(size: Int) -> List<Int> {
 
 record X64Layout {
     code: List<X64Op>,
-    looping: Bool,
+    allocated: Bool,
     size: Int,
     forward: List<Int>,
     spill: List<Int>,
@@ -185,6 +185,7 @@ fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
     var loops = false
     var copies = false
     var calls = false
+    var reserve_rdx = false
     var incoming = check_fill(len(code) + 1, 0)
     var i = 0
     while i < len(code) {
@@ -192,8 +193,12 @@ fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
         if item.dst >= slots {
             set slots = item.dst + 1
         }
-        if item.op == "/" or item.op == "%" or item.name == "multiple" or item.name == "nonmultiple" {
+        divides = item.op == "/" or item.op == "%"
+        if divides or item.name == "multiple" or item.name == "nonmultiple" {
             set division = true
+        }
+        if divides or len(item.args) > 2 {
+            set reserve_rdx = true
         }
         if not copies and (item.op == "copy" and item.args[0].slot >= 0 or (item.op == "true" or item.op == "false") and i > 0 and comparison_operator(code[i - 1].op)) {
             set copies = true
@@ -257,22 +262,30 @@ fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
     }
     var saved: List<Int> = []
     var constants: List<X64Arg> = []
-    if loops {
-        homes = x64_registers(abi, code, count, readback, calls, signs)
+    allocated = loops or not calls
+    if allocated {
+        var usage = X64Weights([], [])
+        if loops {
+            set usage = x64_loop_weights(code, readback, signs)
+        }
+        homes = x64_registers(abi, count, readback, calls, reserve_rdx, usage)
         set constants = homes.constants
         set saved = homes.saved
         set slots = homes.slots
         set readback = homes.places
     }
-    return X64Layout(code, loops, link_align(slots * 8 + outgoing, 16), forward, spill, readback, signs, saved, constants)
+    return X64Layout(code, allocated, link_align(slots * 8 + outgoing, 16), forward, spill, readback, signs, saved, constants)
 }
 
-fn x64_frame(abi: X64ABI, bytes: Int, saved: List<Int>) -> X64Frame {
+fn x64_frame(abi: X64ABI, bytes: Int, saved: List<Int>, count: Int) -> X64Frame {
     if bytes > 2147483647 {
         fail("FrameTooLarge  x64 stack offsets must fit in 32 bits.")
     }
     size = bytes - len(saved) * 8
-    var start = [85, 72, 137, 229]
+    var start = [85]
+    if bytes != abi.shadow or count > len(abi.registers) {
+        set start = [85, 72, 137, 229]
+    }
     var pushes = [1, 80]
     var i = 0
     while i < len(saved) {
@@ -575,7 +588,7 @@ fn x64_fix(offset: Int, name: Text) -> LinkFix {
 fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
     layout = x64_layout(abi, count, x64_owned_edits(ops, count))
     code = layout.code
-    frame = x64_frame(abi, layout.size, layout.saved)
+    frame = x64_frame(abi, layout.size, layout.saved, count)
     var data = frame.prologue
     var fixups: List<LinkFix> = []
     var labels: List<Int> = []
@@ -613,10 +626,10 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
         var left = 0
         var right = 1
         var output = 0
-        inline_division = layout.looping and op == "call" and (item.name == "gi_div" or item.name == "gi_mod") and item.args[1].slot >= 0
+        inline_division = layout.allocated and op == "call" and (item.name == "gi_div" or item.name == "gi_mod") and item.args[1].slot >= 0
         use_abi = op == "probe" or op == "call" and not inline_division
         immediate_rhs = x64_immediate_rhs(item)
-        if layout.looping and len(item.args) > 0 {
+        if layout.allocated and len(item.args) > 0 {
             var from = 0
             if j == 0 or layout.spill[i - 1] != 0 {
                 set from = x64_place(layout.places, item.args[0])
