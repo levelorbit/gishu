@@ -376,14 +376,22 @@ fn arm_product(assembly: Text) -> LinkSource {
 
 fn arm_site_kind(site: Int) -> Text {
     tag = site / 16777216 % 256
-    if tag == 45 { return "call26" }
-    if tag == 61 { return "page21" }
-    if tag == 76 { return "pageoff12" }
+    if tag == 45 {
+        return "call26"
+    }
+    if tag == 61 {
+        return "page21"
+    }
+    if tag == 76 {
+        return "pageoff12"
+    }
     fail("InvalidRelocation  Unknown generated ARM64 relocation")
 }
 
 fn arm_link_sites(app: LinkSource, unit: LinkUnit) -> List<Int> {
-    if len(app.arm_sites) == 0 { return [] }
+    if len(app.arm_sites) == 0 {
+        return []
+    }
     if app.width != 4 or len(app.unit.fixups) != 0 {
         fail("InvalidRelocation  Expected only generated sites in the ARM64 application.")
     }
