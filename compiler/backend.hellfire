@@ -1789,17 +1789,18 @@ fn ir_append_segments(scope: IrContext, code: List<IrAction>, parts: List<IrTerm
         set ops = part.code
         set i = i + 1
     }
-    var result = IrResult(ops, owner)
+    var slot = owner
     set i = 0
     while i < len(pending) {
         var helper = "_gi_add_text"
         if parts[i + 1].kind == "Int" {
             set helper = "_gi_add_int"
         }
-        set result = ir_call(result.code, helper, [result.slot, pending[i]])
+        set ops = append(ops, ir_unknown("call", [slot, pending[i]], 0, helper, false))
+        set slot = len(ops) - 1
         set i = i + 1
     }
-    return result
+    return IrResult(ops, slot)
 }
 
 fn ir_assign(scope: IrContext, code: List<IrAction>, term: IrTerm, owner: Int) -> IrResult {
@@ -2449,19 +2450,21 @@ fn ir_simplify(code: List<IrAction>) -> List<IrAction> {
     stable = ir_stable_layout(code)
     var i = 0
     while i < len(code) {
-        var item = code[i]
-        args = item.args
-        if item.op == "loop" {
+        original = code[i]
+        args = original.args
+        op = original.op
+        var item = original
+        if op == "loop" {
             set nesting = nesting + 1
-        } else if item.op == "back" {
+        } else if op == "back" {
             set nesting = nesting - 1
-        } else if item.op == "+" and len(args) == 1 and not item.pure and ir_increment_fits(code, i, args[0], item.number) {
+        } else if op == "+" and len(args) == 1 and not item.pure and ir_increment_fits(code, i, args[0], item.number) {
             set item = ir_unknown("+", args, item.number, "", true)
-        } else if item.op == "-" and len(args) == 1 and not item.pure and item.number >= 0 and ir_positive(code, i, args[0]) {
+        } else if op == "-" and len(args) == 1 and not item.pure and item.number >= 0 and ir_positive(code, i, args[0]) {
             set item = ir_unknown("-", args, item.number, "", true)
-        } else if item.op == "+" and len(args) == 2 and item.pure {
+        } else if op == "+" and len(args) == 2 and item.pure {
             set item = ir_shifted_add(code, item, i)
-        } else if item.op == "cmp" and item.mark == "==" and len(args) == 1 {
+        } else if op == "cmp" and item.mark == "==" and len(args) == 1 {
             var j = i
             while j > 0 and (code[j - 1].op == "load" or code[j - 1].op == "const" and code[j - 1].number >= 0) {
                 set j = j - 1
@@ -2476,7 +2479,7 @@ fn ir_simplify(code: List<IrAction>) -> List<IrAction> {
                     }
                 }
             }
-        } else if item.op == "%" or item.op == "/" {
+        } else if op == "%" or op == "/" {
             if not item.pure {
                 if ir_positive(code, i, args[1]) {
                     set item = ir_unknown(item.op, args, item.number, "", true)
@@ -2494,9 +2497,9 @@ fn ir_simplify(code: List<IrAction>) -> List<IrAction> {
                     }
                 }
             }
-        } else if item.op == "packed" {
+        } else if op == "packed" {
             set item = ir_array_check(code, item, i)
-        } else if item.op == "byte" or item.op == "index" {
+        } else if op == "byte" or op == "index" {
             if item.op == "index" and (nesting == 0 and (not stable or len(code) > 96) or inline_reads >= 3) {
                 set item = ir_unknown("call", [args[0], args[1]], 0, "_gi_borrow_at", false)
             } else {
@@ -2571,8 +2574,9 @@ fn ir_reachable(program: Program, caller: Int, code: List<IrAction>) -> List<IrA
     dead = ir_unknown("dead", [], 0, "", true)
     var i = 0
     while i < len(code) {
-        var item = code[i]
-        op = item.op
+        original = code[i]
+        op = original.op
+        var item = original
         if op == "label" {
             if ir_marked(targets, item.mark) {
                 if pending >= 0 and code[pending].mark == item.mark {
@@ -2704,15 +2708,17 @@ fn ir_products(code: List<IrAction>, last: List<Int>) -> List<IrAction> {
     var i = len(code)
     while i > 1 {
         set i = i - 1
-        item = ops[i]
-        if item.op == "+" and ops[i - 1].op == "*" {
+        item = code[i]
+        multiply = item.op == "*"
+        modulo = item.op == "%"
+        if item.op == "+" and code[i - 1].op == "*" {
             var group: List<Int> = []
             var total = 1
             var j = i
             var base = 0
             while j > 0 and len(group) < 6 {
-                sum = ops[j]
-                product = ops[j - 1]
+                sum = code[j]
+                product = code[j - 1]
                 if sum.op != "+" or len(sum.args) != 2 or sum.args[1] != j - 1 or sum.args[0] == j - 1 or product.op != "*" or last[j - 1] != j or product.number < 2 or product.number > 65535 {
                     set j = 0
                 } else {
@@ -2720,7 +2726,7 @@ fn ir_products(code: List<IrAction>, last: List<Int>) -> List<IrAction> {
                     set total = total + product.number
                     set base = sum.args[0]
                     var gap = j - 1
-                    while gap > base + 1 and ops[gap - 1].op == "const" {
+                    while gap > base + 1 and code[gap - 1].op == "const" {
                         set gap = gap - 1
                     }
                     if gap == base + 1 and last[base] == j and product.args[0] != base {
@@ -2736,7 +2742,7 @@ fn ir_products(code: List<IrAction>, last: List<Int>) -> List<IrAction> {
                 while j > 0 {
                     set j = j - 1
                     at = group[j]
-                    product = ops[at - 1]
+                    product = code[at - 1]
                     set args = append(append(args, product.args[0]), product.args[1])
                     set ops = put(ops, at - 1, ir_unknown("dead", [], 0, "", true))
                     set ops = put(ops, at, ir_unknown("dead", [], 0, "", true))
@@ -2750,7 +2756,7 @@ fn ir_products(code: List<IrAction>, last: List<Int>) -> List<IrAction> {
                 set changed = true
                 set i = group[len(group) - 1] - 1
             }
-        } else if item.op == "*" and item.pure and item.number > -9223372036854775807 and item.number != 0 {
+        } else if multiply and item.pure and item.number > -9223372036854775807 and item.number != 0 {
             var power = ir_power(item.number - 1)
             var op = "add"
             if item.number < 0 {
@@ -2761,7 +2767,7 @@ fn ir_products(code: List<IrAction>, last: List<Int>) -> List<IrAction> {
                 set ops = put(ops, i, ir_unknown("shifted", [item.args[0], item.args[0]], power, op, true))
                 set changed = true
             }
-        } else if item.op == "%" and item.pure and ir_power(item.number) > 0 and (last[i] == i + 1 or last[i] == i + 2 and ops[i + 1].op == "const") {
+        } else if modulo and item.pure and ir_power(item.number) > 0 and (last[i] == i + 1 or last[i] == i + 2 and ops[i + 1].op == "const") {
             test = ops[last[i]]
             if len(test.args) == 1 and test.args[0] == i and test.number == 0 and (test.op == "==" or test.op == "!=" or test.op == "cmp" and (test.mark == "==" or test.mark == "!=")) {
                 set ops = put(ops, i, ir_unknown("mask", [item.args[0]], item.number - 1, "", true))
@@ -2770,7 +2776,7 @@ fn ir_products(code: List<IrAction>, last: List<Int>) -> List<IrAction> {
                 }
                 set changed = true
             }
-        } else if item.op == "*" and not item.pure and item.number > 1 {
+        } else if multiply and not item.pure and item.number > 1 {
             power = ir_power(item.number)
             if power > 0 {
                 set ops = put(ops, i, ir_unknown("*", [item.args[0]], power, "shift", false))
@@ -3854,7 +3860,7 @@ fn ir_emit(header: Text, initial: List<IrAction>, prefix: Text) -> Text {
     var hit = -1
     var i = 0
     while i < len(code) {
-        var item = code[i]
+        item = code[i]
         if item.op == "loop" and not item.pure and not allocation.frame {
             candidate = ir_hit_test(code, live.last, allocation.slot, i)
             if candidate >= 0 {
@@ -3920,13 +3926,15 @@ fn ir_emit(header: Text, initial: List<IrAction>, prefix: Text) -> Text {
                 set out = out + paths.fast
                 set trees = trees + paths.checked
                 set overflow = true
-            } else if item.op == "tail" and not allocation.frame {
-                set out = out + ir_stage_call(item, allocation.slot, 0)
-                set i = i + 1
-            } else {
-                if item.op == "tail" {
-                    set item = ir_unknown("call", item.args, 0, item.mark, false)
+            } else if item.op == "tail" {
+                if allocation.frame {
+                    call = ir_unknown("call", item.args, 0, item.mark, false)
+                    set out = out + ir_stage_call(call, allocation.slot, allocation.slot[i])
+                } else {
+                    set out = out + ir_stage_call(item, allocation.slot, 0)
+                    set i = i + 1
                 }
+            } else {
                 if item.op == "!=" and deferred < 0 {
                     set deferred = ir_separate_arm(code, i)
                 }
