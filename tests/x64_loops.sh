@@ -69,6 +69,16 @@ fn copied_index(n: Int, seed: Int) -> Int {
     return copy
 }
 
+fn reentry(n: Int, limit: Int, value: Int) -> Int {
+    var x = n
+    if x >= 0 {
+        while x - 1 < limit {
+            set x = value
+        }
+    }
+    return x
+}
+
 fn upper_period(limit: Int, seed: Int) -> Int {
     var total = seed
     var i = 9223372036854775805
@@ -119,6 +129,19 @@ fn carried(n: Int) -> Int {
         set i = i + 1
     }
     return product + value
+}
+
+fn forwarded(n: Int, limit: Int) -> Int {
+    var running = 2
+    var total = 0
+    var i = 0
+    while i < n {
+        set running = running + i
+        set total = running + total
+        if i == limit { return running }
+        set i = i + 1
+    }
+    return total + running
 }
 
 GI
@@ -273,6 +296,8 @@ fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 28 { return skipped(n) }
     if mode == 29 { return reset(n, limit) }
     if mode == 30 { return copied_index(n, limit) }
+    if mode == 32 { return forwarded(n, limit) }
+    if mode == 33 { return reentry(n, 0, limit) }
     a = 0 == n % 12
     b = n % 3 != 0
     if a { return 1 }
@@ -283,10 +308,10 @@ GI
 
 for target in linux-x64 windows-x64; do
     # Keep guards for modified or inclusive counters, and copy when a list may be shared.
-    for entry in forward backward balance skipped reset rewritten inclusive local_list local_range local_fill snapshot escaped strings history; do
+    for entry in forward backward balance skipped reset rewritten inclusive reentry local_list local_range local_fill snapshot escaped strings history; do
         case "$entry" in
             forward|backward|balance) symbol=gi_overflow; expected=no ;;
-            rewritten|inclusive|skipped|reset) symbol=gi_overflow; expected=yes ;;
+            rewritten|inclusive|skipped|reset|reentry) symbol=gi_overflow; expected=yes ;;
             snapshot|escaped|strings) symbol=gi_put; expected=yes ;;
             history) symbol=gi_at; expected=no ;;
             *) symbol=gi_put; expected=no ;;
@@ -349,6 +374,13 @@ check -1 12 0 0
 check 1 12 1 0
 check "$max" 12 3 0
 check 76 13 3 0
+# A forwarded operand remains live on both the exit and loop edges.
+check 26 32 4 -1
+check 5 32 4 2
+# An inner back edge must recheck subtraction after the outer condition no longer holds.
+check 1 33 1 42
+check 42 33 0 42
+reject Overflow 33 0 "$min"
 check 12 14 8 1
 check 7 15 50 49
 check 11 16 31 16

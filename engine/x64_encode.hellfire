@@ -264,7 +264,11 @@ fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
         }
         if item.dst >= 0 {
             use = needed[item.dst]
-            if use == epoch or live and use != -epoch {
+            var save = use == epoch
+            if live and not save and use != -epoch {
+                set save = i + 1 == len(code) or forward[i + 1] == 0 or x64_live_after(code, i + 1, item.dst)
+            }
+            if save {
                 set spill = put(spill, i, 1)
             }
             set needed = put(needed, item.dst, -epoch)
