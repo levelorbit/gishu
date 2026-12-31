@@ -409,27 +409,32 @@ fn arm_expand(rows: List<ArmLine>, known: List<ArmMacro>, initial: List<ArmDefin
     return ArmExpansion(result, constants, serial)
 }
 
+fn arm_runtime_line(lines: ArmRows, i: Int) -> ArmLine {
+    row = arm_row(lines, i)
+    s = row.source
+    var cursor = byte_count(s)
+    if text_find(s, "//") >= 0 or text_find(s, "\"") >= 0 {
+        set cursor = 0
+    }
+    while cursor < byte_count(s) and (byte_at(s, cursor) != 47 or j_char(s, cursor + 1) != 47) {
+        if byte_at(s, cursor) == 34 {
+            set cursor = j_string_after(s, cursor)
+        } else {
+            set cursor = cursor + 1
+        }
+    }
+    if cursor < byte_count(s) {
+        return ArmLine(gs_trim(slice(s, 0, cursor)), i + 1)
+    }
+    return row
+}
+
 fn arm_runtime_rows(source: Text) -> List<ArmRow> {
     lines = arm_rows(source)
     var rows: List<ArmLine> = []
     var i = 0
     while i + 1 < len(lines.offsets) {
-        var row = arm_row(lines, i)
-        s = row.source
-        var cursor = byte_count(s)
-        if text_find(s, "//") >= 0 or text_find(s, "\"") >= 0 {
-            set cursor = 0
-        }
-        while cursor < byte_count(s) and (byte_at(s, cursor) != 47 or j_char(s, cursor + 1) != 47) {
-            if byte_at(s, cursor) == 34 {
-                set cursor = j_string_after(s, cursor)
-            } else {
-                set cursor = cursor + 1
-            }
-        }
-        if cursor < byte_count(s) {
-            set row = ArmLine(gs_trim(slice(s, 0, cursor)), i + 1)
-        }
+        row = arm_runtime_line(lines, i)
         if row.source != "" {
             set rows = append(rows, row)
         }

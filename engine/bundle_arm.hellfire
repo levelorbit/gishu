@@ -131,6 +131,17 @@ fn bundle_arm_assemble(name: Text, body: Text, pooled: Bool, variant: Text) -> L
     return arm_runtime(source, name)
 }
 
+fn bundle_arm_source(source: Text) -> Text {
+    lines = arm_rows(source)
+    var rows: List<Text> = []
+    var i = 0
+    while i + 1 < len(lines.offsets) {
+        set rows = append(rows, arm_runtime_line(lines, i).source)
+        set i = i + 1
+    }
+    return text_join(rows, "\n")
+}
+
 fn bundle_arm_files(root: Text, packed: Bool) -> List<BundleFile> {
     names = ["host.s", "values.s", "service.s", "engine.s", "arena.s", "measure.s", "trial.s", "darwin.s", "clock.s", "account.s"]
     var out: List<BundleFile> = []
@@ -140,7 +151,8 @@ fn bundle_arm_files(root: Text, packed: Bool) -> List<BundleFile> {
         var source = os_read(root + "runtime/" + name)
         if packed {
             if name == "values.s" {
-                filter = os_read(root + "runtime/filter.s")
+                set source = bundle_arm_source(source)
+                filter = bundle_arm_source(os_read(root + "runtime/filter.s"))
                 set out = append(out, bundle_compressed(name, link_text([], source)))
                 set out = append(out, bundle_compressed("filter.s", link_text([], filter)))
                 set source = source + "\n" + filter

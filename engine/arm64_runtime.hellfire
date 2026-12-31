@@ -205,6 +205,7 @@ fn arm_runtime_layout(rows: List<ArmRow>, component: Text) -> ArmRuntime {
 fn arm_runtime(source: Text, component: Text) -> LinkUnit {
     image = arm_runtime_layout(arm_runtime_rows(source), component)
     var symbols = image.defined.symbols
+    var referenced = check_fill(len(symbols), 0)
     var imports: List<Text> = []
     var words: List<Int> = []
     set words = reserve(words, len(image.lines))
@@ -269,7 +270,10 @@ fn arm_runtime(source: Text, component: Text) -> LinkUnit {
             set value = arm_instruction(image.code, pc, line, p)
         }
         if kind != "" {
-            if link_lookup(image.defined, symbol) < 0 and not gs_has(imports, symbol) {
+            slot = link_lookup(image.defined, symbol)
+            if slot >= 0 {
+                set referenced = put(referenced, slot, 1)
+            } else if not gs_has(imports, symbol) {
                 if not gs_starts(symbol, "_") {
                     fail(arm_error(line, "Missing local symbol '" + symbol + "'"))
                 }
@@ -281,5 +285,14 @@ fn arm_runtime(source: Text, component: Text) -> LinkUnit {
         set words = append(words, value)
         set pc = pc + 1
     }
-    return LinkUnit(arm_object_bytes([words], []), image.rodata, [], image.bss, symbols, fixups)
+    var retained: List<LinkSymbol> = []
+    var i = 0
+    while i < len(symbols) {
+        sym = symbols[i]
+        if sym.public or referenced[i] != 0 {
+            set retained = append(retained, sym)
+        }
+        set i = i + 1
+    }
+    return LinkUnit(arm_object_bytes([words], []), image.rodata, [], image.bss, retained, fixups)
 }

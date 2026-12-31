@@ -32,6 +32,10 @@ fn qa_bundle_sources() -> Bool {
         fail("BundleTest  Preserve ARM64 operand boundaries.")
     }
     macros = ".macro longer\n.asciz \"a // b\" // comment\n.endm\n.macro a\nlonger\n.endm\na"
+    cleaned = bundle_arm_source("// comment\n  " + macros + "\n  ")
+    if cleaned != "\n.macro longer\n.asciz \"a // b\"\n.endm\n.macro a\nlonger\n.endm\na\n" {
+        fail("BundleTest  Preserve quoted comments and line numbers in variant sources.")
+    }
     rows = arm_runtime_rows(macros)
     if len(rows) != 1 or rows[0].line.source != ".asciz \"a // b\"" {
         fail("BundleTest  Preserve short macro calls and quoted ARM64 comments.")
@@ -39,6 +43,12 @@ fn qa_bundle_sources() -> Bool {
     source = "\t.section\t.text\r\n\tje\t.Ldone \r\n\tje\t.Ldone\n.Ldone:\n\tretq"
     if att_runtime(source, false).code != [116, 2, 116, 0, 195] {
         fail("BundleTest  Expected distinct displacements for repeated x64 branches.")
+    }
+    source_arm = ".text\n.globl _entry\n_entry:\nb Ldone\nLdone:\nadrp x0, Ldata@PAGE\nbl _external\nret\n.section __TEXT,__const\nLdata: .ascii \"x\""
+    unit = arm_runtime(source_arm, "labels.s")
+    names = link_index(unit.symbols)
+    if link_lookup(names, "Ldone") >= 0 or link_lookup(names, "Ldata") < 0 or link_lookup(names, "_entry") < 0 or link_lookup(names, "_external") < 0 {
+        fail("BundleTest  Preserve public and relocated symbols when removing local branch labels.")
     }
     program = "record lower { id: Int } record local { id: Int } record host { id: Int } record Box { items: List<lower> } "
     roots = "host fn os_current() -> Text fn gs_launch(x: Box) -> Int { var counts: List<Int> = [len(x.items)] return counts[0] + byte_count(os_current()) }"
