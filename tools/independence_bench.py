@@ -25,6 +25,7 @@ import zipfile
 # The frozen compiler and its assembly use 1358cd2 sources in bytewise filename order.
 COMPILER = "d6c42e1c0d41c6b37ee9a0bbd1974afd12c018707b9258307909110a156f7819"
 ASSEMBLY = "308c29f3288061d7f94d6efe045cceea5114325242c124d239536a0ed817d569"
+CANDIDATE_ASSEMBLY = "40b5cde33aad22ce0f194b615ae6fcdd093858e2eb0d6cd6161ed6f9b37dedde"
 EXE = ".exe" if os.name == "nt" else ""
 LINUX_METER = None
 
@@ -173,7 +174,7 @@ def compare(report):
 
 
 def check_result(out, expected):
-    actual = digest(out) if expected == ASSEMBLY else out.decode().strip()
+    actual = digest(out) if expected in (ASSEMBLY, CANDIDATE_ASSEMBLY) else out.decode().strip()
     if actual != str(expected):
         raise ValueError(f"Expected {expected}, got {actual[:120]!r}")
 
@@ -272,7 +273,8 @@ def breakdown(report, opts, tools, work, compiler):
         def emit(tag, cli):
             row, out = invoke([cli, "emit", *flags])
             if sys.platform == "darwin":
-                check_result(out.rstrip(b"\n") + b"\n", ASSEMBLY)
+                expected = CANDIDATE_ASSEMBLY if tag == "candidate" else ASSEMBLY
+                check_result(out.rstrip(b"\n") + b"\n", expected)
             elif b".globl main\n" not in out:
                 raise ValueError("Missing x64 entry")
             assembly = dict(bytes=len(out), sha256=digest(out))

@@ -879,7 +879,7 @@ awk 'BEGIN {
     print "fn increment(c: Cell) -> Int { var v = c.n return v + 1 }"
     print "fn box(n: Int) -> Box { var t = text(n) return Box(t) }"
     print "fn width(t: Text) -> Int { return len(t) }"
-    a = b = c = d = e = f = "n"
+    a = b = c = d = e = f = g = h = "n"
     for (i = 0; i < 32; i++) {
         a = "len(id(text(" a ")))"
         b = "add(" b ", text(n))"
@@ -887,6 +887,8 @@ awk 'BEGIN {
         d = "add(0, box(" d ").name)"
         e = "width(box(" e ").name + \"x\")"
         f = "len(text_filter([\"08\", \"01\"], box(" f ").name))"
+        g = "len(box(" g ").name)"
+        h = "width(id(box(" h ").name))"
     }
     print "fn first(n: Int) -> Int { return " a " }"
     print "fn second(n: Int) -> Int { return " b " }"
@@ -894,9 +896,11 @@ awk 'BEGIN {
     print "fn fourth(n: Int) -> Int { return " d " }"
     print "fn fifth(n: Int) -> Int { return " e " }"
     print "fn sixth(n: Int) -> Int { return " f " }"
-    print "fn main(n: Int) -> Int { return first(n) + second(n) + third(n) + fourth(n) + fifth(n) + sixth(n) }"
+    print "fn seventh(n: Int) -> Int { return " g " }"
+    print "fn eighth(n: Int) -> Int { return " h " }"
+    print "fn main(n: Int) -> Int { return first(n) + second(n) + third(n) + fourth(n) + fifth(n) + sixth(n) + seventh(n) + eighth(n) }"
 }' >"$backend_source"
-equal 85 ./hellfire run "$backend_source" 8
+equal 87 ./hellfire run "$backend_source" 8
 
 cat >"$backend_source" <<'GI'
 record Reply { owner: Text, number: Int }
@@ -908,18 +912,23 @@ fn escape(value: Text) -> Text { return wrap(mark(value, 3))[0] }
 fn add(n: Int, t: Text) -> Int { return n + len(t) }
 fn staged(value: Text) -> Int { return add(len(mark(value, 4)), mark(value, 5)) }
 fn readback(value: Text) -> Int { return signal(value, 6).number + signal(value, 7).number }
+fn owner(value: Text) -> Text { return signal(value, 8).owner }
+fn measure(value: Text) -> Int { return add(len(signal(value, 9).owner), wrap(mark(value, 10))[0]) }
 GI
 ./hellfire emit "$backend_source" --library >"$backend_asm"
-if sed -n '/^_g_readback:/,/^ret$/p' "$backend_asm" | grep -q 'mov sp, x29'; then
-    failed 'Scalar projection from an owned record fell back to stack evaluation'
-fi
+for name in readback owner escape measure; do
+    if sed -n "/^_g_$name:/,/^ret$/p" "$backend_asm" | grep -q 'mov sp, x29'; then
+        failed "Temporary projection in $name fell back to stack evaluation"
+    fi
+done
 ./hellfire build "$backend_source" --library -o "$sandbox/temporary.o" >/dev/null
 cat >"$sandbox/temporary.c" <<'C'
 #include <assert.h>
 #include <stdint.h>
 
 typedef int64_t *Text;
-extern Text gi_string(const char *, int64_t), g_escape(Text);
+extern Text gi_string(const char *, int64_t), g_escape(Text), g_owner(Text);
+extern int64_t g_measure(Text);
 extern int64_t g_observe(Text, int64_t), g_staged(Text), g_readback(Text);
 extern Text gi_empty(void), gi_append(Text, int64_t, int64_t);
 extern void gi_drop(Text);
@@ -944,6 +953,10 @@ int main(void) {
     gi_drop(result);
     assert(g_staged(input) == 6 && calls == 5 && input[0] == 1);
     assert(g_readback(input) == 13 && calls == 7 && input[0] == 1);
+    Text owner = g_owner(input);
+    assert(calls == 8 && owner == input && input[0] == 2);
+    gi_drop(owner);
+    assert(g_measure(input) == 6 && calls == 10 && input[0] == 1);
     gi_drop(input);
 }
 C

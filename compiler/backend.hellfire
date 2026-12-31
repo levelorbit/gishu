@@ -1222,6 +1222,10 @@ fn ir_fresh_reference(term: IrTerm) -> Bool {
     return not scalar(term.kind) and term.op != "local" and term.op != "field" and term.op != "index" and term.op != "text"
 }
 
+fn ir_borrow_candidate(term: IrTerm) -> Bool {
+    return term.op == "call" and (term.kind == "Text" or list_type(term.kind))
+}
+
 fn ir_lower(scope: IrContext, code: List<IrAction>, term: IrTerm) -> IrResult {
     if term.op == "tally" {
         count = ir_slot(scope, term.target)
@@ -1257,7 +1261,7 @@ fn ir_lower(scope: IrContext, code: List<IrAction>, term: IrTerm) -> IrResult {
         }
     }
     if ir_fresh_reference(term) and not (term.op == "call" and term.kind == "Text" and len(term.args) == 0) {
-        if term.op == "call" and (term.kind == "Text" or list_type(term.kind)) {
+        if ir_borrow_candidate(term) {
             program = scope.program
             name = word(program.file, term.start)
             id = native_lookup(program, name)
@@ -1320,21 +1324,23 @@ fn ir_lower(scope: IrContext, code: List<IrAction>, term: IrTerm) -> IrResult {
             if term.op == "call" {
                 var child = scope
                 if scope.fuel > 1 and ir_record_kind(actual.kind) {
-                    set child = IrContext(scope.program, scope.locals, scope.prefix, scope.caller, scope.fuel - 1, scope.builder)
+                    set child = ir_with_fuel(scope, scope.fuel - 1)
                     expanded = ir_construct(child, ops, term, args)
                     if expanded.slot >= 0 {
                         return expanded
                     }
                 }
-                if not ir_fresh_reference(actual) {
+                if ir_borrow_candidate(actual) or ir_call_projection(actual) {
+                    set child = ir_with_fuel(scope, 0)
+                } else if not ir_fresh_reference(actual) {
                     return ir_stop()
                 }
                 return ir_record_call(child, ops, term, false, args)
             }
-            if actual.op != "call" {
+            if actual.op != "call" and actual.op != "builtin" and not ir_call_projection(actual) {
                 return ir_stop()
             }
-            set item = ir_owned(scope, ops, actual)
+            set item = ir_temporary(scope, ops, actual)
             if item.slot < 0 {
                 return ir_stop()
             }
@@ -1421,8 +1427,8 @@ fn ir_record_call(scope: IrContext, code: List<IrAction>, term: IrTerm, take: Bo
             }
         } else {
             var item = ir_value(scope, ops, actual, foreign)
-            if not foreign and item.slot < 0 and ir_fresh_reference(actual) {
-                set item = ir_owned(scope, ops, actual)
+            if not foreign and item.slot < 0 and (ir_fresh_reference(actual) or ir_call_projection(actual)) {
+                set item = ir_temporary(scope, ops, actual)
                 if i == 0 and native_consumes(scope.program, d) {
                     set target = "_go_" + name
                 } else {
@@ -1559,6 +1565,22 @@ fn ir_concat(scope: IrContext, code: List<IrAction>, term: IrTerm, transform: Te
     return ir_add(numbers.code, ir_unknown("parts", put(args, 0, numbers.slot), owned, transform, false))
 }
 
+fn ir_with_fuel(scope: IrContext, fuel: Int) -> IrContext {
+    return IrContext(scope.program, scope.locals, scope.prefix, scope.caller, fuel, scope.builder)
+}
+
+fn ir_projection_root(term: IrTerm) -> IrTerm {
+    var root = term
+    while root.op == "field" or root.op == "index" {
+        set root = root.args[0]
+    }
+    return root
+}
+
+fn ir_call_projection(term: IrTerm) -> Bool {
+    return not scalar(term.kind) and (term.op == "field" or term.op == "index") and ir_projection_root(term).op == "call"
+}
+
 fn ir_owned(scope: IrContext, code: List<IrAction>, term: IrTerm) -> IrResult {
     if term.op == "move" {
         return ir_move_member(scope, code, term)
@@ -1617,10 +1639,35 @@ fn ir_owned(scope: IrContext, code: List<IrAction>, term: IrTerm) -> IrResult {
         return ir_text(scope, code, term, -1)
     }
     borrowed = ir_lower(scope, code, term)
-    if borrowed.slot < 0 {
+    if borrowed.slot >= 0 {
+        return ir_call(borrowed.code, "_gi_retain", [borrowed.slot])
+    }
+    if not ir_call_projection(term) {
         return ir_stop()
     }
-    return ir_call(borrowed.code, "_gi_retain", [borrowed.slot])
+    return ir_temporary(scope, code, term)
+}
+
+fn ir_temporary(scope: IrContext, code: List<IrAction>, term: IrTerm) -> IrResult {
+    if ir_borrow_candidate(term) {
+        return ir_owned(ir_with_fuel(scope, 0), code, term)
+    }
+    if term.op != "field" and term.op != "index" {
+        return ir_owned(scope, code, term)
+    }
+    parent = ir_owned(ir_with_fuel(scope, 0), code, term.args[0])
+    if parent.slot < 0 {
+        return ir_stop()
+    }
+    if term.op == "field" {
+        field = ir_const(parent.code, term.number)
+        return ir_call(field.code, "_gi_at", [parent.slot, field.slot])
+    }
+    index = ir_lower(scope, parent.code, term.args[1])
+    if index.slot < 0 {
+        return ir_stop()
+    }
+    return ir_call(index.code, "_gi_at", [parent.slot, index.slot])
 }
 
 fn ir_text(scope: IrContext, code: List<IrAction>, term: IrTerm, builder: Int) -> IrResult {
@@ -1988,10 +2035,7 @@ fn ir_release(code: List<IrAction>, locals: List<IrLocal>, start: Int, moved: In
 }
 
 fn ir_snapshot(scope: IrContext, code: List<IrAction>, value: IrTerm) -> Bool {
-    var root = value
-    while root.op == "field" or root.op == "index" {
-        set root = root.args[0]
-    }
+    root = ir_projection_root(value)
     return root.op == "local" and code[ir_slot(scope, root.target)].op == "var"
 }
 
