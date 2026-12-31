@@ -83,6 +83,34 @@ fn gs_elf_tests() -> Text {
     if att_instruction("negb", "%al").bytes != [246, 216] or att_instruction("incb", "%sil").bytes != [64, 254, 198] {
         fail("EncoderFailed  Incorrect byte-sized x64 operation")
     }
+    suffix = "fn suffix(x: Text) -> Text { return \"雪\\n\" + x + \"a\" }\n"
+    unused = "fn unused() -> Text { return \"dead\" + \"code\" }\n"
+    pool_entry = "fn main() -> Text { return suffix(\"a\") + \"b\" }\n"
+    strings = x64_unit(analyze_file(scan(suffix + unused + pool_entry), true), "main", false, false)
+    var refs: List<Text> = []
+    var i = 0
+    while i < len(strings.fixups) {
+        name = strings.fixups[i].name
+        if gs_starts(name, ".str.") {
+            set refs = append(refs, name)
+        }
+        set i = i + 1
+    }
+    if refs != [".str.0", ".str.1", ".str.2", ".str.0"] or len(strings.rodata) != 120 or strings.rodata[32] != 97 or strings.rodata[72] != 98 or strings.rodata[115] != 10 {
+        fail("EncoderFailed  x64 literals must share equal strings and preserve first-use order across reachable functions")
+    }
+    var dead = "fn dead() -> List<Int> { return [0"
+    while byte_count(dead) < 4096 {
+        set dead = dead + ",0"
+    }
+    sparse = analyze_file(scan(dead + "] }\nfn main() -> Text { return \"only\" }"), true)
+    roots = [native_lookup(sparse, "main")]
+    started = os_meter_start()
+    pool = x64_literals(sparse, roots)
+    calls = os_meter_stop()
+    if not started or calls < 1 or len(pool.symbols) != 1 or os_meter_bytes() >= 4 * len(sparse.file.tokens) {
+        fail("EncoderFailed  Literal tables must not allocate a row per unreachable token")
+    }
     unit = qa_elf_unit()
     decoded = qa_elf_object(unit)
     bytes = elf_executable(link_raw(decoded))

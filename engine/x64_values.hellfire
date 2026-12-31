@@ -41,6 +41,14 @@ fn x64_imm(n: Int) -> X64Arg {
     return X64Arg(-1, n)
 }
 
+fn x64_literal(scope: X64Scope, site: Int) -> X64Arg {
+    slot = x64_literal_slot(scope.literals, site)
+    if scope.literals[slot] != site {
+        fail("InternalError  Missing x64 literal.")
+    }
+    return X64Arg(-2, scope.literals[slot + 1])
+}
+
 fn x64_local(scope: X64Scope, site: Int) -> Int {
     var i = len(scope.locals)
     while i > 0 {
@@ -253,7 +261,7 @@ fn x64_expression(scope: X64Scope, term: IrTerm, top: Int, move: Int) -> X64Valu
         return X64Value([], x64_imm(term.number), false, true, false)
     }
     if op == "text" {
-        return X64Value([], X64Arg(-2, scope.literals[term.start]), false, true, false)
+        return X64Value([], x64_literal(scope, term.start), false, true, false)
     }
     if op == "local" {
         index = x64_local(scope, term.target)
@@ -302,7 +310,7 @@ fn x64_chain_head(scope: X64Scope, head: IrTerm, top: Int, move: Int) -> X64Valu
         site = head.args[0].start
         bytes = byte_count(syn_decode(word(scope.program.file, site)))
         if bytes > 0 and bytes < 16 {
-            prefix = X64Arg(-2, scope.literals[site])
+            prefix = x64_literal(scope, site)
             space = x64_call(top + 1, "gi_reserve", [prefix, x64_imm(32)])
             first = x64_apply(scope, head, top, move, [x64_slot(top + 1)], false)
             return X64Value(x64_merge([space], first.code), first.arg, first.owned, first.stable, first.moved)

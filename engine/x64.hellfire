@@ -4,46 +4,68 @@ record X64Pool {
     symbols: List<LinkSymbol>
 }
 
-fn x64_literals(program: Program, roots: List<Int>) -> X64Pool {
+fn x64_literal_sites(program: Program, roots: List<Int>) -> List<Int> {
     file = program.file
-    var names = check_fill(len(file.tokens) * 2 + 1, -1)
-    var sites = check_fill(len(file.tokens), -1)
-    var keys: List<Text> = []
-    var data: List<Int> = []
-    var symbols: List<LinkSymbol> = []
+    var sites: List<Int> = []
     var i = 0
     while i < len(roots) {
         d = program.definitions[roots[i]]
         var at = d.body + 1
         while at < d.end - 1 {
-            token = word(file, at)
-            if byte_at(token, 0) == 34 {
-                index = inf_probe(keys, names, token)
-                if names[index] < 0 {
-                    set symbols = append(symbols, LinkSymbol(".str." + text(len(keys)), 2, len(data), false))
-                    set names = put(names, index, len(keys))
-                    set keys = append(keys, token)
-                    value = syn_decode(token)
-                    n = byte_count(value)
-                    header = link_u64(link_u64(link_u64(link_u64([], -1), 0), n), n)
-                    var k = 0
-                    while k < len(header) {
-                        set data = append(data, header[k])
-                        set k = k + 1
-                    }
-                    set k = 0
-                    while k < n {
-                        set data = append(data, byte_at(value, k))
-                        set k = k + 1
-                    }
-                    while len(data) % 8 != 0 {
-                        set data = append(data, 0)
-                    }
-                }
-                set sites = put(sites, at, names[index])
+            if byte_at(word(file, at), 0) == 34 {
+                set sites = append(sites, at)
             }
             set at = at + 1
         }
+        set i = i + 1
+    }
+    return sites
+}
+
+fn x64_literal_slot(sites: List<Int>, position: Int) -> Int {
+    var at = position * 2 % len(sites)
+    while sites[at] >= 0 and sites[at] != position {
+        set at = (at + 2) % len(sites)
+    }
+    return at
+}
+
+fn x64_literals(program: Program, roots: List<Int>) -> X64Pool {
+    positions = x64_literal_sites(program, roots)
+    var names = check_fill(len(positions) * 2 + 1, -1)
+    var sites = check_fill(len(names) * 2, -1)
+    var keys: List<Text> = []
+    var data: List<Int> = []
+    var symbols: List<LinkSymbol> = []
+    var i = 0
+    while i < len(positions) {
+        at = positions[i]
+        token = word(program.file, at)
+        index = inf_probe(keys, names, token)
+        if names[index] < 0 {
+            set symbols = append(symbols, LinkSymbol(".str." + text(len(keys)), 2, len(data), false))
+            set names = put(names, index, len(keys))
+            set keys = append(keys, token)
+            value = syn_decode(token)
+            n = byte_count(value)
+            header = link_u64(link_u64(link_u64(link_u64([], -1), 0), n), n)
+            var k = 0
+            while k < len(header) {
+                set data = append(data, header[k])
+                set k = k + 1
+            }
+            set k = 0
+            while k < n {
+                set data = append(data, byte_at(value, k))
+                set k = k + 1
+            }
+            while len(data) % 8 != 0 {
+                set data = append(data, 0)
+            }
+        }
+        slot = x64_literal_slot(sites, at)
+        set sites = put(sites, slot, at)
+        set sites = put(sites, slot + 1, names[index])
         set i = i + 1
     }
     return X64Pool(sites, data, symbols)
