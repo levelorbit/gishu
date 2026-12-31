@@ -145,7 +145,7 @@ fn tr_run(unit: Unit, name: Text, outline: Bool, run: GsRun, json: Bool) -> Text
             fail(gs_fault(unit.file, ev_driver_error("ConflictingInputs", "An outline does not take runtime inputs.")))
         }
         if json {
-            return tr_json_document(unit, effect_model_rows(unit, true), "PASS")
+            return tr_json_document(unit, effect_model_rows(unit, true), "PASS", "")
         }
         return tr_outline(unit, file, tr_lines(unit.file.source), effect_model_rows(unit, false))
     }

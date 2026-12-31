@@ -268,7 +268,10 @@ fn inf_report(audit: InfAudit, args: GsArgs) -> InfReport {
     var unverified = 0
     var introduced = 0
     var blocking = 0
-    var rendered: List<Text> = []
+    var rendered = ""
+    if args.json {
+        set rendered = "["
+    }
     set i = 0
     while i < len(items) {
         item = items[i]
@@ -300,7 +303,10 @@ fn inf_report(audit: InfAudit, args: GsArgs) -> InfReport {
             if against {
                 set fields = fields + ",\"new\":" + text(fresh)
             }
-            set rendered = append(rendered, gs_extend(inf_lint_json(file, item), fields))
+            if i > 0 {
+                set rendered = rendered + ","
+            }
+            set rendered = rendered + gs_extend(inf_lint_json(file, item), fields)
         } else {
             var label = "Warning"
             if reject {
@@ -311,7 +317,7 @@ fn inf_report(audit: InfAudit, args: GsArgs) -> InfReport {
             if against and fresh {
                 set label = "New " + label
             }
-            set rendered = append(rendered, "\n" + label + "  " + gs_explain(args.file, file.source, gs_issue(file, item.issue)))
+            set rendered = rendered + "\n" + label + "  " + gs_explain(args.file, file.source, gs_issue(file, item.issue))
         }
         set i = i + 1
     }
@@ -324,7 +330,8 @@ fn inf_report(audit: InfAudit, args: GsArgs) -> InfReport {
         if against {
             set details = details + ",\"baseline\":" + j_quote(gs_opt(args, "against")) + ",\"introduced\":" + text(introduced) + changes
         }
-        return InfReport(j_join(rendered), details + ",\"resources\":" + j_join(resources) + "}", blocking)
+        set rendered = rendered + "]"
+        return InfReport(rendered, details + ",\"resources\":" + j_join(resources) + "}", blocking)
     }
     var details = ""
     if audit.entry != "" and (len(items) > 0 or gs_flag(args, "entry")) {
@@ -339,5 +346,5 @@ fn inf_report(audit: InfAudit, args: GsArgs) -> InfReport {
     if enforce {
         set details = details + "   --no-new-hosts"
     }
-    return InfReport(text_join(rendered, ""), details + changes, blocking)
+    return InfReport(rendered, details + changes, blocking)
 }

@@ -304,7 +304,7 @@ fn app_collect(raw: List<Text>) -> Int {
         return sp_collect(work, syn_compile(source), args)
     }
     file = syn_scan(source, true)
-    app = app_check(file, app_parts(file))
+    app = app_experiment(file, app_parts(file))
     return app_observations(work, folder, app, app_target(app, args), source, args)
 }
 

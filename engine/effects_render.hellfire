@@ -148,8 +148,8 @@ fn effect_document(document: IndexNative, args: GsArgs) -> GsOutput {
     }
     rows = effect_rows(document, summaries, args.json)
     if args.json {
-        data = tr_json_document(unit, rows, status)
-        return GsOutput(gs_exit(status), gs_extend(data, "\"lints\":" + j_join(issues)))
+        data = tr_json_document(unit, rows, status, j_join(issues))
+        return GsOutput(gs_exit(status), data)
     }
     listing = tr_outline(unit, args.file, tr_lines(program.file.source), rows)
     return GsOutput(gs_exit(status), listing + text_join(issues, ""))

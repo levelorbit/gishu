@@ -76,6 +76,14 @@ fn app_check(file: File, parts: AppParts) -> AppUnit {
     return app
 }
 
+fn app_experiment(file: File, parts: AppParts) -> AppUnit {
+    app = app_check(file, parts)
+    if len(parts.rules) == 0 {
+        return AppUnit(app.program, syn_compile("optimize measured { maximize throughput preserve behavior }"))
+    }
+    return app
+}
+
 fn app_validate(file: File, parts: AppParts, program: Program) -> AppUnit {
     var i = 0
     while i < len(parts.rules) {
@@ -94,11 +102,10 @@ fn app_validate(file: File, parts: AppParts, program: Program) -> AppUnit {
         }
         set i = i + 1
     }
-    if len(parts.rules) == 0 {
-        defaults = syn_compile("optimize measured { maximize throughput preserve behavior }")
-        return AppUnit(program, defaults)
+    var rules = Unit(file, parts.rules, [], [], [], ev_unprepared())
+    if len(parts.rules) > 0 {
+        set rules = syn_check(rules)
     }
-    rules = syn_check(Unit(file, parts.rules, [], [], [], ev_unprepared()))
     return AppUnit(program, rules)
 }
 

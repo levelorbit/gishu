@@ -22,6 +22,8 @@ fn index_native_declarations(file: File, program: Program, rules: List<Decl>, ch
     if checked {
         valid = native_types(program)
     }
+    empty = gs_none()
+    plan = gs_empty_plan()
     var decls: List<Decl> = []
     var i = 0
     var k = 0
@@ -42,7 +44,7 @@ fn index_native_declarations(file: File, program: Program, rules: List<Decl>, ch
             set params = append(params, ParamSpec(field.name, field.kind, "", [], field.position))
             set j = j + 1
         }
-        set decls = append(decls, Decl(tag, d.name, d.start + 1, d.result, params, [], gs_none(), [], gs_empty_plan(), d.start, d.end))
+        set decls = append(decls, Decl(tag, d.name, d.start + 1, d.result, params, [], empty, [], plan, d.start, d.end))
         set i = i + 1
     }
     while k < len(rules) {

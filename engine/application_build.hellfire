@@ -177,7 +177,7 @@ fn app_prepare(raw: List<Text>) -> Int {
     if gs_flag(args, "max-slowdown-percent") {
         timing = app_save(folder + "/compare-clock", text(gs_number(args, "max-slowdown-percent", 0)))
     }
-    app = app_check(file, parts)
+    app = app_experiment(file, parts)
     entry = app_target(app, args)
     baseline = compile_native(app.program, entry.name)
     if gs_flag(args, "challenge") {

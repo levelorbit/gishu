@@ -26,8 +26,12 @@ fn tr_json_signature(d: Decl) -> Text {
     return out
 }
 
-fn tr_json_document(unit: Unit, rows: List<Text>, status: Text) -> Text {
-    return "{\"status\":" + j_quote(status) + ",\"compiler_version\":" + j_quote(gs_version()) + ",\"program_id\":" + j_quote(gs_id(unit.file.source)) + ",\"outline\":" + tr_json_outline(unit, rows) + "}"
+fn tr_json_document(unit: Unit, rows: List<Text>, status: Text, lints: Text) -> Text {
+    var extra = ""
+    if lints != "" {
+        set extra = ",\"lints\":" + lints
+    }
+    return "{\"status\":" + j_quote(status) + ",\"compiler_version\":" + j_quote(gs_version()) + ",\"program_id\":" + j_quote(gs_id(unit.file.source)) + ",\"outline\":" + tr_json_outline(unit, rows) + extra + "}"
 }
 
 fn tr_json_outline(unit: Unit, rows: List<Text>) -> Text {

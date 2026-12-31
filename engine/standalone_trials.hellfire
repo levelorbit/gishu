@@ -241,7 +241,7 @@ fn standalone_experiment(request: GsArgs, source: Text, file: File, parts: AppPa
         fail("UnsupportedProfile  Use the native profile to measure a function.")
     }
     options = app_native_options(args)
-    app = app_check(file, parts)
+    app = app_experiment(file, parts)
     entry = app_target(app, args)
     if gs_flag(args, "challenge") {
         if gs_flag(args, "arg") or gs_flag(args, "inputs") or gs_flag(args, "workloads") {
