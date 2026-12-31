@@ -1,0 +1,22 @@
+record WorkerReply {
+    status: Int,
+    body: Text
+}
+
+fn worker_request(image: Text, action: Text, request: Text) -> WorkerReply {
+    input = os_temp()
+    out = os_temp()
+    err = os_temp()
+    if not os_save(input, request, false) {
+        fail("FileError  Cannot save a private worker request.")
+    }
+    status = os_run_capture(image, [action], input, out, err)
+    var body = ""
+    if status == 0 {
+        set body = os_read(out)
+    }
+    if not os_remove(input) or not os_remove(out) or not os_remove(err) {
+        fail("FileError  Cannot remove private worker files.")
+    }
+    return WorkerReply(status, body)
+}

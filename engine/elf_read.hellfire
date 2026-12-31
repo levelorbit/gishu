@@ -1,0 +1,244 @@
+record ElfInput {
+    kind: Int,
+    offset: Int,
+    size: Int,
+    link: Int,
+    info: Int,
+    section: Int,
+    base: Int
+}
+
+record ElfObject {
+    sections: List<ElfInput>,
+    sizes: List<Int>,
+    table: Int
+}
+
+fn elf_section_id(kind: Int, flags: Int) -> Int {
+    if flags / 2 % 2 == 0 {
+        return 0
+    }
+    if flags < 0 or flags / 1024 % 2 == 1 or flags / 2048 % 2 == 1 {
+        fail("UnsupportedObject  ELF TLS and compressed sections are unsupported")
+    }
+    if kind == 8 and flags % 8 == 3 {
+        return 4
+    }
+    if kind != 1 or flags % 8 == 7 {
+        fail("UnsupportedObject  Expected ELF code, constants, data or BSS")
+    }
+    if flags % 8 == 6 {
+        return 1
+    }
+    return 2 + flags % 2
+}
+
+fn elf_input(bytes: List<Int>) -> ElfObject {
+    if len(bytes) < 64 or link_read32(bytes, 0) != 1179403647 or bytes[4] != 2 or bytes[5] != 1 or bytes[6] != 1 or link_read16(bytes, 16) != 1 or link_read16(bytes, 18) != 62 or link_read32(bytes, 20) != 1 {
+        fail("InvalidObject  Expected an ELF64 x86-64 relocatable object")
+    }
+    start = link_read64(bytes, 40)
+    count = link_read16(bytes, 60)
+    if start < 64 or count < 2 or start > len(bytes) - count * 64 or link_read16(bytes, 52) != 64 or link_read16(bytes, 58) != 64 {
+        fail("InvalidObject  Invalid ELF section table")
+    }
+    var sections: List<ElfInput> = []
+    var sizes = [0, 0, 0, 0, 0]
+    var table = 0
+    var i = 0
+    while i < count {
+        header = start + i * 64
+        kind = link_read32(bytes, header + 4)
+        flags = link_read64(bytes, header + 8)
+        offset = link_read64(bytes, header + 24)
+        size = link_read64(bytes, header + 32)
+        link = link_read32(bytes, header + 40)
+        info = link_read32(bytes, header + 44)
+        alignment = link_read64(bytes, header + 48)
+        stride = link_read64(bytes, header + 56)
+        if i == 0 and kind != 0 or offset < 0 or size < 0 or kind != 8 and offset > len(bytes) - size {
+            fail("InvalidObject  ELF section outside the file")
+        }
+        if kind == 2 or kind == 4 {
+            if stride != 24 or size % 24 != 0 or link == 0 or link >= count {
+                fail("InvalidObject  Invalid ELF symbol or relocation table")
+            }
+            if kind == 2 {
+                if table != 0 or size == 0 {
+                    fail("InvalidObject  Expected one ELF symbol table")
+                }
+                set table = i
+            }
+        }
+        section = elf_section_id(kind, flags)
+        var base = 0
+        if section != 0 and size > 0 {
+            if alignment != 0 and alignment != 1 and alignment != 2 and alignment != 4 and alignment != 8 and alignment != 16 {
+                fail("UnsupportedObject  ELF runtime sections require alignment of at most 16 bytes")
+            }
+            set base = link_align(sizes[section], 16)
+            if size > 2147483647 - base {
+                fail("ObjectTooLarge  ELF section exceeds 2 GiB")
+            }
+            set sizes = put(sizes, section, base + size)
+        }
+        set sections = append(sections, ElfInput(kind, offset, size, link, info, section, base))
+        set i = i + 1
+    }
+    if table == 0 or sections[sections[table].link].kind != 3 {
+        fail("InvalidObject  Missing ELF symbol or string table")
+    }
+    return ElfObject(sections, sizes, table)
+}
+
+fn elf_read_bytes(bytes: List<Int>, file: ElfObject, section: Int) -> List<Int> {
+    var out: List<Int> = []
+    set out = reserve(out, file.sizes[section])
+    var i = 0
+    while i < len(file.sections) {
+        part = file.sections[i]
+        if part.section == section {
+            while len(out) < part.base {
+                set out = append(out, 0)
+            }
+            var j = 0
+            while j < part.size {
+                set out = append(out, bytes[part.offset + j])
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    return out
+}
+
+fn elf_read_name(bytes: List<Int>, strings: ElfInput, start: Int) -> Text {
+    var out = ""
+    var i = start
+    while i < strings.size {
+        c = bytes[strings.offset + i]
+        if c == 0 {
+            return out
+        }
+        if c < 32 or c > 126 {
+            fail("InvalidObject  Expected an ASCII runtime symbol")
+        }
+        set out = out + os_scalar(c)
+        set i = i + 1
+    }
+    fail("InvalidObject  Unterminated ELF symbol")
+}
+
+record ElfLabels {
+    symbols: List<LinkSymbol>,
+    names: List<Text>
+}
+
+fn elf_read_symbols(bytes: List<Int>, file: ElfObject) -> ElfLabels {
+    var symbols: List<LinkSymbol> = []
+    var i = 1
+    while i < len(file.sections) {
+        part = file.sections[i]
+        if part.section > 0 and part.size > 0 {
+            set symbols = append(symbols, LinkSymbol(".atom." + text(i), part.section, part.base, false))
+        }
+        set i = i + 1
+    }
+    table = file.sections[file.table]
+    strings = file.sections[table.link]
+    var names = [""]
+    set i = 1
+    while i < table.size / 24 {
+        at = table.offset + i * 24
+        section = link_read16(bytes, at + 6)
+        value = link_read64(bytes, at + 8)
+        size = link_read64(bytes, at + 16)
+        binding = bytes[at + 4] / 16
+        kind = bytes[at + 4] % 16
+        var name = ""
+        if section >= len(file.sections) and kind != 4 {
+            fail("UnsupportedObject  ELF absolute and common symbols are unsupported")
+        }
+        if kind != 4 and (section == 0 or file.sections[section].section != 0 and file.sections[section].size > 0) {
+            part = file.sections[section]
+            if value < 0 or size < 0 or value > part.size - size {
+                fail("InvalidObject  ELF symbol exceeds its section")
+            }
+            if binding > 1 or section == 0 and binding == 0 or kind > 3 {
+                fail("UnsupportedObject  Expected a local or global ELF runtime symbol")
+            }
+            if binding == 0 and value == 0 {
+                set name = ".atom." + text(section)
+            } else {
+                if binding == 0 {
+                    set name = ".local." + text(i)
+                    if gs_starts(elf_read_name(bytes, strings, link_read32(bytes, at)), ".atom.") {
+                        set name = ".atom.elf." + text(i)
+                    }
+                } else {
+                    set name = elf_read_name(bytes, strings, link_read32(bytes, at))
+                    if name == "" {
+                        fail("InvalidObject  Missing ELF global symbol name")
+                    }
+                }
+                set symbols = append(symbols, LinkSymbol(name, part.section, part.base + value, binding == 1))
+            }
+        }
+        set names = append(names, name)
+        set i = i + 1
+    }
+    return ElfLabels(symbols, names)
+}
+
+fn elf_relocation_kind(kind: Int) -> Text {
+    if kind == 2 or kind == 4 {
+        return "rel32"
+    }
+    if kind == 9 or kind == 41 or kind == 42 or kind == 43 {
+        return "got32"
+    }
+    if kind == 1 {
+        return "abs64"
+    }
+    fail("UnsupportedRelocation  ELF x86-64 relocation " + text(kind))
+}
+
+fn elf_read_fixes(bytes: List<Int>, file: ElfObject, names: List<Text>) -> List<LinkFix> {
+    var fixups: List<LinkFix> = []
+    var i = 1
+    while i < len(file.sections) {
+        table = file.sections[i]
+        if table.kind == 4 or table.kind == 9 {
+            if table.info == 0 or table.info >= len(file.sections) or table.link != file.table {
+                fail("InvalidObject  Invalid ELF relocation section")
+            }
+            part = file.sections[table.info]
+            if part.section != 0 {
+                if table.kind != 4 or part.section == 4 {
+                    fail("UnsupportedRelocation  ELF runtime sections require explicit addends and initialized storage")
+                }
+                var at = table.offset
+                while at < table.offset + table.size {
+                    offset = link_read64(bytes, at)
+                    kind = elf_relocation_kind(link_read32(bytes, at + 8))
+                    who = link_read32(bytes, at + 12)
+                    addend = link_read64(bytes, at + 16)
+                    if who >= len(names) or names[who] == "" or offset < 0 or offset > part.size - link_width(kind) {
+                        fail("InvalidRelocation  Invalid ELF relocation symbol or offset")
+                    }
+                    set fixups = append(fixups, LinkFix(part.section, part.base + offset, kind, names[who], addend))
+                    set at = at + 24
+                }
+            }
+        }
+        set i = i + 1
+    }
+    return fixups
+}
+
+fn elf_read(bytes: List<Int>) -> LinkUnit {
+    file = elf_input(bytes)
+    labels = elf_read_symbols(bytes, file)
+    fixups = elf_read_fixes(bytes, file, labels.names)
+    return LinkUnit(elf_read_bytes(bytes, file, 1), elf_read_bytes(bytes, file, 2), elf_read_bytes(bytes, file, 3), file.sizes[4], labels.symbols, fixups)
+}

@@ -13,7 +13,8 @@ record InfCalls {
     allocation: InfAllocation,
     targets: List<Int>,
     sites: List<InfSite>,
-    assembly: Text
+    assembly: Text,
+    operations: List<X64Op>
 }
 
 fn inf_free_helper(name: Text) -> Bool {
@@ -66,11 +67,26 @@ fn inf_flat_comparisons(lines: List<IrStatement>) -> Bool {
     return true
 }
 
-fn inf_calls(program: Program, d: Definition, assembly: Text, library: Bool, scoped: Bool) -> InfCalls {
-    if not d.shape and d.body == d.end {
-        return InfCalls(InfAllocation("host implementation", -1, 1), [], [], "")
+fn inf_x64_call(item: X64Op) -> Text {
+    if item.op != "call" or gs_has(["gi_enter", "gi_leave", "gi_div", "gi_mod", "gi_scan", "gi_contains"], item.name) {
+        return ""
     }
-    lines = gs_split(assembly, 10)
+    if item.name == "gi_sequence" and item.args[0].slot == -1 and item.args[0].number >= 0 and item.args[1] == x64_imm(0) {
+        return ""
+    }
+    return "_" + item.name
+}
+
+fn inf_calls(program: Program, d: Definition, assembly: Text, operations: List<X64Op>, library: Bool, scoped: Bool) -> InfCalls {
+    if not d.shape and d.body == d.end {
+        return InfCalls(InfAllocation("host implementation", -1, 1), [], [], "", [])
+    }
+    var lines: List<Text> = []
+    var count = len(operations)
+    if assembly != "" {
+        set lines = gs_split(assembly, 10)
+        set count = len(lines)
+    }
     var targets: List<Int> = []
     var points: List<InfSite> = []
     var reason = ""
@@ -78,15 +94,20 @@ fn inf_calls(program: Program, d: Definition, assembly: Text, library: Bool, sco
     var compared = false
     var flat = false
     var i = 0
-    while i < len(lines) {
-        line = lines[i]
+    while i < count {
+        var line = ""
         var callee = ""
-        if gs_starts(line, "bl ") {
-            set callee = slice(line, 3, byte_count(line))
-        } else if gs_starts(line, "b _") {
-            set callee = slice(line, 2, byte_count(line))
-        } else if gs_starts(line, "blr ") or gs_starts(line, "br ") {
-            set callee = "indirect call"
+        if len(operations) > 0 {
+            set callee = inf_x64_call(operations[i])
+        } else {
+            set line = lines[i]
+            if gs_starts(line, "bl ") {
+                set callee = slice(line, 3, byte_count(line))
+            } else if gs_starts(line, "b _") {
+                set callee = slice(line, 2, byte_count(line))
+            } else if gs_starts(line, "blr ") or gs_starts(line, "br ") {
+                set callee = "indirect call"
+            }
         }
         if callee == "_gi_equal" or callee == "_gi_borrow_equal" {
             if not compared {
@@ -118,11 +139,10 @@ fn inf_calls(program: Program, d: Definition, assembly: Text, library: Bool, sco
         }
         set i = i + 1
     }
-    var body = ""
     if len(points) > 0 {
-        set body = assembly
+        return InfCalls(InfAllocation(reason, -1, sites), targets, points, assembly, operations)
     }
-    return InfCalls(InfAllocation(reason, -1, sites), targets, points, body)
+    return InfCalls(InfAllocation(reason, -1, sites), targets, points, "", [])
 }
 
 fn inf_allocations(calls: List<InfCalls>, incoming: List<List<Int>>) -> List<InfAllocation> {
@@ -161,7 +181,11 @@ fn inf_alloc_path(audit: InfAudit, id: Int) -> List<Text> {
         set cursor = audit.allocation[cursor].via
     }
     if audit.allocation[id].helper != "" {
-        set path = append(path, audit.allocation[id].helper)
+        var helper = audit.allocation[id].helper
+        if audit.platform != "macos-arm64" and gs_starts(helper, "_gi_") {
+            set helper = slice(helper, 1, byte_count(helper))
+        }
+        set path = append(path, helper)
     }
     return path
 }
@@ -248,6 +272,24 @@ fn inf_components(graph: List<List<Int>>, incoming: List<List<Int>>) -> List<Int
     return group
 }
 
+fn inf_x64_flow(operations: List<X64Op>) -> List<List<Int>> {
+    var graph: List<List<Int>> = []
+    var i = 0
+    while i < len(operations) {
+        item = operations[i]
+        var edges: List<Int> = []
+        if item.op != "jump" and item.op != "return" and item.name != "gi_fail" and i + 1 < len(operations) {
+            set edges = append(edges, i + 1)
+        }
+        if x64_is_branch(item.op) and i + 1 + item.extra < len(operations) {
+            set edges = append(edges, i + 1 + item.extra)
+        }
+        set graph = append(graph, edges)
+        set i = i + 1
+    }
+    return graph
+}
+
 fn inf_repeated(program: Program, calls: InfCalls, groups: List<Int>, owner: Int) -> List<Int> {
     var recur: List<Int> = []
     var i = 0
@@ -257,6 +299,9 @@ fn inf_repeated(program: Program, calls: InfCalls, groups: List<Int>, owner: Int
             set recur = append(recur, site.row)
         }
         set i = i + 1
+    }
+    if len(calls.operations) > 0 {
+        return inf_repeated_nodes(program, inf_x64_flow(calls.operations), recur)
     }
     if len(recur) == 0 and (len(calls.sites) == 0 or not native_has(calls.assembly, "\nb L")) {
         return []
@@ -290,22 +335,32 @@ fn inf_repeated(program: Program, calls: InfCalls, groups: List<Int>, owner: Int
         set graph = append(graph, edges)
         set i = i + 1
     }
+    nodes = inf_repeated_nodes(program, graph, recur)
+    var repeated = check_fill(len(lines), 0)
+    set i = 0
+    while i < len(graph) {
+        set repeated = put(repeated, code.lines[i].row - 1, nodes[i])
+        set i = i + 1
+    }
+    return repeated
+}
+
+fn inf_repeated_nodes(program: Program, graph: List<List<Int>>, recur: List<Int>) -> List<Int> {
     incoming = inf_reverse(graph)
     local = inf_components(graph, incoming)
     before = inf_reach(program, recur, incoming, [])
     after = inf_reach(program, recur, graph, [])
-    var repeated = check_fill(len(lines), 0)
-    set i = 0
+    var repeated = check_fill(len(graph), 0)
+    var i = 0
     while i < len(graph) {
-        line = code.lines[i].row - 1
         if before[i] >= 0 or after[i] >= 0 {
-            set repeated = put(repeated, line, 1)
+            set repeated = put(repeated, i, 1)
         }
         var j = 0
         while j < len(graph[i]) {
             child = graph[i][j]
             if local[i] == local[child] or before[child] >= 0 {
-                set repeated = put(repeated, line, 2)
+                set repeated = put(repeated, i, 2)
             }
             set j = j + 1
         }

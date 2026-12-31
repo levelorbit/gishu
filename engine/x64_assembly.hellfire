@@ -1,0 +1,221 @@
+record AttArg {
+    kind: Text,
+    size: Int,
+    reg: Int,
+    index: Int,
+    scale: Int,
+    value: Int,
+    symbol: Text
+}
+
+record AttInstruction {
+    bytes: List<Int>,
+    target: Text,
+    kind: Text,
+    offset: Int,
+    addend: Int
+}
+
+fn att_bytes(bytes: List<Int>) -> AttInstruction {
+    return AttInstruction(bytes, "", "", 0, 0)
+}
+
+fn att_after(s: Text, i: Int) -> Text {
+    return slice(s, i, byte_count(s))
+}
+
+fn att_number(names: List<Text>, s: Text) -> Int {
+    var i = 0
+    while i < len(names) {
+        if names[i] == s {
+            return i
+        }
+        set i = i + 1
+    }
+    return -1
+}
+
+fn att_digit(code: Int) -> AttArg {
+    return AttArg("digit", 0, code, -1, 0, 0, "")
+}
+
+fn att_register(s: Text) -> AttArg {
+    if gs_starts(s, "%xmm") {
+        id = j_num(att_after(s, 4))
+        if id >= 0 and id < 16 {
+            return AttArg("xmm", 16, id, -1, 0, 0, "")
+        }
+    }
+    if gs_starts(s, "%r") {
+        if digit(j_char(s, 2)) {
+            var end = byte_count(s)
+            var size = 8
+            if gs_ends(s, "d") {
+                set size = 4
+            } else if gs_ends(s, "w") {
+                set size = 2
+            } else if gs_ends(s, "b") {
+                set size = 1
+            }
+            if size < 8 {
+                set end = end - 1
+            }
+            id = j_num(slice(s, 2, end))
+            if id >= 8 and id < 16 {
+                return AttArg("reg", size, id, -1, 0, 0, "")
+            }
+        }
+    }
+    if s == "%ah" {
+        return AttArg("high", 1, 4, -1, 0, 0, "")
+    }
+    var id = -1
+    var size = 8
+    if byte_count(s) == 4 and j_char(s, 1) == 114 {
+        set id = att_number(["%rax", "%rcx", "%rdx", "%rbx", "%rsp", "%rbp", "%rsi", "%rdi"], s)
+    } else if byte_count(s) == 4 and j_char(s, 1) == 101 {
+        set id = att_number(["%eax", "%ecx", "%edx", "%ebx", "%esp", "%ebp", "%esi", "%edi"], s)
+        set size = 4
+    } else if gs_ends(s, "l") {
+        set id = att_number(["%al", "%cl", "%dl", "%bl", "%spl", "%bpl", "%sil", "%dil"], s)
+        set size = 1
+    } else {
+        set id = att_number(["%ax", "%cx", "%dx", "%bx", "%sp", "%bp", "%si", "%di"], s)
+        set size = 2
+    }
+    if id < 0 {
+        fail("UnsupportedInstruction  Unknown x64 register " + s)
+    }
+    return AttArg("reg", size, id, -1, 0, 0, "")
+}
+
+fn att_base(s: Text) -> Int {
+    if s == "" {
+        return -1
+    }
+    arg = att_register(s)
+    if arg.size != 8 {
+        fail("UnsupportedInstruction  Expected a 64-bit address register.")
+    }
+    return arg.reg
+}
+
+fn att_arg(s: Text) -> AttArg {
+    if gs_starts(s, "$") {
+        return AttArg("imm", 0, -1, -1, 0, j_num(att_after(s, 1)), "")
+    }
+    if gs_starts(s, "%") {
+        return att_register(s)
+    }
+    at = native_character(s, 0, 40)
+    if at == byte_count(s) or not gs_ends(s, ")") {
+        fail("UnsupportedInstruction  Invalid x64 operand " + s)
+    }
+    disp = slice(s, 0, at)
+    parts = gs_split(slice(s, at + 1, byte_count(s) - 1), 44)
+    if len(parts) == 1 and parts[0] == "%rip" {
+        plus = native_character(disp, 0, 43)
+        var value = 0
+        if plus < byte_count(disp) {
+            set value = j_num(att_after(disp, plus + 1))
+        }
+        if plus == 0 {
+            fail("UnsupportedInstruction  Missing RIP-relative symbol.")
+        }
+        return AttArg("rip", 0, 5, -1, 0, value, slice(disp, 0, plus))
+    }
+    base = att_base(parts[0])
+    var index = -1
+    var scale = 0
+    if len(parts) >= 2 {
+        set index = att_base(parts[1])
+    }
+    if len(parts) == 3 {
+        set scale = att_number(["1", "2", "4", "8"], parts[2])
+    }
+    value = j_num(disp)
+    if len(parts) > 3 or scale < 0 or index == 4 or base < 0 and index < 0 or value < -2147483648 or value > 2147483647 {
+        fail("UnsupportedInstruction  Invalid x64 address " + s)
+    }
+    return AttArg("mem", 0, base, index, scale, value, "")
+}
+
+fn att_memory(arg: AttArg) -> Bool {
+    return arg.kind == "mem" or arg.kind == "rip"
+}
+
+fn att_byte_rex(arg: AttArg) -> Bool {
+    return arg.size == 1 and arg.kind == "reg" and arg.reg >= 4
+}
+
+fn att_rm(op: List<Int>, wide: Bool, field: AttArg, rm: AttArg, extra: List<Int>) -> AttInstruction {
+    if att_memory(field) or field.reg < 0 or rm.kind == "imm" {
+        fail("UnsupportedInstruction  Expected an x64 register and a register or memory operand.")
+    }
+    var rex = 64 + 4 * (field.reg / 8)
+    if wide {
+        set rex = rex + 8
+    }
+    if rm.index >= 8 {
+        set rex = rex + 2
+    }
+    if rm.reg >= 8 {
+        set rex = rex + 1
+    }
+    var bytes: List<Int> = []
+    var i = 0
+    if op[0] == 102 or op[0] == 242 or op[0] == 243 {
+        set bytes = [op[0]]
+        set i = 1
+    }
+    if rex != 64 or att_byte_rex(field) or att_byte_rex(rm) {
+        if field.kind == "high" or rm.kind == "high" {
+            fail("UnsupportedInstruction  A high byte register conflicts with REX.")
+        }
+        set bytes = append(bytes, rex)
+    }
+    while i < len(op) {
+        set bytes = append(bytes, op[i])
+        set i = i + 1
+    }
+    bits = field.reg % 8 * 8
+    if rm.kind == "rip" {
+        var name = rm.symbol
+        var kind = "rel32"
+        if gs_ends(name, "@GOTPCREL") {
+            set name = slice(name, 0, byte_count(name) - 9)
+            set kind = "got32"
+        }
+        set bytes = append(bytes, bits + 5)
+        return AttInstruction(link_append(link_u32(bytes, 0), extra), name, kind, len(bytes), rm.value - 4 - len(extra))
+    }
+    if rm.kind != "mem" {
+        return att_bytes(link_append(append(bytes, 192 + bits + rm.reg % 8), extra))
+    }
+    var base = rm.reg % 8
+    var mode = 0
+    if rm.reg < 0 {
+        set base = 5
+    } else if rm.value != 0 or base == 5 {
+        set mode = 1
+        if rm.value < -128 or rm.value > 127 {
+            set mode = 2
+        }
+    }
+    if base == 4 or rm.index >= 0 {
+        var index = 4
+        if rm.index >= 0 {
+            set index = rm.index % 8
+        }
+        set bytes = append(bytes, mode * 64 + bits + 4)
+        set bytes = append(bytes, rm.scale * 64 + index * 8 + base)
+    } else {
+        set bytes = append(bytes, mode * 64 + bits + base)
+    }
+    if mode == 1 {
+        set bytes = link_u8(bytes, rm.value)
+    } else if mode == 2 or rm.reg < 0 {
+        set bytes = link_u32(bytes, rm.value)
+    }
+    return att_bytes(link_append(bytes, extra))
+}

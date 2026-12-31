@@ -1,0 +1,13 @@
+gs_acceptance tests/acceptance.hellfire
+gs_search_tests tests/search.hellfire
+gs_encoder_tests tests/arm64.hellfire
+gs_elf_tests tests/elf.hellfire
+gs_pe_tests tests/pe_link.hellfire
+gs_macho_tests tests/macho.hellfire
+gs_register_tests tests/register.hellfire
+gs_fusion_tests tests/fusion.hellfire
+gs_editor_tests tests/editor.hellfire
+gs_native_trace_tests tests/native_trace.hellfire
+gs_lifetime_tests tests/lifetime.hellfire
+gs_optimization_tests tests/optimization.hellfire
+gs_tuning_tests tests/tuning.hellfire

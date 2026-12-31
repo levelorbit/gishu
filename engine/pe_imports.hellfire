@@ -1,0 +1,134 @@
+record PeImport {
+    name: Text,
+    dll: Text,
+    direct: Int,
+    indirect: Int
+}
+
+record PeDependencies {
+    symbols: List<PeImport>,
+    libraries: List<Text>,
+    code_size: Int
+}
+
+record PeTables {
+    imports: List<Int>,
+    thunks: List<Int>,
+    addresses: List<Int>,
+    directory: Int,
+    directory_size: Int,
+    iat: Int,
+    iat_size: Int
+}
+
+fn pe_library(name: Text) -> Text {
+    if gs_has(["malloc", "calloc", "realloc", "free", "memcpy", "memmove", "memset", "memchr", "memcmp", "strcmp", "strlen", "exit"], name) {
+        return "msvcrt.dll"
+    }
+    if name == "CommandLineToArgvW" {
+        return "SHELL32.dll"
+    }
+    if gs_has([
+        "GetCommandLineW", "GetConsoleMode", "GetCurrentThreadStackLimits", "GetLastError",
+        "GetProcAddress", "GetStdHandle", "InitOnceExecuteOnce", "LCMapStringEx",
+        "LoadLibraryExW", "LocalFree", "MultiByteToWideChar", "ReadConsoleW",
+        "ReadFile", "WideCharToMultiByte", "WriteConsoleW", "WriteFile",
+        "CloseHandle", "CreateDirectoryW", "CreateFileW", "CreateProcessW",
+        "DeleteFileW", "DuplicateHandle", "FlushFileBuffers", "GetCurrentProcess",
+        "GetCurrentProcessId", "GetExitCodeProcess", "GetFileAttributesW",
+        "GetFileInformationByHandle", "GetFileSizeEx", "GetFileType", "GetFullPathNameW",
+        "GetModuleFileNameW", "GetTempPathW", "K32GetProcessMemoryInfo",
+        "MoveFileExW", "QueryPerformanceCounter", "QueryPerformanceFrequency",
+        "RemoveDirectoryW", "SetConsoleCtrlHandler", "Sleep", "TerminateProcess", "WaitForSingleObject"
+    ], name) {
+        return "KERNEL32.dll"
+    }
+    fail("UndefinedSymbol  No Windows runtime import for '" + name + "'.")
+}
+
+fn pe_dependencies(index: LinkIndex) -> PeDependencies {
+    var imports: List<PeImport> = []
+    var dlls: List<Text> = []
+    var size = 0
+    var i = 0
+    while i < len(index.symbols) {
+        symbol = index.symbols[i]
+        if symbol.section == 0 {
+            var name = symbol.name
+            if gs_starts(name, "__imp_") {
+                set name = slice(name, 6, byte_count(name))
+            }
+            var direct = link_lookup(index, name)
+            var indirect = link_lookup(index, "__imp_" + name)
+            if direct >= 0 and index.symbols[direct].section != 0 {
+                set direct = -1
+            }
+            if indirect >= 0 and index.symbols[indirect].section != 0 {
+                set indirect = -1
+            }
+            if i == direct or direct < 0 {
+                dll = pe_library(name)
+                if not gs_has(dlls, dll) {
+                    set dlls = append(dlls, dll)
+                }
+                set imports = append(imports, PeImport(name, dll, direct, indirect))
+                if direct >= 0 {
+                    set size = size + 6
+                }
+            }
+        }
+        set i = i + 1
+    }
+    return PeDependencies(imports, dlls, size)
+}
+
+fn pe_tables(deps: PeDependencies, count: Int, rva: Int, thunk_rva: Int) -> PeTables {
+    var addresses = check_fill(count, 0)
+    if len(deps.symbols) == 0 {
+        return PeTables([], [], addresses, 0, 0, 0, 0)
+    }
+    descriptor_size = (len(deps.libraries) + 1) * 20
+    ilt = link_align(descriptor_size, 8)
+    table_size = (len(deps.symbols) + len(deps.libraries)) * 8
+    iat = ilt + table_size
+    var out = check_fill(iat + table_size, 0)
+    var thunks: List<Int> = []
+    var cursor = 0
+    var i = 0
+    while i < len(deps.libraries) {
+        dll = deps.libraries[i]
+        descriptor = i * 20
+        set out = link_set32(out, descriptor, rva + ilt + cursor)
+        set out = link_set32(out, descriptor + 12, rva + len(out))
+        set out = link_set32(out, descriptor + 16, rva + iat + cursor)
+        set out = append(link_text(out, dll), 0)
+        var j = 0
+        while j < len(deps.symbols) {
+            item = deps.symbols[j]
+            if item.dll == dll {
+                if len(out) % 2 == 1 {
+                    set out = append(out, 0)
+                }
+                hint = rva + len(out)
+                set out = link_set32(out, ilt + cursor, hint)
+                set out = link_set32(out, iat + cursor, hint)
+                set out = append(link_text(link_u16(out, 0), item.name), 0)
+                slot = rva + iat + cursor
+                if item.indirect >= 0 {
+                    set addresses = put(addresses, item.indirect, slot)
+                }
+                if item.direct >= 0 {
+                    stub = thunk_rva + len(thunks)
+                    set addresses = put(addresses, item.direct, stub)
+                    set thunks = append(append(thunks, 255), 37)
+                    set thunks = link_u32(thunks, slot - (stub + 6))
+                }
+                set cursor = cursor + 8
+            }
+            set j = j + 1
+        }
+        set cursor = cursor + 8
+        set i = i + 1
+    }
+    return PeTables(out, thunks, addresses, rva, descriptor_size, rva + iat, table_size)
+}

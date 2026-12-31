@@ -273,7 +273,7 @@ fn gs_allowed(action: Text, key: Text) -> Bool {
         return true
     }
     if action == "check" {
-        return gs_has(["entry", "strict", "no-alloc", "against", "no-new-hosts", "library"], key)
+        return gs_has(["entry", "target", "strict", "no-alloc", "against", "no-new-hosts", "library"], key)
     }
     if action == "explain" {
         return gs_has(["entry", "why", "library", "inputs", "challenge", "cases", "workloads", "arg", "timeout", "max-memory", "save-witnesses"], key)
@@ -346,6 +346,9 @@ fn gs_validate_args(args: GsArgs) -> GsArgs {
         if not gs_allowed(action, key) {
             fail("Arguments  Unknown option --" + key + " for " + action + ".")
         }
+        if key == "target" {
+            platform = standalone_target(args.values[i])
+        }
         if gs_has(["why", "entry", "candidate-entry", "against", "no-alloc", "workloads"], key) and (args.values[i] == "" or gs_starts(args.values[i], "--")) {
             fail("Arguments  Expected a value after --" + key + ".")
         }
@@ -406,6 +409,10 @@ fn gs_validate_args(args: GsArgs) -> GsArgs {
 }
 
 fn gs_arguments(raw: List<Text>) -> GsArgs {
+    return gs_validate_args(gs_parse_arguments(raw))
+}
+
+fn gs_parse_arguments(raw: List<Text>) -> GsArgs {
     var action = ""
     var file = ""
     var extra: List<Text> = []
@@ -415,7 +422,10 @@ fn gs_arguments(raw: List<Text>) -> GsArgs {
     var bytecode = false
     var i = 0
     while i < len(raw) {
-        item = raw[i]
+        var item = raw[i]
+        if options and item == "-o" and (action == "build" or action == "rebuild") {
+            set item = "--out"
+        }
         if options and item == "--" {
             set options = false
         } else if options and gs_starts(item, "--") {
@@ -427,7 +437,7 @@ fn gs_arguments(raw: List<Text>) -> GsArgs {
                 set key = slice(item, 2, split_at)
             }
             set key = gs_alias(key)
-            if gs_has(["json", "help", "check", "stdout", "outline", "prove", "specialize", "allow-tradeoffs", "strict", "challenge", "expect-difference", "no-new-hosts", "library"], key) {
+            if gs_has(["json", "help", "check", "stdout", "outline", "prove", "specialize", "allow-tradeoffs", "strict", "challenge", "expect-difference", "no-new-hosts", "library", "std", "report-size", "show-source"], key) {
                 if split_at >= 2 {
                     fail("Arguments  --" + key + " does not take a value.")
                 }
@@ -439,7 +449,7 @@ fn gs_arguments(raw: List<Text>) -> GsArgs {
                 }
                 set value = raw[i]
             }
-            if gs_has(flags, key) and not gs_has(["arg", "call", "model", "require-model", "inspect", "inputs", "scenario", "candidate", "with", "no-alloc"], key) {
+            if gs_has(flags, key) and not gs_has(["arg", "call", "model", "require-model", "inspect", "inputs", "scenario", "candidate", "with", "no-alloc", "provide"], key) {
                 fail("Arguments  --" + key + " was supplied twice.")
             }
             if key == "backend" {
@@ -464,7 +474,7 @@ fn gs_arguments(raw: List<Text>) -> GsArgs {
         }
         set i = i + 1
     }
-    return gs_validate_args(GsArgs(action, file, extra, flags, values, gs_has(flags, "json"), bytecode))
+    return GsArgs(action, file, extra, flags, values, gs_has(flags, "json"), bytecode)
 }
 
 fn gs_inputs(args: GsArgs) -> List<Int> {

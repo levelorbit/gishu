@@ -181,7 +181,7 @@ fn gs_source_command(args: GsArgs, profile: Text, source: Text) -> GsOutput {
     return gs_commands(ev_engine(checked, args.bytecode), args)
 }
 
-fn gs_tool() -> Int {
+fn gs_reference_tool() -> Int {
     raw = os_args()
     if len(raw) >= 1 and raw[0] == "@portable" {
         return gs_portable(raw)

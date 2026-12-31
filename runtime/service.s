@@ -297,6 +297,8 @@ _g_os_mkdir:
 
 .globl _g_os_save
 _g_os_save:
+    // Modes 0/1 are the public create/replace Bool. The driver's binary
+    // publisher uses 2/3 for an object/executable, creating or replacing.
     stp x29, x30, [sp, #-256]!
     mov x29, sp
     stp x19, x20, [sp, #16]
@@ -312,6 +314,7 @@ _g_os_save:
     mov x23, #0
     mov w25, #0
     cbz x21, Lsave_temp
+    tbnz x21, #1, Lsave_output
     mov x1, #0
     bl _realpath$DARWIN_EXTSN
     cbz x0, Lsave_return
@@ -323,6 +326,18 @@ _g_os_save:
     add x1, sp, #96
     bl _stat
     cbnz w0, Lsave_return
+    b Lsave_regular
+Lsave_output:
+    // Never follow a symlink or replace a special file with a build.
+    add x1, sp, #96
+    bl _lstat
+    cbz w0, Lsave_regular
+    bl ___error
+    ldr w8, [x0]
+    cmp w8, #2
+    b.eq Lsave_temp
+    b Lsave_return
+Lsave_regular:
     ldrh w8, [sp, #100]
     and w9, w8, #0xf000
     cmp w9, #8, lsl #12
@@ -333,8 +348,19 @@ _g_os_save:
 Lsave_temp:
     mov x0, x22
     bl _strlen
+    // Keep only the directory prefix so even a NAME_MAX destination
+    // can be staged in the same directory.
     mov x24, x0
-    add x0, x0, #17
+Lsave_dir:
+    cbz x24, Lsave_prefix
+    sub x8, x24, #1
+    ldrb w9, [x22, x8]
+    cmp w9, #47
+    b.eq Lsave_prefix
+    mov x24, x8
+    b Lsave_dir
+Lsave_prefix:
+    add x0, x24, #17
     bl _malloc
     cbz x0, Lsave_return
     mov x23, x0
@@ -372,8 +398,15 @@ Lsave_retry:
 Lsave_permissions:
     cbz x21, Lsave_sync
     mov w0, w24
+    tbnz x21, #1, Lsave_output_mode
     ldrh w1, [sp, #100]
     and w1, w1, #511
+    b Lsave_mode
+Lsave_output_mode:
+    mov w1, #384
+    tbz x21, #0, Lsave_mode
+    mov w1, #448
+Lsave_mode:
     bl _fchmod
     cbnz w0, Lsave_abort
 Lsave_sync:
@@ -706,14 +739,38 @@ Lstream_failure_end:
 .p2align 2
 .globl _g_os_save_bytes
 _g_os_save_bytes:
+    stp x29, x30, [sp, #-32]!
+    mov x29, sp
+    str x0, [sp, #16]
+    mov x0, x1
+    mov x1, #0
+    ldr x2, [x0, #16]
+    bl _gi_byte_buffer
+    mov x1, x0
+    ldr x0, [sp, #16]
+    mov x2, #0
+    ldp x29, x30, [sp], #32
+    b _g_os_save
+
+// Consume a List<Int> and pack [start, start + size) into an owned
+// byte buffer. This uses the Text header for release, without imposing
+// UTF-8 on native code, object data or hash inputs.
+.globl _gi_byte_buffer
+_gi_byte_buffer:
     stp x29, x30, [sp, #-64]!
     mov x29, sp
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
-    str x23, [sp, #48]
+    stp x23, x24, [sp, #48]
     mov x19, x0
     mov x20, x1
-    ldr x21, [x20, #16]
+    mov x21, x2
+    ldr x8, [x19, #16]
+    cmp x20, x8
+    b.hi Lbytes_invalid
+    sub x8, x8, x20
+    cmp x21, x8
+    b.hi Lbytes_invalid
     add x0, x21, #32
     bl _malloc
     cbnz x0, 1f
@@ -723,30 +780,61 @@ _g_os_save_bytes:
     mov x8, #1
     stp x8, xzr, [x22]
     stp x21, x21, [x22, #16]
-    mov x23, #0
-2:
-    cmp x23, x21
-    b.hs 4f
-    mov x0, x20
-    bl _gi_retain
-    mov x1, x23
-    bl _gi_at
-    cmp x0, #255
-    b.ls 3f
+    cbz x21, Lbytes_done
+    add x23, x22, #32
+    ldr x8, [x19, #8]
+    mov x24, #8
+    mov x9, #16
+    cmp x8, #0
+    csel x24, x24, x9, mi
+    cmp w8, #2
+    b.hs Lbytes_tree
+    mov x14, x19
+    mov x12, #0
+    mov x13, x21
+Lbytes_block:
+    sub x10, x20, x12
+    madd x10, x10, x24, x14
+    add x10, x10, #32
+    add x20, x20, x13
+    sub x21, x21, x13
+Lbytes_flat:
+    ldr x8, [x10]
+    cmp x8, #255
+    b.hi Lbytes_invalid
+    strb w8, [x23], #1
+    add x10, x10, x24
+    subs x13, x13, #1
+    b.ne Lbytes_flat
+    cbz x21, Lbytes_done
+Lbytes_tree:
+    // Reuse the compiler's checked leaf spans, stopping at pending edits.
+    // x12 is the span start, x13 the count and x14 the adjusted leaf base.
+    mov x16, x19
+    mov x17, x20
+    bl _gi_tree_block
+    cbz x13, Lbytes_override
+    add x13, x13, x12
+    sub x13, x13, x20
+    cmp x13, x21
+    csel x13, x13, x21, lo
+    b Lbytes_block
+Lbytes_override:
+    cmp x16, #255
+    b.hi Lbytes_invalid
+    strb w16, [x23], #1
+    add x20, x20, #1
+    subs x21, x21, #1
+    b.ne Lbytes_tree
+    b Lbytes_done
+Lbytes_invalid:
     b _gi_bounds
-3:
-    add x8, x22, #32
-    strb w0, [x8, x23]
-    add x23, x23, #1
-    b 2b
-4:
-    mov x0, x20
-    bl _gi_drop
+Lbytes_done:
     mov x0, x19
-    mov x1, x22
-    mov x2, #0
-    ldr x23, [sp, #48]
+    bl _gi_drop
+    mov x0, x22
+    ldp x23, x24, [sp, #48]
     ldp x21, x22, [sp, #32]
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #64
-    b _g_os_save
+    ret

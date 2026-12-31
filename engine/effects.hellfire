@@ -1,0 +1,127 @@
+fn effect_blocking(item: InfLint) -> Bool {
+    return item.issue.category == "Contract"
+}
+
+fn effect_finding(program: Program, summaries: List<EffectSummary>, id: Int, item: Effect) -> InfLint {
+    path = effect_path(program, summaries, id, item)
+    links = effect_chain(summaries, item)
+    start = summaries[id].contract.start
+    var notes = [syn_note(start, start + 1, "contract on '" + path[0] + "'")]
+    var i = 1
+    while i < len(links) {
+        site = links[i].site
+        var message = "effect in '" + path[i] + "'"
+        if i + 1 < len(links) {
+            set message = "'" + path[i] + "' calls '" + path[i + 1] + "'"
+        }
+        set notes = append(notes, syn_note(site, site + 1, message))
+        set i = i + 1
+    }
+    issue = Issue("Contract", effect_code(item), effect_message(item, path), item.site, item.site + 1, notes)
+    return InfLint(issue, path[0], item.tag != "unknown", path)
+}
+
+fn effect_findings(program: Program, summaries: List<EffectSummary>, cutoff: Int) -> List<InfLint> {
+    var findings: List<InfLint> = []
+    var i = 0
+    while i < len(summaries) {
+        summary = summaries[i]
+        if summary.contract.start >= 0 {
+            d = program.definitions[i]
+            var unknown_services = false
+            var unknown_failures = false
+            var j = 0
+            while j < len(summary.inferred) {
+                item = summary.inferred[j]
+                if effect_missing(summary, item) {
+                    set findings = append(findings, effect_finding(program, summaries, i, item))
+                }
+                if item.tag == "unknown" {
+                    set unknown_failures = true
+                    if item.name != "fail" {
+                        set unknown_services = true
+                    }
+                }
+                set j = j + 1
+            }
+            set j = 0
+            while token_start(program.file, d.start) < cutoff and j < len(summary.contract.allows) {
+                permission = summary.contract.allows[j]
+                known = permission.tag == "failure" and not unknown_failures or permission.tag == "service" and not unknown_services
+                if known and effect_index(summary.inferred, permission.tag, permission.name) < 0 {
+                    reason = "No call from '" + d.name + "' can reach " + permission.tag + " '" + permission.name + "'. Remove it from the contract."
+                    issue = Issue("Static", "RedundantEffect", reason, permission.site, permission.site + 1, [])
+                    set findings = append(findings, InfLint(issue, d.name, true, [d.name]))
+                }
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    return findings
+}
+
+fn effects_checked(program: Program) -> List<EffectSummary> {
+    valid = native_types(program)
+    return effects_verified(program)
+}
+
+fn effects_verified(program: Program) -> List<EffectSummary> {
+    summaries = effects_infer(program)
+    errors = effect_findings(program, summaries, 0)
+    if len(errors) > 0 {
+        fail(gs_message(program.file, errors[0].issue) + "\n@hellfire " + inf_lint_json(program.file, errors[0]))
+    }
+    return summaries
+}
+
+fn effect_runtime_codes(summary: EffectSummary) -> List<Text> {
+    if len(effect_names(summary.inferred, "unknown")) > 0 {
+        return []
+    }
+    return effect_names(summary.inferred, "failure")
+}
+
+fn effect_typed_code(codes: List<Text>, raw: Text) -> Text {
+    var i = 0
+    while i < len(codes) {
+        code = codes[i]
+        if code != "" and gs_starts(raw, code + "  ") {
+            return code
+        }
+        set i = i + 1
+    }
+    return ""
+}
+
+fn effect_status(codes: List<Text>, raw: Text) -> Text {
+    code = effect_typed_code(codes, raw)
+    if code != "" {
+        return code
+    }
+    return app_status(gs_trim(raw))
+}
+
+fn effect_runtime_path(program: Program, summaries: List<EffectSummary>, id: Int, raw: Text) -> List<Text> {
+    summary = summaries[id]
+    code = effect_typed_code(effect_runtime_codes(summary), raw)
+    slot = effect_index(summary.inferred, "failure", code)
+    if slot >= 0 {
+        return effect_path(program, summaries, id, summary.inferred[slot])
+    }
+    return []
+}
+
+fn effect_runtime_fields(path: List<Text>) -> Text {
+    if len(path) == 0 {
+        return ""
+    }
+    return "\"path\":" + gs_strings(path) + ",\"path_kind\":\"static\""
+}
+
+fn effect_runtime_note(path: List<Text>) -> Text {
+    if len(path) == 0 {
+        return ""
+    }
+    return "\n  Possible call path   " + text_join(path, " -> ")
+}

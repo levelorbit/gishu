@@ -58,7 +58,7 @@ fn sp_literals(unit: Unit, scene: Decl) -> List<Text> {
     return values
 }
 
-fn sp_prepare(folder: Text, unit: Unit, args: GsArgs) -> Int {
+fn sp_source(unit: Unit, args: GsArgs) -> Text {
     request = sp_request(unit, args)
     literals = sp_literals(unit, request.scene)
     kernel = sp_kernel(unit, request.scene, literals)
@@ -67,7 +67,11 @@ fn sp_prepare(folder: Text, unit: Unit, args: GsArgs) -> Int {
     if byte_count(generated) > 1048576 {
         fail("UnsupportedSpecialization  This scenario expands beyond the 1 MiB native source limit.")
     }
-    source = fmt_native_source(generated)
+    return fmt_native_source(generated)
+}
+
+fn sp_prepare(folder: Text, unit: Unit, args: GsArgs) -> Int {
+    source = sp_source(unit, args)
     program = analyze(scan(source))
     runner = app_entry(program, "sp_run")
     bodies = native_bodies(program, [], true, false)

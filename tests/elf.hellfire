@@ -1,0 +1,107 @@
+fn qa_elf_unit() -> LinkUnit {
+    message = link_text([], "Hellfire\n")
+    code = [
+        191, 1, 0, 0, 0, 72, 141, 53, 0, 0, 0, 0, 186, len(message), 0, 0, 0,
+        232, 0, 0, 0, 0, 49, 255, 255, 21, 0, 0, 0, 0
+    ]
+    symbols = [
+        LinkSymbol("gi_start", 1, 0, true), LinkSymbol("message", 2, 0, false),
+        LinkSymbol("write", 0, 0, true), LinkSymbol("_exit", 0, 0, true),
+        LinkSymbol("queue", 4, 16, false)
+    ]
+    relocations = [
+        LinkFix(1, 8, "rel32", "message", -4), LinkFix(1, 18, "rel32", "write", -4),
+        LinkFix(1, 26, "got32", "_exit", -4), LinkFix(3, 0, "abs64", "queue", 8)
+    ]
+    return LinkUnit(code, message, check_fill(8, 0), 8192, symbols, relocations)
+}
+
+fn qa_elf_object(unit: LinkUnit) -> LinkUnit {
+    bytes = elf_object(unit)
+    if link_read32(bytes, 0) != 1179403647 or link_read16(bytes, 16) != 1 or link_read16(bytes, 18) != 62 or link_read64(bytes, 32) != 0 {
+        fail("EncoderFailed  Expected a relocatable ELF64 x86-64 object")
+    }
+    decoded = elf_read(bytes)
+    if decoded.code != unit.code or decoded.rodata != unit.rodata or decoded.data != unit.data or decoded.bss != unit.bss {
+        fail("EncoderFailed  ELF data changed on round trip")
+    }
+    if len(decoded.fixups) != 4 or decoded.fixups[0].addend != -4 or decoded.fixups[1].name != "write" or decoded.fixups[2].kind != "got32" or decoded.fixups[3].kind != "abs64" {
+        fail("EncoderFailed  ELF relocation records changed on round trip")
+    }
+    index = link_index(decoded.symbols)
+    queue = decoded.symbols[link_lookup(index, decoded.fixups[3].name)]
+    if queue.public or queue.section != 4 or queue.offset != 16 or decoded.fixups[3].addend != 8 {
+        fail("EncoderFailed  Expected a private BSS reference with an explicit addend")
+    }
+    return decoded
+}
+
+fn qa_elf_entry(bytes: List<Int>) -> Int {
+    entry = link_read64(bytes, 24)
+    var at = link_read64(bytes, 32)
+    stop = at + link_read16(bytes, 56) * link_read16(bytes, 54)
+    var end = 0
+    var stack = false
+    var relro = false
+    var executable = false
+    var writable = false
+    while at < stop {
+        kind = link_read32(bytes, at)
+        flags = link_read32(bytes, at + 4)
+        offset = link_read64(bytes, at + 8)
+        address = link_read64(bytes, at + 16)
+        size = link_read64(bytes, at + 32)
+        memory = link_read64(bytes, at + 40)
+        if kind == 1 {
+            if flags == 7 or offset % 4096 != address % 4096 or size > memory or address < end or offset + size > len(bytes) {
+                fail("EncoderFailed  Expected disjoint ELF segments with valid page permissions and extents")
+            }
+            set end = link_align(address + memory, 4096)
+            if flags == 5 {
+                set executable = address == entry
+            }
+            if flags == 6 and memory - size >= 8192 {
+                set writable = true
+            }
+        } else if kind == 1685382481 {
+            set stack = flags == 6
+        } else if kind == 1685382482 {
+            set relro = (address + memory) % 4096 == 0
+        }
+        set at = at + 56
+    }
+    if not executable or not writable or not stack or not relro {
+        fail("EncoderFailed  Missing ELF entry, zero-fill storage, non-executable stack or RELRO")
+    }
+    return entry
+}
+
+fn gs_elf_tests() -> Text {
+    if att_instruction("divw", "%si").bytes != [102, 247, 246] or att_instruction("divw", "%r8w").bytes != [102, 65, 247, 240] {
+        fail("EncoderFailed  Lost operand width in the x64 timer calibration")
+    }
+    if att_instruction("negb", "%al").bytes != [246, 216] or att_instruction("incb", "%sil").bytes != [64, 254, 198] {
+        fail("EncoderFailed  Incorrect byte-sized x64 operation")
+    }
+    unit = qa_elf_unit()
+    decoded = qa_elf_object(unit)
+    bytes = elf_executable(decoded)
+    if bytes != elf_executable(unit) or link_read16(bytes, 16) != 3 {
+        fail("EncoderFailed  Linking the object and the original must produce identical ELF PIE files")
+    }
+    entry = qa_elf_entry(bytes)
+    table = link_read64(bytes, 40)
+    rela = link_read64(bytes, table + 5 * 64 + 24)
+    rodata = link_read64(bytes, table + 6 * 64 + 16)
+    code = link_read64(bytes, table + 7 * 64 + 24)
+    stubs = link_read64(bytes, table + 8 * 64 + 16)
+    got = link_read64(bytes, table + 10 * 64 + 16)
+    bss = link_read64(bytes, table + 12 * 64 + 16)
+    if entry + 12 + link_read32(bytes, code + 8) - 4294967296 != rodata or entry + 22 + link_read32(bytes, code + 18) != stubs or entry + 30 + link_read32(bytes, code + 26) != got + 8 {
+        fail("EncoderFailed  Incorrect RIP-relative ELF literal, call or GOT displacement")
+    }
+    if link_read64(bytes, rela) != got or link_read32(bytes, rela + 8) != 6 or link_read64(bytes, rela + 24) != got + 8 or link_read64(bytes, rela + 56) != 8 or link_read64(bytes, rela + 64) != bss + 24 {
+        fail("EncoderFailed  Incorrect ELF symbol or relative pointer relocation")
+    }
+    return "PASS     ELF64 objects, sections, calls, imports and position-independent linking"
+}

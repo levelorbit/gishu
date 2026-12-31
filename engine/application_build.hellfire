@@ -103,7 +103,7 @@ fn app_variant(folder: Text, entry: Definition, assembly: Text, name: Text, inde
     return true
 }
 
-fn app_candidate(folder: Text, entry: Definition, target: Text, source: Text, path: Text, label: Text, index: Int) -> Bool {
+fn app_candidate_program(entry: Definition, target: Text, source: Text, path: Text) -> Program {
     checking = gs_filename(path, source)
     parsed = syn_scan(source, true)
     alternate = app_parts(parsed)
@@ -115,6 +115,12 @@ fn app_candidate(folder: Text, entry: Definition, target: Text, source: Text, pa
     if not app_compatible(entry, replacement) {
         fail("IncompatibleCandidate  Expected the same parameter and result types for " + entry.name + " in " + path + ".")
     }
+    return other
+}
+
+fn app_candidate(folder: Text, entry: Definition, target: Text, source: Text, path: Text, label: Text, index: Int) -> Bool {
+    other = app_candidate_program(entry, target, source, path)
+    replacement = app_entry(other, target)
     code = compile_native(other, replacement.name)
     saved = app_save(folder + "/" + text(index) + ".hellfire", source)
     return app_variant(folder, replacement, code, label, index, gs_id(source))
@@ -194,64 +200,36 @@ fn app_prepare(raw: List<Text>) -> Int {
     if args.action == "compare" or args.action == "explain" {
         return app_prepare_compare(folder, app.program, entry, args)
     }
-    var generated = [baseline]
-    var sources: List<Text> = []
+    variations = app_variations(app.program, entry, baseline, true, limits.timeout != 0)
     var seeds = ""
-    var variants = ["register", "inline", "reuse"]
-    passes = app_passes()
-    var k = 0
-    while k < len(passes) {
-        set variants = append(variants, passes[k])
-        set k = k + 1
-    }
+    var count = 1
     var i = 0
-    while i < len(variants) {
-        name = variants[i]
-        var implementation = ""
-        var rewritten = ""
-        if app_source_variant(name) {
-            set rewritten = app_rewrite(app.program, name)
-            if rewritten != "" {
-                set implementation = compile_native(analyze(scan(rewritten)), entry.name)
+    while i < len(variations) {
+        variation = variations[i]
+        var identity = origin
+        if variation.source != "" {
+            var path = text(variation.slot)
+            if not variation.unique {
+                set path = variation.name
             }
-        } else if name == "reuse" {
-            set implementation = app_record_reuse(app.program, entry.name, baseline)
-        } else {
-            set implementation = reg_assembly(app.program, entry.name, name)
+            set identity = gs_id(variation.source)
+            saved_source = app_save(folder + "/" + path + ".hellfire", variation.source)
+            set seeds = seeds + "\n" + text(variation.slot) + " " + variation.name + " " + path
         }
-        if implementation != "" {
-            var slot = 0
-            while slot < len(generated) and generated[slot] != implementation {
-                set slot = slot + 1
-            }
-            var identity = origin
-            if rewritten != "" {
-                set identity = gs_id(rewritten)
-                if slot == len(generated) or limits.timeout != 0 and not gs_has(sources, identity) {
-                    var path = text(slot)
-                    if slot < len(generated) {
-                        set path = name
-                    }
-                    saved_source = app_save(folder + "/" + path + ".hellfire", rewritten)
-                    set sources = append(sources, identity)
-                    set seeds = seeds + "\n" + text(slot) + " " + name + " " + path
-                }
-            }
-            if slot == len(generated) {
-                emitted = app_variant(folder, entry, implementation, name, slot, identity)
-                set generated = append(generated, implementation)
-            }
+        if variation.unique {
+            emitted = app_variant(folder, entry, variation.code, variation.name, count, identity)
+            set count = count + 1
         }
         set i = i + 1
     }
-    var count = len(generated)
+    automatic = count
     if limits.timeout != 0 and text_find(baseline, " _gi_put\n") >= 0 {
         smaller = app_variant(folder, entry, "", "chunks64", count, origin)
         larger = app_variant(folder, entry, "", "chunks512", count + 1, origin)
         set count = count + 2
     }
     if seeds != "" and limits.timeout != 0 {
-        refine = app_save(folder + "/refine", text(len(generated)) + "\n" + text(count) + seeds)
+        refine = app_save(folder + "/refine", text(automatic) + "\n" + text(count) + seeds)
     }
     candidates = gs_many(args, "candidate")
     set i = 0

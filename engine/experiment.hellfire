@@ -301,5 +301,5 @@ fn exp_run(unit: Unit, args: GsArgs, d: Decl) -> GsOutput {
     actual = tu_measure_limited(unit, workload, gs_inputs(args), limit, gs_limits(args))
     params = unit.decls[gs_lookup(unit, actual.name)].params
     trial = Experiment("simulation", gs_id(unit.file.source), actual.name, gs_ints(actual.inputs), actual.total, actual.checked, actual.complete, actual.failure, actual.candidates, actual.stopped_by, [], params, limit, [], [], [], AppRounds(1, [], [], []))
-    return exp_output(unit, args, d, trial, "")
+    return exp_output(unit, args, d, trial, [])
 }

@@ -1,0 +1,313 @@
+record TrialRuntime {
+    target: Text,
+    application: LinkUnit,
+    timed: LinkUnit,
+    counted: LinkUnit
+}
+
+fn trial_runtime(bundle: Bundle, target: Text, variant: Text, timed: Bool) -> TrialRuntime {
+    empty = LinkUnit([], [], [], 0, [], [])
+    var clock = empty
+    if target != "macos-arm64" {
+        runtime = standalone_x64_runtime(bundle, target, ["x64", "xhost", "xmeasure"])
+        if timed {
+            set clock = runtime
+        }
+        return TrialRuntime(target, runtime, clock, runtime)
+    }
+    if timed {
+        set clock = standalone_arm_runtime(bundle, false, variant, "timed")
+    }
+    return TrialRuntime(target, standalone_arm_runtime(bundle, false, variant, ""), clock, standalone_arm_runtime(bundle, false, variant, "counted"))
+}
+
+fn trial_executable(bytes: List<Int>) -> Text {
+    path = os_temp()
+    if not os_publish(path, bytes, true) {
+        fail("FileError  Cannot save a temporary measurement program.")
+    }
+    return path
+}
+
+fn trial_cleanup(work: AppWorkspace) -> Bool {
+    var paths = [work.out, work.err]
+    var i = 0
+    while i < len(work.products) {
+        product = work.products[i]
+        set paths = append(paths, product.application)
+        set paths = append(paths, product.timed)
+        set paths = append(paths, product.counted)
+        set paths = append(paths, product.batch)
+        set i = i + 1
+    }
+    var first = ""
+    set i = 0
+    while i < len(paths) {
+        if paths[i] != "" and not os_remove(paths[i]) and first == "" {
+            set first = paths[i]
+        }
+        set i = i + 1
+    }
+    if first != "" {
+        fail("FileError  Cannot remove private trial files at " + first + ".")
+    }
+    return true
+}
+
+fn trial_arm_alias(app: LinkUnit, entry: Text) -> LinkUnit {
+    index = link_lookup(link_index(app.symbols), "_g_" + entry)
+    if index < 0 or app.symbols[index].section != 1 {
+        fail("MissingEntry  Cannot time the function " + entry + ".")
+    }
+    alias = LinkSymbol("_gi_clock_trial", 1, app.symbols[index].offset, true)
+    return LinkUnit(app.code, app.rodata, app.data, app.bss, append(app.symbols, alias), app.fixups)
+}
+
+fn trial_arm_image(app: LinkUnit, runtime: LinkUnit) -> LinkUnit {
+    return link_merge([app, macho_prune(runtime, app)])
+}
+
+fn trial_arm_product(runtime: TrialRuntime, source: Text, entry: Definition, name: Text, assembly: Text, batch: Text) -> AppProduct {
+    app = arm_unit(assembly)
+    linked = trial_arm_image(app, runtime.application)
+    bytes = macho_executable(linked)
+    size = standalone_map(app, linked, bytes, "macos-arm64")
+    path = trial_executable(bytes)
+    var caller = "_main"
+    var checker = ""
+    if batch != "" {
+        set caller = "_g_main"
+        set checker = trial_executable(macho_executable(trial_arm_image(arm_unit(batch), runtime.application)))
+    }
+    var timed = ""
+    if len(runtime.timed.code) != 0 {
+        clock = arm_unit(app_instrument(assembly, entry, false, caller))
+        timer = trial_arm_alias(clock, entry.name)
+        set timed = trial_executable(macho_executable(trial_arm_image(timer, runtime.timed)))
+    }
+    counter = arm_unit(app_instrument(assembly, entry, true, caller))
+    counted = trial_executable(macho_executable(trial_arm_image(counter, runtime.counted)))
+    return AppProduct(name, entry.name, source, gs_id(source), bundle_digest(bytes), len(bytes), AppImage(size.code, size.constants), path, timed, counted, checker)
+}
+
+fn trial_x64_image(app: LinkUnit, runtime: LinkUnit) -> LinkUnit {
+    return link_merge([app, link_x64_runtime(runtime, app)])
+}
+
+fn trial_x64_product(runtime: TrialRuntime, program: Program, source: Text, entry: Definition, name: Text, specialized: Bool) -> AppProduct {
+    target = runtime.target
+    windows = target == "windows-x64"
+    var start = entry.name
+    var checker = ""
+    if specialized {
+        set start = "main"
+        batch = x64_unit(program, "batch", false, windows)
+        set checker = trial_executable(standalone_link(trial_x64_image(batch, runtime.application), target))
+    }
+    app = x64_unit(program, start, false, windows)
+    linked = trial_x64_image(app, runtime.application)
+    bytes = standalone_link(linked, target)
+    size = standalone_map(app, linked, bytes, target)
+    path = trial_executable(bytes)
+    var timed = ""
+    if len(runtime.timed.code) != 0 {
+        clock = x64_program(program, start, false, windows, entry.name, "timed")
+        set timed = trial_executable(standalone_link(trial_x64_image(clock, runtime.timed), target))
+    }
+    counter = x64_program(program, start, false, windows, entry.name, "counted")
+    counted = trial_executable(standalone_link(trial_x64_image(counter, runtime.counted), target))
+    return AppProduct(name, entry.name, source, gs_id(source), bundle_digest(bytes), len(bytes), AppImage(size.code, size.constants), path, timed, counted, checker)
+}
+
+fn trial_variant(runtime: TrialRuntime, source: Text, entry: Definition, name: Text, code: Text) -> AppProduct {
+    if runtime.target == "macos-arm64" {
+        return trial_arm_product(runtime, source, entry, name, code, "")
+    }
+    return trial_x64_product(runtime, analyze(scan(source)), source, entry, name, false)
+}
+
+fn trial_code(runtime: TrialRuntime, program: Program, entry: Text, source: Text) -> Text {
+    if runtime.target == "macos-arm64" {
+        return compile_native(program, entry)
+    }
+    return source
+}
+
+fn trial_product(runtime: TrialRuntime, program: Program, source: Text, entry: Definition, name: Text, code: Text) -> AppProduct {
+    if runtime.target == "macos-arm64" {
+        return trial_arm_product(runtime, source, entry, name, code, "")
+    }
+    return trial_x64_product(runtime, program, source, entry, name, false)
+}
+
+fn trial_candidate(runtime: TrialRuntime, entry: Definition, target: Text, source: Text, path: Text, label: Text) -> AppProduct {
+    other = app_candidate_program(entry, target, source, path)
+    replacement = app_entry(other, target)
+    return trial_product(runtime, other, source, replacement, label, trial_code(runtime, other, target, source))
+}
+
+fn trial_variants(runtime: TrialRuntime, bundle: Bundle, request: GsArgs, program: Program, entry: Definition, stock: AppProduct, assembly: Text, refine: Bool) -> List<AppProduct> {
+    arm = runtime.target == "macos-arm64"
+    changes = app_variations(program, entry, assembly, arm, refine)
+    var products = [stock]
+    var binaries = [stock.digest]
+    var emitted = [gs_id(assembly)]
+    var seeds: List<AppSeed> = []
+    var alternatives: List<AppSeed> = []
+    var i = 0
+    while i < len(changes) {
+        item = changes[i]
+        if item.unique {
+            var source = item.source
+            if source == "" {
+                set source = stock.source
+            }
+            product = trial_variant(runtime, source, entry, item.name, item.code)
+            set products = append(products, product)
+            set emitted = append(emitted, gs_id(item.code))
+            set binaries = append(binaries, product.digest)
+        }
+        if refine and item.source != "" {
+            result = products[item.slot]
+            seed = AppSeed(item.source, item.name, result.size, result.image.code + result.image.constants)
+            if item.unique and exp_duplicate(binaries, item.slot) < 0 {
+                set seeds = app_seed(seeds, seed)
+            } else {
+                set alternatives = app_seed(alternatives, seed)
+            }
+        }
+        set i = i + 1
+    }
+    if arm and refine and text_find(assembly, " _gi_put\n") >= 0 {
+        chunks = ["chunks64", "chunks512"]
+        set i = 0
+        while i < len(chunks) {
+            layout = trial_runtime(bundle, "macos-arm64", chunks[i], true)
+            set products = append(products, trial_arm_product(layout, stock.source, entry, chunks[i], assembly, ""))
+            set i = i + 1
+        }
+    }
+    paths = gs_many(request, "candidate")
+    set i = 0
+    while i < len(paths) {
+        candidate = trial_source(request, paths[i], bundle)
+        other = app_candidate_program(entry, entry.name, candidate, paths[i])
+        code = trial_code(runtime, other, entry.name, candidate)
+        product = trial_product(runtime, other, candidate, app_entry(other, entry.name), "alternative " + text(i + 1), code)
+        set products = append(products, product)
+        set emitted = append(emitted, gs_id(code))
+        set i = i + 1
+    }
+    more = app_refinements(seeds, alternatives, emitted, entry.name, arm)
+    set i = 0
+    while i < len(more) {
+        item = more[i]
+        set products = append(products, trial_variant(runtime, item.source, entry, item.name, item.code))
+        set i = i + 1
+    }
+    return products
+}
+
+fn trial_against(args: GsArgs) -> GsArgs {
+    if len(args.extra) != 0 or gs_flag(args, "without") or args.file == "" {
+        fail("Arguments  Choose one source and a baseline file with --against.")
+    }
+    baseline = gs_opt(args, "against")
+    if baseline == "-" and args.file == "-" {
+        fail("Arguments  Supply standard input only once.")
+    }
+    var flags: List<Text> = []
+    var values: List<Text> = []
+    var i = 0
+    while i < len(args.flags) {
+        if args.flags[i] != "against" {
+            set flags = append(flags, args.flags[i])
+            set values = append(values, args.values[i])
+        }
+        set i = i + 1
+    }
+    return GsArgs("compare", baseline, [args.file], flags, values, args.json, args.bytecode)
+}
+
+fn trial_source(request: GsArgs, path: Text, bundle: Bundle) -> Text {
+    return standalone_source(GsArgs(request.action, path, [], request.flags, request.values, request.json, request.bytecode), bundle)
+}
+
+fn standalone_experiment(request: GsArgs, source: Text, file: File, parts: AppParts, bundle: Bundle) -> Int {
+    args = gs_validate_args(standalone_args(request, request.action, request.file))
+    if standalone_profile(request) == "bare" or gs_opt(request, "profile") == "simulate" {
+        fail("UnsupportedProfile  Use the native profile to measure a function.")
+    }
+    options = app_native_options(args)
+    app = app_check(file, parts)
+    entry = app_target(app, args)
+    if gs_flag(args, "challenge") {
+        if gs_flag(args, "arg") or gs_flag(args, "inputs") or gs_flag(args, "workloads") {
+            fail("Arguments  Choose --challenge or supply concrete inputs and ranges.")
+        }
+        if gs_number(args, "cases", 100) <= 0 {
+            fail("InvalidLimit  Use --cases with a positive number.")
+        }
+    }
+    limits = gs_limits(args)
+    timed = args.action == "optimize" or gs_flag(args, "max-slowdown-percent")
+    runtime = trial_runtime(bundle, os_target(), "", timed)
+    assembly = trial_code(runtime, app.program, entry.name, source)
+    stock = trial_product(runtime, app.program, source, entry, "native", assembly)
+    var products = [stock]
+    var mutation = ""
+    var forwarded = ""
+    if args.action == "compare" or args.action == "explain" {
+        var candidate = source
+        var path = args.file
+        if args.action == "explain" {
+            change = impact_change(app.program, entry, gs_opt(args, "why"))
+            set candidate = change.source
+            set mutation = change.mutation
+        } else if gs_flag(args, "without") {
+            helper = app_entry(app.program, gs_opt(args, "without"))
+            set forwarded = app_forwarded(helper)
+            set candidate = app_replace_body(app.program, entry, helper, forwarded)
+        } else if len(args.extra) > 0 {
+            set path = args.extra[0]
+            set candidate = trial_source(request, path, bundle)
+        }
+        target = gs_option(args, "candidate-entry", entry.name)
+        set products = append(products, trial_candidate(runtime, entry, target, candidate, path, "candidate"))
+    } else {
+        set products = trial_variants(runtime, bundle, request, app.program, entry, stock, assembly, limits.timeout != 0)
+    }
+    ctx = gs_filename(args.file, source)
+    work = AppWorkspace(products, os_temp(), os_temp(), forwarded, mutation)
+    result = app_observations(work, "", app, entry, source, args)
+    cleaned = trial_cleanup(work)
+    return result
+}
+
+fn trial_specialized(runtime: TrialRuntime, source: Text) -> AppProduct {
+    program = analyze(scan(source))
+    runner = app_entry(program, "sp_run")
+    if runtime.target != "macos-arm64" {
+        return trial_x64_product(runtime, program, source, runner, "specialized", true)
+    }
+    bodies = native_bodies(program, [], true, false)
+    return trial_arm_product(runtime, source, runner, "specialized", native_assemble(program, "main", bodies), native_assemble(program, "batch", bodies))
+}
+
+fn standalone_specialize(request: GsArgs, source: Text, bundle: Bundle) -> Int {
+    args = gs_validate_args(standalone_args(request, request.action, request.file))
+    if standalone_profile(request) != "" {
+        fail("UnsupportedProfile  Use the simulate profile for a model.")
+    }
+    if gs_flag(args, "workloads") or gs_flag(args, "rounds") {
+        fail("Arguments  --rounds and --workloads apply only to native function experiments.")
+    }
+    unit = syn_compile(source)
+    generated = sp_source(ev_engine(unit, args.bytecode), args)
+    runtime = trial_runtime(bundle, os_target(), "", true)
+    product = trial_specialized(runtime, generated)
+    work = AppWorkspace([product], os_temp(), os_temp(), "", "")
+    result = sp_collect(work, unit, args)
+    cleaned = trial_cleanup(work)
+    return result
+}

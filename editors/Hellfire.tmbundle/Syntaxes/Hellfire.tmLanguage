@@ -55,6 +55,17 @@
             <key>match</key><string>\bhost(?=\s+fn\b)</string>
         </dict>
         <dict>
+            <key>match</key><string>(-&gt;)\s*([A-Za-z_][A-Za-z0-9_&lt;&gt;]*)\s+(?:(pure)\b|(?:(uses|fails)\s*\([^)]*\)(?:\s*(fails)\s*\([^)]*\))?))</string>
+            <key>captures</key>
+            <dict>
+                <key>1</key><dict><key>name</key><string>keyword.operator.hellfire</string></dict>
+                <key>2</key><dict><key>name</key><string>storage.type.hellfire</string></dict>
+                <key>3</key><dict><key>name</key><string>storage.modifier.hellfire</string></dict>
+                <key>4</key><dict><key>name</key><string>storage.modifier.hellfire</string></dict>
+                <key>5</key><dict><key>name</key><string>storage.modifier.hellfire</string></dict>
+            </dict>
+        </dict>
+        <dict>
             <key>match</key><string>\b(fn|step|scenario)\s+([A-Za-z_][A-Za-z0-9_]*)</string>
             <key>captures</key>
             <dict>

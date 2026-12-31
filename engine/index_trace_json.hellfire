@@ -26,18 +26,19 @@ fn tr_json_signature(d: Decl) -> Text {
     return out
 }
 
-fn tr_json_document(unit: Unit) -> Text {
-    return "{\"status\":\"PASS\",\"compiler_version\":" + j_quote(gs_version()) + ",\"program_id\":" + j_quote(gs_id(unit.file.source)) + ",\"outline\":" + tr_json_outline(unit) + "}"
+fn tr_json_document(unit: Unit, rows: List<Text>, status: Text) -> Text {
+    return "{\"status\":" + j_quote(status) + ",\"compiler_version\":" + j_quote(gs_version()) + ",\"program_id\":" + j_quote(gs_id(unit.file.source)) + ",\"outline\":" + tr_json_outline(unit, rows) + "}"
 }
 
-fn tr_json_outline(unit: Unit) -> Text {
+fn tr_json_outline(unit: Unit, rows: List<Text>) -> Text {
     var items: List<Text> = []
     var i = 0
     while i < len(unit.decls) {
         d = unit.decls[i]
         name = gs_span_json(unit.file, d.position, d.position + 1)
         extent = gs_span_json(unit.file, d.start, d.after)
-        set items = append(items, "{\"title\":" + j_quote(d.name) + ",\"kind\":" + j_quote(check_label(d.tag)) + ",\"level\":1,\"span\":" + name + ",\"extent\":" + extent + tr_json_signature(d) + "}")
+        detail = rows[i]
+        set items = append(items, "{\"title\":" + j_quote(d.name) + ",\"kind\":" + j_quote(check_label(d.tag)) + ",\"level\":1,\"span\":" + name + ",\"extent\":" + extent + tr_json_signature(d) + detail + "}")
         set i = i + 1
     }
     return j_join(items)
@@ -147,6 +148,10 @@ fn tr_json_timeline(unit: Unit, points: List<TrPoint>) -> Text {
 }
 
 fn tr_json(unit: Unit, view: TrView, points: List<TrPoint>, fork: Int) -> Text {
+    return tr_json_rows(unit, view, points, fork, effect_model_rows(unit, true))
+}
+
+fn tr_json_rows(unit: Unit, view: TrView, points: List<TrPoint>, fork: Int, rows: List<Text>) -> Text {
     sym = view.symbol
     d = unit.decls[sym.owner]
     var kind = "null"
@@ -167,7 +172,7 @@ fn tr_json(unit: Unit, view: TrView, points: List<TrPoint>, fork: Int) -> Text {
     set out = out + ",\"dependents\":" + tr_json_refs(unit, view.dependents)
     set out = out + ",\"writers\":" + tr_json_refs(unit, view.writers)
     set out = out + ",\"targets\":" + tr_json_refs(unit, view.targets)
-    set out = out + ",\"outline\":" + tr_json_outline(unit)
+    set out = out + ",\"outline\":" + tr_json_outline(unit, rows)
     var fork_tick = "null"
     if fork >= 0 {
         set fork_tick = text(fork)

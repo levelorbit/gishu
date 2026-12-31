@@ -1,0 +1,70 @@
+fn standalone_observe(args: GsArgs, source: Text, name: Text, trace: Text) -> Int {
+    if gs_opt(args, "profile") == "simulate" or gs_flag(args, "backend") or gs_flag(args, "max-steps") {
+        fail("UnsupportedProfile  Native functions use compiled code and have no model steps.")
+    }
+    file = syn_scan(source, true)
+    parts = app_parts(file)
+    if parts.model {
+        fail("UnsupportedProfile  Use the simulate profile for a model.")
+    }
+    program = standalone_application(args, file, parts, name)
+    entry = app_entry(program, name)
+    app = standalone_codegen(args, program, name, os_target())
+    image = standalone_merge(app, bundle_open(os_bundle()), os_target(), false, [])
+    bytes = standalone_link(image, os_target())
+    files = AppTrial(os_temp(), os_temp(), os_temp())
+    if not os_publish(files.program, bytes, true) {
+        fail("FileError  Cannot write the temporary executable.")
+    }
+    var result = GsOutput(0, "")
+    if trace == "" {
+        set result = app_probe(files, source, program, entry, args)
+    } else {
+        set result = app_replay(files, program, entry, trace, args)
+    }
+    if not os_remove(files.program) or not os_remove(files.out) or not os_remove(files.err) {
+        fail("FileError  Cannot remove private trial files.")
+    }
+    return gs_deliver(result, args.json)
+}
+
+fn standalone_replay(args: GsArgs) -> Int {
+    parsed = gs_validate_args(standalone_args(args, "replay", args.file))
+    profile = standalone_profile(args)
+    trace = j_parse(os_read(args.file))
+    if j_get(trace, "kind") != "\"native_call\"" {
+        if profile != "" {
+            fail("UnsupportedProfile  Use the simulate profile for a model trace.")
+        }
+        if not gs_flag(args, "std") {
+            return gs_deliver(gs_open_trace(parsed, trace), args.json)
+        }
+    }
+    if j_char(j_get(trace, "source"), 0) != 34 or j_char(j_get(trace, "program_id"), 0) != 34 {
+        fail("InvalidTrace  Missing embedded source or program identity.")
+    }
+    var source = j_str(j_get(trace, "source"))
+    if gs_flag(args, "source") {
+        var bundle = Bundle([], [])
+        if gs_flag(args, "std") {
+            set bundle = bundle_open(os_bundle())
+        }
+        set source = standalone_source(GsArgs("replay", gs_opt(args, "source"), [], args.flags, args.values, args.json, args.bytecode), bundle)
+    } else if gs_flag(args, "with") or gs_flag(args, "std") {
+        fail("Arguments  Use --std or --with together with --source.")
+    } else {
+        ctx = gs_filename(args.file + " [embedded]", source)
+    }
+    identity = gs_check_identity(source, trace)
+    if j_get(trace, "kind") != "\"native_call\"" {
+        return gs_deliver(gs_model_trace(ev_engine(syn_compile(source), args.bytecode), parsed, trace), args.json)
+    }
+    fields = app_trace_fields(trace)
+    if gs_flag(args, "at") or gs_flag(args, "fork-at") or gs_flag(args, "inspect") or gs_flag(args, "call") {
+        fail("UnsupportedHistory  A native call has no step history.")
+    }
+    if profile == "bare" {
+        fail("UnsupportedProfile  Native replay requires a hosted program.")
+    }
+    return standalone_observe(args, source, j_str(j_get(trace, "function")), trace)
+}

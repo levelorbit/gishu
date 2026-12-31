@@ -10,7 +10,7 @@ record ArmBranch {
     symbol: Int
 }
 
-fn arm_symbols(code: ArmCode) -> ArmSymbols {
+fn arm_visibility(code: ArmCode) -> List<Int> {
     var visible = check_fill(len(code.labels), 0)
     var i = 0
     while i < len(code.exports) {
@@ -26,6 +26,12 @@ fn arm_symbols(code: ArmCode) -> ArmSymbols {
         set visible = put(visible, slot, 1)
         set i = i + 1
     }
+    return visible
+}
+
+fn arm_symbols(code: ArmCode) -> ArmSymbols {
+    visible = arm_visibility(code)
+    var i = 0
     var slots = check_fill(len(code.labels), -1)
     var entries: List<Int> = []
     var strings = [0]

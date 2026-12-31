@@ -1,0 +1,159 @@
+record MachImports {
+    names: List<Text>,
+    ordinals: List<Int>,
+    slots: List<Int>,
+    stubs: Int,
+    icu: Bool
+}
+
+fn mach_imports(unit: LinkUnit, index: LinkIndex) -> MachImports {
+    system = [
+        "_CC_SHA256", "__NSGetEnviron", "__NSGetExecutablePath", "___error", "__exit",
+        "_atexit", "_calloc", "_clock_gettime_nsec_np", "_close", "_copyfile", "_dup2", "_execv",
+        "_exit", "_fchmod", "_fclose", "_ferror", "_fopen", "_fork", "_free", "_fstat", "_fsync",
+        "_getenv", "_getline", "_getpid", "_getrusage", "_kill", "_link", "_lseek", "_lstat",
+        "_malloc", "_memchr", "_memcmp", "_memcpy", "_memmem", "_mkdir", "_mkdtemp",
+        "_mkstemp", "_mmap", "_munmap", "_open", "_posix_spawn", "_posix_spawn_file_actions_addopen",
+        "_posix_spawn_file_actions_destroy", "_posix_spawn_file_actions_init", "_proc_pid_rusage",
+        "_read", "_realloc", "_realpath$DARWIN_EXTSN", "_rename", "_rmdir", "_signal",
+        "_stat", "_strcmp", "_strlen", "_strndup", "_sysctlbyname", "_unlink",
+        "_usleep", "_wait4", "_waitpid", "_write"
+    ]
+    unicode = [
+        "_u_strFromUTF8", "_u_strToUTF8", "_ucasemap_close", "_ucasemap_open",
+        "_ucasemap_utf8FoldCase", "_ucasemap_utf8ToLower", "_ucasemap_utf8ToUpper",
+        "_unorm2_getNFCInstance", "_unorm2_getNFDInstance", "_unorm2_getNFKCInstance",
+        "_unorm2_getNFKDInstance", "_unorm2_normalize"
+    ]
+    system_data = ["___stdinp"]
+    groups = [system, unicode, system_data]
+    libraries = [1, 2, 1]
+    var names: List<Text> = []
+    var ordinals: List<Int> = []
+    var slots = check_fill(len(unit.symbols), -1)
+    var stubs = 0
+    var g = 0
+    while g < len(groups) {
+        var i = 0
+        while i < len(groups[g]) {
+            name = groups[g][i]
+            id = link_lookup(index, name)
+            if id >= 0 and unit.symbols[id].section == 0 {
+                set slots = put(slots, id, len(names))
+                set names = append(names, name)
+                set ordinals = append(ordinals, libraries[g])
+                if g < 2 {
+                    set stubs = stubs + 1
+                }
+            }
+            set i = i + 1
+        }
+        set g = g + 1
+    }
+    var i = 0
+    while i < len(slots) {
+        if unit.symbols[i].section == 0 and slots[i] < 0 {
+            fail("UndefinedSymbol  Cannot resolve '" + unit.symbols[i].name + "' on macos-arm64.")
+        }
+        set i = i + 1
+    }
+    return MachImports(names, ordinals, slots, stubs, has_id(ordinals, 2))
+}
+
+fn mach_adrp(reg: Int, address: Int, target: Int) -> Int {
+    pages = target / 4096 - address / 4096
+    if pages < -1048576 or pages >= 1048576 {
+        fail("RelocationOverflow  ADRP exceeds the signed 21-bit page range.")
+    }
+    imm = (pages + 2097152) % 2097152
+    return arm_hex("90000000") + (imm % 4) * 536870912 + (imm / 4) * 32 + reg
+}
+
+fn mach_page_offset(instruction: Int, target: Int, got: Bool) -> Int {
+    opcode = instruction / 1024 * 1024
+    var scale = 1
+    if opcode == arm_hex("F9400000") or opcode == arm_hex("F9000000") {
+        set scale = 8
+    } else if opcode == arm_hex("B9400000") or opcode == arm_hex("B9000000") {
+        set scale = 4
+    } else if opcode != arm_hex("91000000") {
+        fail("InvalidRelocation  Expected ADD, LDR or STR with a zero page offset.")
+    }
+    if got and opcode != arm_hex("F9400000") {
+        fail("InvalidRelocation  Expected 64-bit LDR for a symbol pointer.")
+    }
+    if target % scale != 0 {
+        fail("InvalidRelocation  The page offset is not aligned for this instruction.")
+    }
+    return instruction + target % 4096 / scale * 1024
+}
+
+fn mach_patch(unit: LinkUnit, index: LinkIndex, imports: MachImports, layout: MachLayout, fix: LinkFix) -> Int {
+    if fix.section != 1 or fix.offset < 0 or fix.offset % 4 != 0 or fix.offset > len(unit.code) - 4 {
+        fail("InvalidRelocation  Expected an aligned ARM64 instruction in __text.")
+    }
+    id = link_lookup(index, fix.name)
+    if id < 0 {
+        fail("UndefinedSymbol  No symbol named '" + fix.name + "'.")
+    }
+    symbol = unit.symbols[id]
+    got = fix.kind == "gotpage21" or fix.kind == "gotpageoff12"
+    var target = 0
+    if symbol.section == 0 {
+        slot = imports.slots[id]
+        if fix.addend != 0 {
+            fail("InvalidRelocation  Unsupported addend for imported symbol '" + fix.name + "'.")
+        }
+        if got {
+            set target = layout.got + slot * 8
+        } else if fix.kind == "call26" and slot < imports.stubs {
+            set target = layout.stubs + slot * 12
+        } else {
+            fail("InvalidRelocation  Bad reference to imported symbol '" + fix.name + "'.")
+        }
+    } else {
+        if got or symbol.section < 1 or symbol.section > 4 or fix.kind == "call26" and symbol.section != 1 {
+            fail("InvalidRelocation  Bad section for '" + fix.name + "'.")
+        }
+        relative = symbol.offset + fix.addend
+        if relative < 0 or relative > layout.sizes[symbol.section] or fix.kind == "call26" and relative == len(unit.code) {
+            fail("InvalidRelocation  Target outside section for '" + fix.name + "'.")
+        }
+        set target = layout.bases[symbol.section] + relative
+    }
+    address = layout.bases[1] + fix.offset
+    instruction = link_read32(unit.code, fix.offset)
+    if fix.kind == "call26" {
+        if instruction != arm_hex("14000000") and instruction != arm_hex("94000000") {
+            fail("InvalidRelocation  Expected B or BL with a zero displacement.")
+        }
+        delta = target - address
+        if delta < -134217728 or delta >= 134217728 or delta % 4 != 0 {
+            fail("RelocationOverflow  Branch to '" + fix.name + "' is unaligned or beyond 128 MiB.")
+        }
+        return instruction + (delta / 4 + 67108864) % 67108864
+    }
+    if fix.kind == "page21" or fix.kind == "gotpage21" {
+        if instruction / 32 * 32 != arm_hex("90000000") {
+            fail("InvalidRelocation  Expected ADRP with a zero displacement.")
+        }
+        return mach_adrp(instruction % 32, address, target)
+    }
+    if fix.kind == "pageoff12" or fix.kind == "gotpageoff12" {
+        return mach_page_offset(instruction, target, got)
+    }
+    fail("InvalidRelocation  Unsupported ARM64 relocation '" + fix.kind + "'.")
+}
+
+fn mach_stubs(imports: MachImports, layout: MachLayout) -> List<Int> {
+    var words: List<Int> = []
+    var i = 0
+    while i < imports.stubs {
+        pointer = layout.got + i * 8
+        set words = append(words, mach_adrp(16, layout.stubs + i * 12, pointer))
+        set words = append(words, mach_page_offset(arm_hex("F9400210"), pointer, true))
+        set words = append(words, arm_hex("D61F0200"))
+        set i = i + 1
+    }
+    return arm_object_bytes([words], [])
+}

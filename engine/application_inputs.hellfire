@@ -161,7 +161,9 @@ fn app_schedule(folder: Text, entry: Definition, args: GsArgs, preparing: Bool) 
     }
     path = folder + "/workloads.json"
     var raw = ""
-    if preparing {
+    if folder == "" {
+        set raw = j_parse(os_read(gs_opt(args, "workloads")))
+    } else if preparing {
         set raw = j_parse(os_read(gs_opt(args, "workloads")))
         stored = app_save(path, raw)
     } else {

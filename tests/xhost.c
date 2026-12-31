@@ -1,0 +1,251 @@
+/* Independent caller for the x64 host ABI. Compile this file in place of
+   the Hellfire engine, then link it with x64.o, xhost.o, xmeasure.o and xmain.o. Use the
+   normal gi_start entry and this file's tiny gi_bundle. Run by explicit
+   path without arguments, in a directory with a writable temporary area.
+   Pipe "header\n1234" to the additional --packet check. */
+#include "../runtime/x64.h"
+
+extern GiWord g_os_target(void), g_os_args(void), g_os_bundle(void), g_os_temp(void);
+extern GiWord g_os_now(void), g_os_precise(void), g_os_peak(void), g_os_executable_bytes(void);
+extern GiWord g_os_arena_start(void), g_os_arena_stop(GiWord), g_os_arena_release(void);
+extern GiWord g_os_meter_start(void), g_os_meter_stop(void), g_os_meter_bytes(void);
+extern GiWord g_os_meter_heap(void), g_os_meter_heap_bytes(void);
+extern GiWord g_os_line(void), g_os_packet(GiWord), g_os_print(GiWord, GiWord);
+extern GiWord g_os_info(GiWord), g_os_scalar(GiWord), g_os_context(GiWord), g_os_current(void);
+extern GiWord g_os_sha(GiWord), g_os_sha_bytes(GiWord, GiWord, GiWord);
+extern GiWord g_os_read(GiWord), g_os_read_bytes(GiWord), g_os_exists(GiWord), g_os_remove(GiWord);
+extern GiWord g_os_open_input(GiWord), g_os_next_line(GiWord), g_os_close_input(GiWord);
+extern GiWord g_os_save(GiWord, GiWord, GiWord), g_os_publish(GiWord, GiWord, GiWord);
+extern GiWord g_os_same_file(GiWord, GiWord), g_os_copy_build(GiWord, GiWord);
+extern GiWord g_os_run(GiWord, GiWord);
+extern GiWord g_os_run_capture(GiWord, GiWord, GiWord, GiWord, GiWord);
+extern GiWord g_os_utf8(GiWord, GiWord, GiWord);
+extern GiWord g_os_trial(GiWord, GiWord, GiWord, GiWord, GiWord, GiWord);
+#ifndef _WIN32
+extern GiWord g_os_measure_open(void), g_os_measure_close(void), g_os_measure_result(GiWord);
+extern GiWord g_os_child(void), g_os_done(GiWord), g_os_child_status(void);
+extern GiWord g_os_measure_quiet(void), g_os_measure_post(GiWord, GiWord);
+#endif
+
+const unsigned char gi_bundle[] = {3,0,0,0,0,0,0,0, 0,255,1};
+
+#define check(condition) do { if (!(condition)) gi_fault("Failed: " #condition); } while (0)
+static GiWord text(const char *s) { return gi_string(s, strlen(s)); }
+static int matches(GiWord value, const char *s) {
+    return (size_t)gi_byte_count(value) == strlen(s) && !memcmp(gi_data(value), s, strlen(s));
+}
+static void expect(GiWord value, const char *s) {
+    if (!matches(value, s)) {
+        gi_write(2, gi_data(value), (size_t)gi_byte_count(value));
+        gi_fault(" does not match expected text");
+    }
+    gi_drop(value);
+}
+static GiWord one(const char *s) { return gi_append(gi_sequence(GI_REFS, 0), text(s), 1); }
+
+static void hashes(void) {
+    expect(g_os_sha(text("")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(g_os_sha(text("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    char a[64];
+    memset(a, 'a', sizeof a);
+    expect(g_os_sha(gi_string(a, 55)), "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318");
+    expect(g_os_sha(gi_string(a, 56)), "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a");
+    expect(g_os_sha(gi_string(a, 64)), "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb");
+    GiWord list = gi_sequence(GI_INTS, 4098);
+    for (int i = 0; i < 4098; ++i) gi_words(list)[i] = (i-1) & 255;
+    GiWord digest = g_os_sha_bytes(list, 1, 4096);
+    check(gi_byte_count(digest) == 32);
+    char hex[64];
+    for (int i = 0; i < 32; ++i) {
+        GiWord byte = gi_at(digest, i);
+        check((uint64_t)byte < 256);
+        hex[2*i] = "0123456789abcdef"[byte >> 4];
+        hex[2*i + 1] = "0123456789abcdef"[byte & 15];
+    }
+    gi_drop(digest);
+    expect(gi_string(hex, sizeof hex), "c8f5d0341d54d951a71b136e6e2afcb14d11ed8489a7ae126a8fee0df6ecf193");
+}
+
+static void files(void) {
+    GiWord name = g_os_temp();
+    check(!g_os_exists(gi_retain(name)));
+    check(!g_os_save(gi_retain(name), text("missing"), 1));
+    check(g_os_save(gi_retain(name), text("original"), 0));
+    check(!g_os_save(gi_retain(name), text("conflict"), 0));
+    expect(g_os_read(gi_retain(name)), "original");
+    check(g_os_exists(gi_retain(name)));
+    check(g_os_same_file(gi_retain(name), gi_retain(name)));
+    check(!g_os_same_file(gi_retain(name), text("")));
+    char *block = malloc(8200);
+    check(block != NULL);
+    memset(block, 'x', 8191);
+    memcpy(block+8191, "猫\n\nlast", 9);
+    check(g_os_save(gi_retain(name), gi_string(block, 8200), 1));
+    GiWord stream = g_os_open_input(gi_retain(name));
+    GiWord first = g_os_next_line(stream);
+    check(gi_byte_count(first) == 8195 && !memcmp(gi_data(first), block, 8195));
+    gi_drop(first);
+    free(block);
+    expect(g_os_next_line(stream), "\n");
+    expect(g_os_next_line(stream), "last");
+    expect(g_os_next_line(stream), "");
+    check(!g_os_close_input(stream));
+    check(g_os_publish(gi_retain(name), g_os_bundle(), 0));
+    GiWord raw = g_os_read_bytes(gi_retain(name));
+    check(gi_byte_count(raw) == 3 && gi_at(raw, 0) == 0 && gi_at(raw, 1) == 255 && gi_at(raw, 2) == 1);
+    gi_drop(raw);
+    GiWord encoded = gi_sequence(GI_INTS, 5);
+    for (int i = 0; i < 5; ++i) gi_words(encoded)[i] = (unsigned char)"A猫Z"[i];
+    expect(g_os_utf8(encoded, 1, 3), "猫");
+    check(g_os_remove(gi_retain(name)));
+    check(!g_os_exists(gi_retain(name)));
+    check(!g_os_remove(name));
+    check(g_os_remove(g_os_temp()));
+}
+
+static void allocations(void) {
+    check(g_os_arena_start() && !g_os_arena_start());
+    check(g_os_meter_start() && !g_os_meter_start());
+    void *first = gi_allocator->zero(2, 8);
+    check(first != NULL && !*(uint64_t *)first);
+    *(uint64_t *)first = 123;
+    void *second = gi_allocator->alloc(24);
+    first = gi_allocator->resize(first, 64);
+    check(first && *(uint64_t *)first == 123);
+    gi_allocator->release(second);
+    check(g_os_meter_stop() == 3 && g_os_meter_bytes() == 104);
+    check(!g_os_meter_heap() && !g_os_meter_heap_bytes());
+    check(!g_os_arena_stop(1) && !g_os_arena_release());
+    check(!g_os_arena_start());
+    gi_allocator->release(first);
+    check(g_os_arena_start());
+    gi_drop(g_os_args());
+    gi_drop(text("ephemeral"));
+    check(g_os_arena_stop(1) && g_os_arena_release());
+    check(g_os_meter_start());
+    gi_drop(text("heap"));
+    check(g_os_meter_stop() == 1 && g_os_meter_heap() == 1);
+    check(g_os_meter_heap_bytes() == g_os_meter_bytes() && g_os_meter_bytes() == 36);
+}
+
+static void processes(void) {
+    check(gi_argc && g_os_same_file(text(gi_argv[0]), text("")));
+    GiWord program = g_os_temp();
+    check(g_os_run(gi_retain(program), one("--missing")) == -1);
+    check(g_os_copy_build(text(gi_argv[0]), gi_retain(program)));
+    GiWord args = one("--arguments");
+    args = gi_append(args, text(""), 1);
+    args = gi_append(args, text("a b"), 1);
+    args = gi_append(args, text("quote\"here"), 1);
+    args = gi_append(args, text("path\\"), 1);
+    args = gi_append(args, text("A\\\"B"), 1);
+    args = gi_append(args, text("π猫"), 1);
+    args = gi_append(args, text("&%$()!"), 1);
+    check(g_os_run(gi_retain(program), args) == 127);
+    check(g_os_run(gi_retain(program), one("--fail")) == 42);
+    GiWord out = g_os_temp(), err = g_os_temp(), input = g_os_temp();
+    check(g_os_save(gi_retain(input), text("header\n1234"), 0));
+    check(g_os_run_capture(gi_retain(program), one("--packet"), gi_retain(input),
+                           gi_retain(out), gi_retain(err)) == 0);
+    check(g_os_run_capture(gi_retain(program), one("--trial"), text(""),
+                           gi_retain(out), gi_retain(err)) == -1);
+    expect(g_os_read(gi_retain(out)), "");
+    expect(g_os_read(gi_retain(err)), "");
+    check(g_os_remove(input));
+    check(g_os_trial(gi_retain(program), one("--trial"), gi_retain(out), gi_retain(err), -1, -1) == 37);
+    expect(g_os_read(gi_retain(out)), "standard output\n");
+    expect(g_os_read(gi_retain(err)), "standard error\n");
+    for (int fail = 0; fail < 2; ++fail) {
+        GiWord request = one(fail ? "--fail-cleanup" : "--cleanup");
+        check(g_os_trial(gi_retain(program), request, gi_retain(out), gi_retain(err),
+                         -1, -1) == (fail ? 42 : 0));
+        GiWord prior = g_os_read(gi_retain(out));
+        check(gi_byte_count(prior) > 0 && !g_os_exists(prior));
+    }
+    check(g_os_trial(gi_retain(program), one("--spin"), gi_retain(out), gi_retain(err), 1000000, -1) == -2);
+    check(g_os_remove(out));
+    check(g_os_remove(err));
+    check(g_os_remove(program));
+#ifndef _WIN32
+    GiWord owned = g_os_temp();
+    check(g_os_save(gi_retain(owned), text("parent"), 0));
+    if (g_os_child()) gi_fail(text("DeliberateFailure"));
+    check(g_os_child_status() == 42 * 256);
+    expect(g_os_read(gi_retain(owned)), "parent");
+    check(g_os_remove(owned));
+    check(g_os_measure_open());
+    if (g_os_child()) {
+        check(g_os_measure_quiet());
+        check(g_os_measure_post(3, text("shared")));
+        g_os_done(3);
+    }
+    check(g_os_child_status() == 3 * 256);
+    expect(g_os_measure_result(3), "shared");
+    check(g_os_measure_close() == 0);
+#endif
+}
+
+GiWord g_gs_error(GiWord message) {
+    if (matches(message, "DeliberateFailure")) return 42;
+    gi_write(2, gi_data(message), (size_t)gi_byte_count(message));
+    return 2;
+}
+
+GiWord g_gs_tool(void) {
+    if (gi_argc > 1) {
+        if (!strcmp(gi_argv[1], "--arguments")) {
+            GiWord args = g_os_args();
+            check(gi_byte_count(args) == 8);
+            check(matches(gi_at(args, 1), "") && matches(gi_at(args, 2), "a b"));
+            check(matches(gi_at(args, 3), "quote\"here") && matches(gi_at(args, 4), "path\\"));
+            check(matches(gi_at(args, 5), "A\\\"B") && matches(gi_at(args, 6), "π猫"));
+            check(matches(gi_at(args, 7), "&%$()!"));
+            gi_drop(args);
+            return 127;
+        }
+        if (!strcmp(gi_argv[1], "--fail")) gi_fail(text("DeliberateFailure"));
+        if (!strcmp(gi_argv[1], "--fail-cleanup") || !strcmp(gi_argv[1], "--cleanup")) {
+            GiWord path = g_os_temp();
+            check(g_os_save(gi_retain(path), text("temporary"), 0));
+            g_os_print(1, path);
+            if (!strcmp(gi_argv[1], "--fail-cleanup")) gi_fail(text("DeliberateFailure"));
+            return 0;
+        }
+        if (!strcmp(gi_argv[1], "--trial")) {
+            g_os_print(1, text("standard output\n"));
+            g_os_print(2, text("standard error\n"));
+            return 37;
+        }
+        if (!strcmp(gi_argv[1], "--spin")) {
+            GiWord start = g_os_now();
+            while (g_os_now() - start < 1000000000) {}
+            return 1;
+        }
+        if (!strcmp(gi_argv[1], "--packet")) {
+            expect(g_os_line(), "header\n");
+            expect(g_os_packet(4), "1234");
+            expect(g_os_line(), "");
+            return 0;
+        }
+        return 2;
+    }
+    GiWord now = g_os_now();
+    check(g_os_precise() >= now && g_os_executable_bytes() > 0);
+    check(g_os_peak() > 0 && g_os_peak() != INT64_MAX);
+    GiWord platform = g_os_info(1);
+    check(gi_byte_count(platform) > 0);
+    gi_drop(platform);
+    expect(g_os_scalar(0x1f642), "🙂");
+    expect(g_os_current(), "");
+    g_os_context(text("context"));
+    expect(g_os_current(), "context");
+    g_os_context(text(""));
+    hashes();
+    files();
+    allocations();
+    processes();
+    g_os_print(1, text("PASS  x64 host services on "));
+    g_os_print(1, g_os_target());
+    g_os_print(1, text("\n"));
+    return 0;
+}

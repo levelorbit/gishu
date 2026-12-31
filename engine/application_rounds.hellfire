@@ -35,21 +35,21 @@ fn app_round_order(active: List<Int>, workload: Int, round: Int) -> List<Int> {
     return order
 }
 
-fn app_block_measure(folder: Text, id: Int, sample: AppInvocation, prior: List<AppBlock>, limits: Limits) -> AppMeasurement {
+fn app_block_measure(work: AppWorkspace, id: Int, sample: AppInvocation, prior: List<AppBlock>, limits: Limits) -> AppMeasurement {
     if len(prior) == 0 {
-        return app_measure(folder, id, sample.values, sample.expected, limits)
+        return app_measure(work, id, sample.values, sample.expected, limits)
     }
-    timed = app_timed(folder, id, sample.values, limits)
+    timed = app_timed(work, id, sample.values, limits)
     first = prior[0].row
     counts = [first.allocations, first.requested_bytes, first.heap_allocations, first.heap_requested_bytes]
     return AppMeasurement(timed.reason, timed.samples, counts, timed.peak)
 }
 
 fn app_round_measure(builds: AppBuilds, id: Int, sample: AppInvocation, checked: Int, run: AppRun, limits: Limits) -> AppRun {
-    folder = builds.folder
+    work = builds.work
     var peak = sample.peaks[id]
     if len(run.blocks) > 0 {
-        repeat_run = app_execute(folder, id, "application", sample.values, limits)
+        repeat_run = app_execute(work, id, "application", sample.values, limits)
         if repeat_run.status < 0 {
             return AppRun(run.equivalent, repeat_run.diagnostic_text, run.blocks)
         }
@@ -61,8 +61,8 @@ fn app_round_measure(builds: AppBuilds, id: Int, sample: AppInvocation, checked:
     if peak <= 0 or peak == 9223372036854775807 {
         return AppRun(run.equivalent, "Peak memory unavailable", run.blocks)
     }
-    result = app_block_measure(folder, id, sample, run.blocks, limits)
-    row = app_result(folder, id, run.equivalent, checked, result, peak, 0, builds.images[id])
+    result = app_block_measure(work, id, sample, run.blocks, limits)
+    row = app_result(work, id, run.equivalent, checked, result, peak, 0, builds.images[id])
     if row.reason != "" {
         return AppRun(run.equivalent, row.reason, run.blocks)
     }

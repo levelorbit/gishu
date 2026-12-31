@@ -138,7 +138,7 @@ fn inf_match(d: Definition, prior: Definition, shared: Bool, code: Text, message
         set detail = detail + " Try compare with --entry " + d.name + " --candidate-entry " + prior.name + " --challenge."
     }
     issue = Issue("Static", code, detail, d.start + 1, d.start + 2, [note])
-    return InfLint(issue, d.name, code == "DuplicateFunction")
+    return InfLint(issue, d.name, code == "DuplicateFunction", [])
 }
 
 fn inf_return_key(program: Program, d: Definition, aliases: List<Int>) -> Text {
@@ -386,13 +386,36 @@ fn inf_hidden_fields(program: Program, parents: List<Int>, observed: List<Int>) 
     return total
 }
 
-fn inf_analyze(input: Program, entry: Text, cutoff: Int, allocations: Bool, library: Bool, against: Bool) -> InfAudit {
+fn inf_x64_plan(program: Program, entry: Text, library: Bool) -> X64Plan {
+    var roots: List<Int> = []
+    var i = 0
+    while i < len(program.definitions) {
+        if not program.definitions[i].shape {
+            set roots = append(roots, i)
+        }
+        set i = i + 1
+    }
+    var exports = roots
+    if entry != "" {
+        set exports = [inf_function(program, entry)]
+    } else if not library and native_lookup(program, "main") >= 0 {
+        set exports = [inf_function(program, "main")]
+    }
+    return x64_plan(program, roots, native_mark(program, exports))
+}
+
+fn inf_analyze(input: Program, entry: Text, cutoff: Int, allocations: Bool, library: Bool, against: Bool, platform: Text) -> InfAudit {
     resources = allocations or against
     var program = input
     if resources and library {
         set program = native_exposed_layouts(input, entry)
     }
-    verified = native_validate(program)
+    verified = native_types(program)
+    effects = effects_infer(program)
+    var plan = X64Plan(X64Pool([], [], []), [], [])
+    if resources and platform != "macos-arm64" {
+        set plan = inf_x64_plan(program, entry, library)
+    }
     var graph: List<List<Int>> = []
     var calls: List<InfCalls> = []
     var targets: List<List<Int>> = []
@@ -403,9 +426,14 @@ fn inf_analyze(input: Program, entry: Text, cutoff: Int, allocations: Bool, libr
     while i < len(program.definitions) {
         d = program.definitions[i]
         var code = ""
+        var operations: List<X64Op> = []
         if not d.shape and d.body != d.end {
             if resources {
-                set code = native_emit_function(program, d, false, false)
+                if platform == "macos-arm64" {
+                    set code = native_emit_function(program, d, false, false)
+                } else {
+                    set operations = x64_body(program, i, plan.pool.sites, plan.takes, plan.guards[i] != 0)
+                }
             }
             if library or token_start(program.file, d.start) < cutoff {
                 set roots = append(roots, i)
@@ -415,7 +443,7 @@ fn inf_analyze(input: Program, entry: Text, cutoff: Int, allocations: Bool, libr
             }
         }
         if resources {
-            emitted = inf_calls(program, d, code, library, scoped)
+            emitted = inf_calls(program, d, code, operations, library, scoped)
             set calls = append(calls, emitted)
             set targets = append(targets, emitted.targets)
         }
@@ -481,5 +509,6 @@ fn inf_analyze(input: Program, entry: Text, cutoff: Int, allocations: Bool, libr
     if scoped and selected != "" {
         set footprint = inf_footprint(program, roots, calls, targets, incoming)
     }
-    return InfAudit(program, selected, cutoff, roots, parents, effective, summaries, observed, inf_allocations(calls, incoming), footprint, lints)
+    set lints = inf_concat(lints, effect_findings(program, effects, cutoff))
+    return InfAudit(program, selected, platform, cutoff, roots, parents, effective, summaries, effects, observed, inf_allocations(calls, incoming), footprint, lints)
 }

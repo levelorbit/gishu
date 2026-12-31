@@ -1,0 +1,117 @@
+record StandaloneWire {
+    prefix: Text,
+    input: Text,
+    replay: Bool
+}
+
+fn standalone_read(path: Text, label: Text) -> Text {
+    current = os_current()
+    reading = gs_filename(label, "")
+    value = os_read(path)
+    restored = os_context(current)
+    return value
+}
+
+fn standalone_wire(program: Program, id: Int, args: List<Text>) -> StandaloneWire {
+    d = program.definitions[id]
+    if len(args) != len(d.fields) {
+        fail("Arity  Expected " + text(len(d.fields)) + " arguments, found " + text(len(args)) + ".")
+    }
+    var values: List<Text> = []
+    var stream = -1
+    var i = 0
+    while i < len(args) {
+        kind = d.fields[i].kind
+        if stream < 0 and kind == "Text" and args[i] == "-" {
+            set stream = i
+        }
+        set values = append(values, gs_wire_argument(kind, args[i], ""))
+        set i = i + 1
+    }
+    var input = ""
+    if stream >= 0 {
+        set input = standalone_read("-", "standard input")
+        set values = put(values, stream, j_quote(input))
+    }
+    prefix = "{\"status\":\"PASS\",\"program_id\":" + j_quote(gs_id(program.file.source)) + ",\"function\":" + j_quote(d.name) + ",\"arguments\":" + j_join(values) + ",\"result\":"
+    return StandaloneWire(prefix, input, stream >= 0)
+}
+
+fn standalone_result(program: Program, id: Int, prefix: Text, status: Int, raw: Text) -> Int {
+    if status != 0 {
+        var message = gs_trim(raw)
+        if message == "" {
+            set message = "Program exited with status " + text(status) + "."
+        }
+        summaries = effects_infer(program)
+        summary = summaries[id]
+        code = effect_status(effect_runtime_codes(summary), raw)
+        var issue = gs_issue(program.file, Issue("Execution", code, message, -1, -1, []))
+        path = effect_runtime_path(program, summaries, id, raw)
+        set issue = gs_extend(issue, effect_runtime_fields(path))
+        return gs_deliver(gs_problem("", "", issue, true), true)
+    }
+    kind = program.definitions[id].result
+    var value = app_return(AppObservation(status, raw, ""), kind)
+    if value == "null" or kind != "Text" and j_char(value, 0) == 34 {
+        fail("InvalidOutput  Expected a complete native return value of type " + kind + ".")
+    }
+    if kind == "Int" {
+        set value = text(j_num(value))
+    }
+    return gs_deliver(GsOutput(0, prefix + value + "}"), true)
+}
+
+fn standalone_run(program: Program, entry: Text, args: List<Text>, bytes: List<Int>, json: Bool) -> Int {
+    id = inf_function(program, entry)
+    var wire = StandaloneWire("", "", false)
+    var input = ""
+    var out = ""
+    var err = ""
+    if json {
+        set wire = standalone_wire(program, id, args)
+        if wire.replay {
+            set input = os_temp()
+        }
+        set out = os_temp()
+        set err = os_temp()
+    }
+    path = os_temp()
+    var status = -1
+    var problem = ""
+    var captured = ""
+    if not os_publish(path, bytes, true) {
+        set problem = "FileError  Cannot write the temporary executable."
+    } else if wire.replay and not os_save(input, wire.input, false) {
+        set problem = "FileError  Cannot retain standard input for this call."
+    } else if json {
+        set status = os_run_capture(path, args, input, out, err)
+        if status >= 0 {
+            var selected = out
+            if status != 0 {
+                set selected = err
+            }
+            set captured = standalone_read(selected, "compiled program output")
+        }
+    } else {
+        set status = os_run(path, args)
+    }
+    paths = [path, input, out, err]
+    var i = 0
+    while i < len(paths) {
+        if paths[i] != "" and not os_remove(paths[i]) and problem == "" {
+            set problem = "FileError  Cannot remove private run files at " + paths[i] + "."
+        }
+        set i = i + 1
+    }
+    if problem != "" {
+        fail(problem)
+    }
+    if status < 0 {
+        fail("ExecutionError  Cannot run the compiled program.")
+    }
+    if not json {
+        return status
+    }
+    return standalone_result(program, id, wire.prefix, status, captured)
+}

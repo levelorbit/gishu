@@ -1,0 +1,312 @@
+record MachLayout {
+    bases: List<Int>,
+    sizes: List<Int>,
+    stubs: Int,
+    got: Int,
+    edit_file: Int,
+    edit_vm: Int,
+    segments: Int
+}
+
+record MachEdit {
+    bytes: List<Int>,
+    chains: Int,
+    symbols: Int,
+    indirect: Int,
+    strings: Int,
+    string_size: Int,
+    signature: Int,
+    signature_size: Int
+}
+
+fn mach_layout(unit: LinkUnit, imports: MachImports, start: Int) -> MachLayout {
+    if len(imports.names) * 8 > 16384 {
+        fail("ObjectTooLarge  Mach-O symbol pointers exceed one chained-fixup page.")
+    }
+    if len(unit.code) % 4 != 0 or unit.bss < 0 {
+        fail("InvalidObject  Invalid ARM64 code or zero-fill size.")
+    }
+    stubs = start + len(unit.code)
+    constants = link_align(stubs + imports.stubs * 12, 16)
+    got = link_align(constants + len(unit.rodata), 16384)
+    data = link_align(got + len(imports.names) * 8, 16384)
+    bss = link_align(data + len(unit.data), 16)
+    edit_file = link_align(bss, 16384)
+    edit_vm = link_align(bss + unit.bss, 16384)
+    if edit_vm >= 4294967296 {
+        fail("ObjectTooLarge  Mach-O segment offsets exceed 32 bits.")
+    }
+    var segments = 3
+    if data > got {
+        set segments = segments + 1
+    }
+    if edit_vm > data {
+        set segments = segments + 1
+    }
+    bases = [0, start, constants, data, bss]
+    sizes = [0, len(unit.code), len(unit.rodata), len(unit.data), unit.bss]
+    return MachLayout(bases, sizes, stubs, got, edit_file, edit_vm, segments)
+}
+
+fn mach_words(values: List<Int>) -> List<Int> {
+    return arm_object_bytes([values], [])
+}
+
+fn mach_got(imports: MachImports) -> List<Int> {
+    var words: List<Int> = []
+    var i = 0
+    while i < len(imports.names) {
+        set words = append(words, i)
+        if i + 1 == len(imports.names) {
+            set words = append(words, arm_hex("80000000"))
+        } else {
+            set words = append(words, arm_hex("80100000"))
+        }
+        set i = i + 1
+    }
+    return mach_words(words)
+}
+
+fn mach_chains(layout: MachLayout, imports: MachImports, names: List<Int>, offsets: List<Int>) -> List<Int> {
+    count = len(imports.names)
+    var starts = check_fill(1 + layout.segments, 0)
+    set starts = put(starts, 0, layout.segments)
+    if len(starts) % 2 == 1 {
+        set starts = append(starts, 0)
+    }
+    if count > 0 {
+        set starts = put(starts, 3, len(starts) * 4)
+        segment = [24, 16384 + 6 * 65536, layout.got, 0, 0, 1]
+        set starts = link_append(starts, segment)
+    }
+    table = 32 + 4 * len(starts)
+    header = [0, 32, table, table + 4 * count, count, 1, 0, 0]
+    var bindings: List<Int> = []
+    var i = 0
+    while i < count {
+        set bindings = append(bindings, imports.ordinals[i] + offsets[i] * 512)
+        set i = i + 1
+    }
+    return arm_object_bytes([header, starts, bindings], names)
+}
+
+fn mach_edit(layout: MachLayout, imports: MachImports) -> MachEdit {
+    var offsets: List<Int> = []
+    var names = [0]
+    var symbols: List<Int> = []
+    var indirect: List<Int> = []
+    var i = 0
+    while i < len(imports.names) {
+        set offsets = append(offsets, len(names))
+        set symbols = append(symbols, len(names))
+        set symbols = append(symbols, 1 + imports.ordinals[i] * 16777216)
+        set symbols = append(symbols, 0)
+        set symbols = append(symbols, 0)
+        set names = append(link_text(names, imports.names[i]), 0)
+        if i < imports.stubs {
+            set indirect = append(indirect, i)
+        }
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(imports.names) {
+        set indirect = append(indirect, i)
+        set i = i + 1
+    }
+    set names = link_pad(names, link_align(len(names), 8))
+    chains = mach_chains(layout, imports, names, offsets)
+    chain_size = link_align(len(chains), 8)
+    symbol_start = layout.edit_file + chain_size + 8
+    indirect_start = symbol_start + len(symbols) * 4
+    string_start = link_align(indirect_start + len(indirect) * 4, 8)
+    limit = link_align(string_start + len(names), 16)
+    data = arm_object_bytes([symbols, indirect], [])
+    tables = link_append(link_pad(chains, chain_size + 8), data)
+    content = link_append(link_pad(tables, string_start - layout.edit_file), names)
+    signature_size = link_align(mach_signature_size(limit), 16)
+    if limit + signature_size >= 4294967296 {
+        fail("ObjectTooLarge  Mach-O file offsets exceed 32 bits.")
+    }
+    return MachEdit(link_pad(content, limit - layout.edit_file), chain_size, symbol_start, indirect_start, string_start, len(names), limit, signature_size)
+}
+
+fn mach_name(name: Text) -> List<Int> {
+    return link_pad(link_text([], name), 16)
+}
+
+fn mach_segment(name: Text, address: Int, size: Int, offset: Int, count: Int, prot: Int, flags: Int, sections: List<List<Int>>) -> List<Int> {
+    var command = link_append(mach_words([25, 72 + 80 * len(sections)]), mach_name(name))
+    set command = link_append(command, mach_words([address, 1, size, 0, offset, 0, count, 0, prot, prot, len(sections), flags]))
+    var i = 0
+    while i < len(sections) {
+        set command = link_append(command, sections[i])
+        set i = i + 1
+    }
+    return command
+}
+
+fn mach_section(name: Text, segment: Text, base: Int, size: Int, align: Int, flags: Int, first: Int, stride: Int) -> List<Int> {
+    var offset = base
+    if flags == 1 {
+        set offset = 0
+    }
+    header = link_append(mach_name(name), mach_name(segment))
+    return link_append(header, mach_words([base, 1, size, 0, offset, align, 0, 0, flags, first, stride, 0]))
+}
+
+fn mach_dylib(path: Text) -> List<Int> {
+    size = link_align(24 + byte_count(path) + 1, 8)
+    return link_pad(link_text(mach_words([12, size, 24, 2, 65536, 65536]), path), size)
+}
+
+fn mach_commands(layout: MachLayout, imports: MachImports, edit: MachEdit, entry: Int) -> List<List<Int>> {
+    bases = layout.bases
+    sizes = layout.sizes
+    count = len(imports.names)
+    var commands: List<List<Int>> = []
+    set commands = append(commands, mach_words([27, 24, 0, 0, 0, 0]))
+    page = link_append(mach_words([25, 72]), mach_name("__PAGEZERO"))
+    set commands = append(commands, link_pad(link_append(page, mach_words([0, 0, 0, 1])), 72))
+    var code = [mach_section("__text", "__TEXT", bases[1], sizes[1], 4, arm_hex("80000400"), 0, 0)]
+    if imports.stubs > 0 {
+        set code = append(code, mach_section("__stubs", "__TEXT", layout.stubs, imports.stubs * 12, 2, arm_hex("80000408"), 0, 12))
+    }
+    if sizes[2] > 0 {
+        set code = append(code, mach_section("__const", "__TEXT", bases[2], sizes[2], 4, 0, 0, 0))
+    }
+    set commands = append(commands, mach_segment("__TEXT", 0, layout.got, 0, layout.got, 5, 0, code))
+    if count > 0 {
+        pointers = mach_section("__got", "__DATA_CONST", layout.got, count * 8, 3, 6, imports.stubs, 0)
+        set commands = append(commands, mach_segment("__DATA_CONST", layout.got, 16384, layout.got, 16384, 3, 16, [pointers]))
+    }
+    if sizes[3] > 0 or sizes[4] > 0 {
+        var writable: List<List<Int>> = []
+        var file_offset = 0
+        if sizes[3] > 0 {
+            set file_offset = bases[3]
+            set writable = append(writable, mach_section("__data", "__DATA", bases[3], sizes[3], 4, 0, 0, 0))
+        }
+        if sizes[4] > 0 {
+            set writable = append(writable, mach_section("__bss", "__DATA", bases[4], sizes[4], 4, 1, 0, 0))
+        }
+        set commands = append(commands, mach_segment("__DATA", bases[3], layout.edit_vm - bases[3], file_offset, layout.edit_file - bases[3], 3, 0, writable))
+    }
+    edit_size = len(edit.bytes) + edit.signature_size
+    set commands = append(commands, mach_segment("__LINKEDIT", layout.edit_vm, link_align(edit_size, 16384), layout.edit_file, edit_size, 1, 0, []))
+    set commands = append(commands, mach_words([arm_hex("80000034"), 16, layout.edit_file, edit.chains]))
+    set commands = append(commands, mach_words([arm_hex("80000033"), 16, layout.edit_file + edit.chains, 8]))
+    set commands = append(commands, mach_words([2, 24, edit.symbols, count, edit.strings, edit.string_size]))
+    set commands = append(commands, mach_words([11, 80, 0, 0, 0, 0, 0, count, 0, 0, 0, 0, 0, 0, edit.indirect, count + imports.stubs, 0, 0, 0, 0]))
+    set commands = append(commands, link_pad(link_text(mach_words([14, 32, 12]), "/usr/lib/dyld"), 32))
+    set commands = append(commands, mach_words([50, 24, 1, 14 * 65536, 14 * 65536, 0]))
+    set commands = append(commands, mach_words([arm_hex("80000028"), 24, bases[1] + entry, 0, 0, 0]))
+    set commands = append(commands, mach_dylib("/usr/lib/libSystem.B.dylib"))
+    if imports.icu {
+        set commands = append(commands, mach_dylib("/usr/lib/libicucore.A.dylib"))
+    }
+    return append(commands, mach_words([29, 16, edit.signature, edit.signature_size]))
+}
+
+fn mach_header(layout: MachLayout, imports: MachImports, edit: MachEdit, entry: Int) -> List<Int> {
+    commands = mach_commands(layout, imports, edit, entry)
+    var size = 0
+    var i = 0
+    while i < len(commands) {
+        set size = size + len(commands[i])
+        set i = i + 1
+    }
+    var bytes = mach_words([arm_hex("FEEDFACF"), arm_hex("0100000C"), 0, 2, len(commands), size, arm_hex("200085"), 0])
+    set i = 0
+    while i < len(commands) {
+        set bytes = link_append(bytes, commands[i])
+        set i = i + 1
+    }
+    return link_pad(bytes, link_align(len(bytes), 16))
+}
+
+fn macho_executable(unit: LinkUnit) -> List<Int> {
+    index = link_index(unit.symbols)
+    main_id = link_lookup(index, "_main")
+    if main_id < 0 or unit.symbols[main_id].section != 1 {
+        fail("MissingEntry  No _main symbol in __text.")
+    }
+    entry = unit.symbols[main_id].offset
+    if entry < 0 or entry % 4 != 0 or entry >= len(unit.code) {
+        fail("InvalidEntry  Expected an aligned ARM64 entry point in __text.")
+    }
+    imports = mach_imports(unit, index)
+    empty = MachEdit([], 0, 0, 0, 0, 0, 0, 0)
+    header_size = len(mach_header(mach_layout(unit, imports, 0), imports, empty, entry))
+    layout = mach_layout(unit, imports, header_size)
+    edit = mach_edit(layout, imports)
+    header = mach_header(layout, imports, edit, entry)
+    parts = [header, unit.code, mach_stubs(imports, layout), unit.rodata, mach_got(imports), unit.data, edit.bytes]
+    addresses = [0, header_size, layout.stubs, layout.bases[2], layout.got, layout.bases[3], layout.edit_file]
+    size = edit.signature + edit.signature_size
+    var bytes: List<Int> = []
+    set bytes = reserve(bytes, size)
+    var i = 0
+    while i < len(parts) {
+        while len(bytes) < addresses[i] {
+            set bytes = append(bytes, 0)
+        }
+        part = parts[i]
+        var j = 0
+        while j < len(part) {
+            set bytes = append(bytes, part[j])
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    if len(bytes) != edit.signature {
+        fail("InvalidLayout  Incorrect Mach-O signature offset.")
+    }
+    var patched = check_fill(len(unit.code) / 4, 0)
+    set i = 0
+    while i < len(unit.fixups) {
+        fix = unit.fixups[i]
+        word32 = mach_patch(unit, index, imports, layout, fix)
+        if patched[fix.offset / 4] != 0 {
+            fail("InvalidRelocation  Multiple ARM64 relocations at byte " + text(fix.offset) + ".")
+        }
+        set patched = put(patched, fix.offset / 4, 1)
+        at = header_size + fix.offset
+        set bytes = put(bytes, at, word32 % 256)
+        set bytes = put(bytes, at + 1, word32 / 256 % 256)
+        set bytes = put(bytes, at + 2, word32 / 65536 % 256)
+        set bytes = put(bytes, at + 3, word32 / 16777216)
+        set i = i + 1
+    }
+    var hashes = mach_page_hashes(bytes)
+    uuid = mach_uuid(hashes)
+    uuid_offset = 32 + 8
+    set i = 0
+    while i < 16 {
+        set bytes = put(bytes, uuid_offset + i, uuid[i])
+        set i = i + 1
+    }
+    first = os_sha_bytes(bytes, 0, 4096)
+    set i = 0
+    while i < 32 {
+        set hashes = put(hashes, i, first[i])
+        set i = i + 1
+    }
+    signature = mach_signature_header(edit.signature, layout.got)
+    set i = 0
+    while i < len(signature) {
+        set bytes = append(bytes, signature[i])
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(hashes) {
+        set bytes = append(bytes, hashes[i])
+        set i = i + 1
+    }
+    if len(bytes) != edit.signature + mach_signature_size(edit.signature) {
+        fail("InvalidSignature  Incorrect Mach-O CodeDirectory size.")
+    }
+    while len(bytes) < size {
+        set bytes = append(bytes, 0)
+    }
+    return bytes
+}

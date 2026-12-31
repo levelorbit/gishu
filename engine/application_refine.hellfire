@@ -1,5 +1,5 @@
 record AppSeed {
-    path: Text,
+    source: Text,
     name: Text,
     size: Int,
     content: Int
@@ -39,8 +39,119 @@ fn app_seed(seeds: List<AppSeed>, next_seed: AppSeed) -> List<AppSeed> {
 
 record AppExpansion {
     name: Text,
-    path: Text,
+    source: Text,
     position: Int
+}
+
+record AppVariation {
+    name: Text,
+    source: Text,
+    code: Text,
+    slot: Int,
+    unique: Bool
+}
+
+fn app_generated_code(source: Text, target: Text, arm: Bool) -> Text {
+    if arm {
+        return compile_native(analyze(scan(source)), target)
+    }
+    return source
+}
+
+fn app_variations(program: Program, entry: Definition, baseline: Text, arm: Bool, refine: Bool) -> List<AppVariation> {
+    var generated = [baseline]
+    var sources: List<Text> = []
+    var changes: List<AppVariation> = []
+    var variants = ["register", "inline", "reuse"]
+    if not arm {
+        set variants = []
+    }
+    passes = app_passes()
+    var k = 0
+    while k < len(passes) {
+        set variants = append(variants, passes[k])
+        set k = k + 1
+    }
+    var i = 0
+    while i < len(variants) {
+        name = variants[i]
+        var implementation = ""
+        var rewritten = ""
+        if app_source_variant(name) {
+            set rewritten = app_rewrite(program, name)
+            if rewritten != "" {
+                set implementation = app_generated_code(rewritten, entry.name, arm)
+            }
+        } else if name == "reuse" {
+            set implementation = app_record_reuse(program, entry.name, baseline)
+        } else {
+            set implementation = reg_assembly(program, entry.name, name)
+        }
+        if implementation != "" {
+            var slot = 0
+            while slot < len(generated) and generated[slot] != implementation {
+                set slot = slot + 1
+            }
+            unique = slot == len(generated)
+            if unique or refine and rewritten != "" and not gs_has(sources, rewritten) {
+                set changes = append(changes, AppVariation(name, rewritten, implementation, slot, unique))
+                if rewritten != "" {
+                    set sources = append(sources, rewritten)
+                }
+            }
+            if unique {
+                set generated = append(generated, implementation)
+            }
+        }
+        set i = i + 1
+    }
+    return changes
+}
+
+fn app_refinements(initial: List<AppSeed>, alternatives: List<AppSeed>, previous: List<Text>, target: Text, arm: Bool) -> List<AppVariation> {
+    var seeds = initial
+    var emitted = previous
+    var i = 0
+    while len(seeds) < 4 and i < len(alternatives) {
+        set seeds = append(seeds, alternatives[i])
+        set i = i + 1
+    }
+    var queue: List<AppExpansion> = []
+    set i = 0
+    while i < len(seeds) and i < 4 {
+        set queue = append(queue, AppExpansion(seeds[i].name, seeds[i].source, 0))
+        set i = i + 1
+    }
+    var changes: List<AppVariation> = []
+    set i = 0
+    while i < len(queue) and len(changes) < 6 {
+        seed = queue[i]
+        program = app_rewritten(seed.source, "!")
+        next_passes = app_extensions(seed.name)
+        var j = seed.position
+        before = len(changes)
+        while j < len(next_passes) and len(changes) == before {
+            pass = next_passes[j]
+            if pass != seed.name {
+                source = app_rewrite(program, pass)
+                if source != "" {
+                    code = app_generated_code(source, target, arm)
+                    key = gs_id(code)
+                    if not gs_has(emitted, key) {
+                        change = AppVariation(seed.name + "+" + pass, source, code, len(changes), true)
+                        set changes = append(changes, change)
+                        set emitted = append(emitted, key)
+                    }
+                }
+            }
+            set j = j + 1
+        }
+        if j < len(next_passes) {
+            set queue = append(queue, AppExpansion(seed.name, seed.source, j))
+        }
+        set i = i + 1
+    }
+    return changes
 }
 
 fn app_refine(folder: Text) -> Int {
@@ -70,56 +181,23 @@ fn app_refine(folder: Text) -> Int {
         image = folder + "/" + fields[0]
         bytes = j_num(gs_trim(os_read(image + ".size")))
         linked = size_map(os_read(image + ".map"))
-        seed = AppSeed(folder + "/" + fields[2], fields[1], bytes, linked.code + linked.constants)
-        if seed.path == image and exp_duplicate(binaries, j_num(fields[0])) < 0 {
+        seed = AppSeed(os_read(folder + "/" + fields[2] + ".hellfire"), fields[1], bytes, linked.code + linked.constants)
+        if fields[2] == fields[0] and exp_duplicate(binaries, j_num(fields[0])) < 0 {
             set seeds = app_seed(seeds, seed)
         } else {
             set alternatives = app_seed(alternatives, seed)
         }
         set i = i + 1
     }
+    changes = app_refinements(seeds, alternatives, emitted, target, true)
     set i = 0
-    while len(seeds) < 4 and i < len(alternatives) {
-        set seeds = append(seeds, alternatives[i])
+    while i < len(changes) {
+        item = changes[i]
+        other = analyze(scan(item.source))
+        saved = app_save(folder + "/" + text(total + i) + ".hellfire", item.source)
+        generated = app_variant(folder, app_entry(other, target), item.code, item.name, total + i, gs_id(item.source))
         set i = i + 1
     }
-    var queue: List<AppExpansion> = []
-    set i = 0
-    while i < len(seeds) and i < 4 {
-        set queue = append(queue, AppExpansion(seeds[i].name, seeds[i].path, 0))
-        set i = i + 1
-    }
-    var count = total
-    set i = 0
-    while i < len(queue) and count - total < 6 {
-        seed = queue[i]
-        program = app_rewritten(os_read(seed.path + ".hellfire"), "!")
-        next_passes = app_extensions(seed.name)
-        var j = seed.position
-        before = count
-        while j < len(next_passes) and count == before {
-            pass = next_passes[j]
-            if pass != seed.name {
-                source = app_rewrite(program, pass)
-                if source != "" {
-                    other = analyze(scan(source))
-                    code = compile_native(other, target)
-                    key = gs_id(code)
-                    if not gs_has(emitted, key) {
-                        saved = app_save(folder + "/" + text(count) + ".hellfire", source)
-                        generated = app_variant(folder, app_entry(other, target), code, seed.name + "+" + pass, count, gs_id(source))
-                        set emitted = append(emitted, key)
-                        set count = count + 1
-                    }
-                }
-            }
-            set j = j + 1
-        }
-        if j < len(next_passes) {
-            set queue = append(queue, AppExpansion(seed.name, seed.path, j))
-        }
-        set i = i + 1
-    }
-    saved_count = app_save(folder + "/refined", text(count))
+    saved_count = app_save(folder + "/refined", text(total + len(changes)))
     return 0
 }

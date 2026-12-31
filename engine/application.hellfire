@@ -144,6 +144,29 @@ fn app_source(args: GsArgs) -> Text {
     return source
 }
 
+fn app_baseline_source(other: GsArgs, current_path: Text, source: Text) -> Text {
+    if other.file == "-" and current_path == "-" or gs_has(gs_many(other, "with"), "-") {
+        fail("Arguments  --against needs independent sources. Use a file for each shared library and at most one standard input.")
+    }
+    parts = gs_source_parts(current_path, source)
+    if len(parts) < 2 or gs_flag(other, "@baseline-file") {
+        return app_source(other)
+    }
+    baseline = app_read_source(other.file)
+    end = j_num(j_array(parts[0])[2])
+    delta = byte_count(baseline) - end
+    combined = baseline + slice(source, end, byte_count(source))
+    var units = [gs_source_part(other.file, 0, byte_count(baseline))]
+    var i = 1
+    while i < len(parts) {
+        unit = j_array(parts[i])
+        set units = append(units, gs_source_part(j_str(unit[0]), j_num(unit[1]) + delta, j_num(unit[2]) + delta))
+        set i = i + 1
+    }
+    context = gs_source_context(j_join(units), combined)
+    return combined
+}
+
 fn app_format(file: File, parts: AppParts) -> Text {
     var sections: List<Text> = []
     var first = 0

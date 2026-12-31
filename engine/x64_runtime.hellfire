@@ -1,0 +1,372 @@
+record AttRow {
+    op: Text,
+    args: Text,
+    instruction: AttInstruction
+}
+
+record AttLayout {
+    offsets: List<Int>,
+    targets: List<Int>,
+    wide: List<Bool>
+}
+
+fn att_align(arg: Text) -> Int {
+    n = j_num(arg)
+    if n < 0 or n > 4 {
+        fail("InvalidAlignment  Expected an x64 runtime alignment of at most 16 bytes.")
+    }
+    sizes = [1, 2, 4, 8, 16]
+    return sizes[n]
+}
+
+fn att_nops(n: Int) -> List<Int> {
+    short = [[], [144], [102, 144], [15, 31, 0], [15, 31, 64, 0], [15, 31, 68, 0, 0], [102, 15, 31, 68, 0, 0], [15, 31, 128, 0, 0, 0, 0]]
+    if n < 8 {
+        return short[n]
+    }
+    var prefix: List<Int> = []
+    if n == 9 {
+        set prefix = [102]
+    } else if n > 9 {
+        set prefix = append(check_fill(n - 9, 102), 46)
+    }
+    return link_append(prefix, [15, 31, 132, 0, 0, 0, 0, 0])
+}
+
+fn att_row(line: Text) -> AttRow {
+    if gs_ends(line, ":") {
+        return AttRow("label", slice(line, 0, byte_count(line) - 1), att_bytes([]))
+    }
+    at = native_character(line, 0, 9)
+    op = slice(line, 0, at)
+    args = gs_trim(att_after(line, at))
+    if j_char(op, 0) == 46 {
+        return AttRow(op, args, att_bytes([]))
+    }
+    return AttRow(op, args, att_instruction(op, args))
+}
+
+fn att_layout(rows: List<AttRow>) -> AttLayout {
+    var labels: List<LinkSymbol> = []
+    var i = 0
+    while i < len(rows) {
+        row = rows[i]
+        if row.op == "label" {
+            set labels = append(labels, LinkSymbol(row.args, 1, i, false))
+        }
+        set i = i + 1
+    }
+    names = link_index(labels)
+    var targets = check_fill(len(rows), -1)
+    var wide: List<Bool> = []
+    set i = 0
+    while i < len(rows) {
+        item = rows[i].instruction
+        if item.kind == "branch" {
+            slot = link_lookup(names, item.target)
+            if slot < 0 {
+                fail("UndefinedSymbol  Missing x64 branch target " + item.target)
+            }
+            set targets = put(targets, i, labels[slot].offset)
+        }
+        set wide = append(wide, false)
+        set i = i + 1
+    }
+    var offsets = check_fill(len(rows) + 1, 0)
+    var changed = true
+    while changed {
+        set changed = false
+        var pc = 0
+        set i = 0
+        while i < len(rows) {
+            row = rows[i]
+            set offsets = put(offsets, i, pc)
+            if row.op == ".p2align" {
+                set pc = link_align(pc, att_align(row.args))
+            } else if wide[i] {
+                if row.op == "jmp" {
+                    set pc = pc + 5
+                } else {
+                    set pc = pc + 6
+                }
+            } else {
+                set pc = pc + len(row.instruction.bytes)
+            }
+            set i = i + 1
+        }
+        set offsets = put(offsets, i, pc)
+        var growth = 0
+        var prior: List<Int> = []
+        set i = 0
+        while i < len(rows) {
+            set prior = append(prior, growth)
+            if targets[i] >= 0 and not wide[i] {
+                var delta = offsets[targets[i]] - offsets[i + 1]
+                if targets[i] < i {
+                    set delta = delta - (growth - prior[targets[i]])
+                }
+                if not att_short(delta) {
+                    set wide = put(wide, i, true)
+                    set changed = true
+                    if rows[i].op == "jmp" {
+                        set growth = growth + 3
+                    } else {
+                        set growth = growth + 4
+                    }
+                }
+            }
+            set i = i + 1
+        }
+    }
+    return AttLayout(offsets, targets, wide)
+}
+
+fn att_prologue(row: AttRow, pc: Int) -> List<Int> {
+    if pc > 255 {
+        fail("InvalidUnwind  Windows prologue exceeds 255 bytes.")
+    }
+    if row.op == ".seh_pushreg" {
+        return [pc, att_base(row.args) * 16]
+    }
+    if row.op == ".seh_stackalloc" {
+        size = j_num(row.args)
+        if size < 8 or size % 8 != 0 or size > 4294967295 {
+            fail("InvalidUnwind  Invalid x64 stack allocation.")
+        }
+        if size <= 128 {
+            return [pc, 2 + (size / 8 - 1) * 16]
+        }
+        if size < 524288 {
+            return link_u16([pc, 1], size / 8)
+        }
+        return link_u32([pc, 17], size)
+    }
+    if row.op == ".seh_savexmm" {
+        parts = gs_split(row.args, 44)
+        if len(parts) == 2 {
+            xmm = att_register(parts[0])
+            offset = j_num(gs_trim(parts[1]))
+            if xmm.kind == "xmm" and offset >= 0 and offset % 16 == 0 and offset < 1048576 {
+                return link_u16([pc, 8 + xmm.reg * 16], offset / 16)
+            }
+        }
+        fail("InvalidUnwind  Invalid x64 saved vector register.")
+    }
+    fail("UnsupportedInstruction  Unsupported x64 directive " + row.op)
+}
+
+fn att_text(rows: List<AttRow>, part: Text, windows: Bool) -> LinkUnit {
+    layout = att_layout(rows)
+    var symbols: List<LinkSymbol> = []
+    var fixes: List<LinkFix> = []
+    var code: List<Int> = []
+    var unwind: List<Int> = []
+    var saves: List<Int> = []
+    var start = -1
+    var ended = false
+    var export = ""
+    var i = 0
+    while i < len(rows) {
+        row = rows[i]
+        item = row.instruction
+        pc = layout.offsets[i]
+        after = layout.offsets[i + 1]
+        if len(code) != pc {
+            fail("InvalidLayout  Incorrect instruction size in x64 runtime.")
+        }
+        if row.op == ".globl" {
+            set export = row.args
+        } else if row.op == "label" {
+            if not gs_starts(row.args, ".LBB") {
+                set symbols = append(symbols, LinkSymbol(row.args, 1, pc, row.args == export))
+            }
+        } else if row.op == ".p2align" {
+            set code = link_append(code, att_nops(after - pc))
+        } else if windows and row.op == ".seh_proc" and start < 0 {
+            set start = pc
+            set symbols = append(symbols, LinkSymbol(".pdata." + part, 1, pc, false))
+        } else if row.op == ".seh_endprologue" and start >= 0 and len(unwind) == 0 {
+            if pc - start > 255 or len(saves) > 510 {
+                fail("InvalidUnwind  Windows prologue exceeds unwind limits.")
+            }
+            set unwind = link_append([1, pc - start, len(saves) / 2, 0], saves)
+            set unwind = link_pad(unwind, link_align(len(unwind), 4))
+            set symbols = append(symbols, LinkSymbol(".unwind." + part, 2, 0, false))
+        } else if row.op == ".seh_endproc" and len(unwind) > 0 and not ended {
+            set ended = true
+            set symbols = append(symbols, LinkSymbol(".pend." + part, 1, pc, false))
+        } else if gs_starts(row.op, ".seh_") and start >= 0 and len(unwind) == 0 {
+            set saves = link_append(att_prologue(row, pc - start), saves)
+        } else if gs_starts(row.op, ".") {
+            fail("UnsupportedInstruction  Invalid x64 code directive " + row.op)
+        } else if item.kind == "branch" {
+            delta = layout.offsets[layout.targets[i]] - after
+            if not layout.wide[i] {
+                set code = link_u8(append(code, item.bytes[0]), delta)
+            } else if row.op == "jmp" {
+                set code = link_u32(append(code, 233), delta)
+            } else {
+                set code = link_u32(append(append(code, 15), item.bytes[0] + 16), delta)
+            }
+        } else {
+            if item.target != "" {
+                set fixes = append(fixes, LinkFix(1, pc + item.offset, item.kind, item.target, item.addend))
+            }
+            set code = link_append(code, item.bytes)
+        }
+        set i = i + 1
+    }
+    if start >= 0 and not ended {
+        fail("InvalidUnwind  Incomplete Windows unwind record.")
+    }
+    return LinkUnit(code, unwind, [], 0, symbols, fixes)
+}
+
+fn att_string(raw: Text) -> List<Int> {
+    if byte_count(raw) < 2 or not gs_starts(raw, "\"") or not gs_ends(raw, "\"") {
+        fail("UnsupportedInstruction  Expected a quoted x64 byte string.")
+    }
+    var bytes: List<Int> = []
+    var i = 1
+    while i + 1 < byte_count(raw) {
+        b = byte_at(raw, i)
+        if b != 92 {
+            set bytes = append(bytes, b)
+        } else {
+            set i = i + 1
+            ch = j_char(raw, i)
+            if ch == 110 {
+                set bytes = append(bytes, 10)
+            } else if ch == 34 or ch == 92 {
+                set bytes = append(bytes, ch)
+            } else if native_prefix_at(raw, i, "000") {
+                set bytes = append(bytes, 0)
+                set i = i + 2
+            } else {
+                fail("UnsupportedInstruction  Unknown escape in " + raw)
+            }
+        }
+        set i = i + 1
+    }
+    return append(bytes, 0)
+}
+
+fn att_data(rows: List<AttRow>, section: Int) -> LinkUnit {
+    var data: List<Int> = []
+    var symbols: List<LinkSymbol> = []
+    var export = ""
+    var i = 0
+    while i < len(rows) {
+        op = rows[i].op
+        args = rows[i].args
+        if op == ".globl" {
+            set export = args
+        } else if op == "label" {
+            set symbols = append(symbols, LinkSymbol(args, section, len(data), args == export))
+        } else if op == ".p2align" {
+            set data = link_pad(data, link_align(len(data), att_align(args)))
+        } else if op == ".asciz" {
+            set data = link_append(data, att_string(args))
+        } else if op == ".zero" {
+            parts = gs_split(args, 44)
+            count = j_num(parts[0])
+            var value = 0
+            if len(parts) == 2 {
+                set value = j_num(gs_trim(parts[1]))
+            }
+            if len(parts) > 2 or count < 0 or count > 16777216 or value < 0 or value > 255 {
+                fail("UnsupportedInstruction  Invalid x64 fill directive.")
+            }
+            set data = link_append(data, check_fill(count, value))
+        } else if op == ".byte" {
+            set data = link_u8(data, j_num(args))
+        } else if op == ".short" {
+            set data = link_u16(data, j_num(args))
+        } else if op == ".long" {
+            set data = link_u32(data, j_num(args))
+        } else if op == ".quad" {
+            set data = link_u64(data, j_num(args))
+        } else {
+            fail("UnsupportedInstruction  Invalid x64 data directive " + op)
+        }
+        set i = i + 1
+    }
+    if section == 4 {
+        set i = 0
+        while i < len(data) {
+            if data[i] != 0 {
+                fail("InvalidObject  Nonzero initializer in BSS.")
+            }
+            set i = i + 1
+        }
+        return LinkUnit([], [], [], len(data), symbols, [])
+    }
+    return LinkUnit([], data, [], 0, symbols, [])
+}
+
+fn att_runtime(source: Text, windows: Bool) -> LinkUnit {
+    lines = gs_split(source, 10)
+    var symbols: List<LinkSymbol> = []
+    var fixes: List<LinkFix> = []
+    var code: List<Int> = []
+    var rodata: List<Int> = []
+    var bss = 0
+    var i = 0
+    while i < len(lines) {
+        header = gs_trim(lines[i])
+        if header == "" {
+            set i = i + 1
+        } else {
+            part = text(i)
+            row = att_row(header)
+            if row.op != ".section" {
+                fail("UnsupportedInstruction  Expected an x64 runtime section at line " + text(i + 1))
+            }
+            set i = i + 1
+            var rows: List<AttRow> = []
+            while i < len(lines) and not gs_starts(gs_trim(lines[i]), ".section") {
+                line = gs_trim(lines[i])
+                if line != "" {
+                    set rows = append(rows, att_row(line))
+                }
+                set i = i + 1
+            }
+            var unit = LinkUnit([], [], [], 0, [], [])
+            if gs_starts(row.args, ".text") {
+                set unit = att_text(rows, part, windows)
+            } else if gs_starts(row.args, ".rodata") or gs_starts(row.args, ".rdata") {
+                set unit = att_data(rows, 2)
+            } else if gs_starts(row.args, ".bss") {
+                set unit = att_data(rows, 4)
+            } else {
+                fail("UnsupportedInstruction  Unknown x64 section " + row.args)
+            }
+            bases = [0, link_align(len(code), 16), link_align(len(rodata), 16), 0, link_align(bss, 16)]
+            if len(unit.code) > 0 {
+                set symbols = append(symbols, LinkSymbol(".atom.text." + part, 1, bases[1], false))
+                set code = link_append(link_pad(code, bases[1]), unit.code)
+            }
+            if len(unit.rodata) > 0 {
+                set symbols = append(symbols, LinkSymbol(".atom.data." + part, 2, bases[2], false))
+                set rodata = link_append(link_pad(rodata, bases[2]), unit.rodata)
+            }
+            if unit.bss > 0 {
+                set symbols = append(symbols, LinkSymbol(".atom.bss." + part, 4, bases[4], false))
+                set bss = bases[4] + unit.bss
+            }
+            var j = 0
+            while j < len(unit.symbols) {
+                sym = unit.symbols[j]
+                set symbols = append(symbols, LinkSymbol(sym.name, sym.section, sym.offset + bases[sym.section], sym.public))
+                set j = j + 1
+            }
+            set j = 0
+            while j < len(unit.fixups) {
+                fix = unit.fixups[j]
+                set fixes = append(fixes, LinkFix(1, fix.offset + bases[1], fix.kind, fix.name, fix.addend))
+                set j = j + 1
+            }
+        }
+    }
+    return LinkUnit(code, rodata, [], bss, link_imports(symbols, fixes), fixes)
+}

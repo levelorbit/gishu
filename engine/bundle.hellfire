@@ -1,0 +1,167 @@
+record BundleEntry {
+    name: Text,
+    start: Int,
+    size: Int
+}
+
+record Bundle {
+    bytes: List<Int>,
+    entries: List<BundleEntry>
+}
+
+record BundleFile {
+    name: Text,
+    bytes: List<Int>
+}
+
+fn bundle_open(bytes: List<Int>) -> Bundle {
+    if len(bytes) < 4 or bytes[0] != 71 or bytes[1] != 83 or bytes[2] != 55 or bytes[3] != 1 {
+        fail("InvalidBundle  Missing or incompatible Hellfire runtime.")
+    }
+    var entries: List<BundleEntry> = []
+    var i = 4
+    while i < len(bytes) {
+        if i + 5 > len(bytes) {
+            fail("InvalidBundle  Incomplete resource header.")
+        }
+        n = bytes[i]
+        size = link_read32(bytes, i + 1)
+        if n == 0 or i + 5 + n + size > len(bytes) {
+            fail("InvalidBundle  Resource outside the executable.")
+        }
+        name = os_utf8(bytes, i + 5, n)
+        set i = i + 5 + n
+        set entries = append(entries, BundleEntry(name, i, size))
+        set i = i + size
+    }
+    return Bundle(bytes, entries)
+}
+
+fn bundle_entry(bundle: Bundle, name: Text) -> BundleEntry {
+    var i = 0
+    while i < len(bundle.entries) {
+        if bundle.entries[i].name == name {
+            return bundle.entries[i]
+        }
+        set i = i + 1
+    }
+    fail("InvalidBundle  Missing " + name)
+}
+
+fn bundle_text(bundle: Bundle, name: Text) -> Text {
+    item = bundle_entry(bundle, name)
+    return os_utf8(bundle.bytes, item.start, item.size)
+}
+
+fn bundle_bytes(bundle: Bundle, name: Text) -> List<Int> {
+    item = bundle_entry(bundle, name)
+    var out: List<Int> = []
+    set out = reserve(out, item.size)
+    var i = 0
+    while i < item.size {
+        set out = append(out, bundle.bytes[item.start + i])
+        set i = i + 1
+    }
+    return out
+}
+
+fn bundle_pack(files: List<BundleFile>) -> Bundle {
+    var bytes = [71, 83, 55, 1]
+    var i = 0
+    while i < len(files) {
+        item = files[i]
+        n = byte_count(item.name)
+        if n == 0 or n > 255 or len(item.bytes) > 4294967295 {
+            fail("InvalidBundle  Invalid resource name or size.")
+        }
+        set bytes = append(bytes, n)
+        size = len(item.bytes)
+        set bytes = append(bytes, size % 256)
+        set bytes = append(bytes, size / 256 % 256)
+        set bytes = append(bytes, size / 65536 % 256)
+        set bytes = append(bytes, size / 16777216)
+        var j = 0
+        while j < n {
+            set bytes = append(bytes, byte_at(item.name, j))
+            set j = j + 1
+        }
+        set j = 0
+        while j < size {
+            set bytes = append(bytes, item.bytes[j])
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return bundle_open(bytes)
+}
+
+fn bundle_unit(bytes: List<Int>, target: Text) -> LinkUnit {
+    var symbol = "gi_bundle"
+    if target == "macos-arm64" {
+        set symbol = "_gi_bundle"
+    }
+    payload = link_append(link_u64([], len(bytes)), bytes)
+    return LinkUnit([], payload, [], 0, [LinkSymbol(symbol, 2, 0, true)], [])
+}
+
+fn bundle_digest(data: List<Int>) -> Text {
+    bytes = os_sha_bytes(data, 0, len(data))
+    alphabet = "0123456789abcdef"
+    var digest = ""
+    var i = 0
+    while i < len(bytes) {
+        a = bytes[i] / 16
+        b = bytes[i] % 16
+        set digest = digest + slice(alphabet, a, a + 1) + slice(alphabet, b, b + 1)
+        set i = i + 1
+    }
+    return digest
+}
+
+fn bundle_runtime(root: Text) -> List<BundleFile> {
+    var files: List<BundleFile> = []
+    names = ["host", "values", "filter", "service", "engine", "arena", "measure", "trial", "darwin", "clock", "account"]
+    var i = 0
+    while i < len(names) {
+        name = names[i] + ".s"
+        set files = append(files, BundleFile(name, link_text([], os_read(root + "runtime/" + name))))
+        set i = i + 1
+    }
+    sources = ["x64.c", "x64.h", "portable.c", "portable.h", "xhost.c", "xhost_linux.h", "xhost_windows.h", "xhost_sha.h", "xmeasure.c", "xmain.c"]
+    var inventory = ""
+    set i = 0
+    while i < len(sources) {
+        name = sources[i]
+        set inventory = inventory + os_sha(os_read(root + "runtime/" + name)) + "  " + name + "\n"
+        set i = i + 1
+    }
+    targets = ["linux-x64", "windows-x64"]
+    objects = ["x64", "xhost", "xmeasure", "xmain"]
+    var assembly: List<Text> = []
+    set i = 0
+    while i < len(targets) * len(objects) {
+        name = targets[i / len(objects)] + "/" + objects[i % len(objects)] + ".s"
+        source = os_read(root + "runtime/" + name)
+        set inventory = inventory + os_sha(source) + "  " + name + "\n"
+        set assembly = append(assembly, source)
+        set i = i + 1
+    }
+    if inventory != os_read(root + "runtime/x64.sha256") {
+        fail("RuntimeMismatch  Verify runtime/x64.sha256 and the corresponding x64 sources.")
+    }
+    set i = 0
+    while i < len(assembly) {
+        target = targets[i / len(objects)]
+        name = target + "-" + objects[i % len(objects)] + ".o"
+        unit = att_runtime(assembly[i], target == "windows-x64")
+        var data: List<Int> = []
+        if target == "linux-x64" {
+            set data = elf_object(unit)
+        } else {
+            set data = pe_object(unit)
+        }
+        set files = append(files, BundleFile(name, data))
+        set i = i + 1
+    }
+    return files
+}

@@ -1,0 +1,162 @@
+record LinkSymbol {
+    name: Text,
+    section: Int,
+    offset: Int,
+    public: Bool
+}
+
+record LinkFix {
+    section: Int,
+    offset: Int,
+    kind: Text,
+    name: Text,
+    addend: Int
+}
+
+record LinkUnit {
+    code: List<Int>,
+    rodata: List<Int>,
+    data: List<Int>,
+    bss: Int,
+    symbols: List<LinkSymbol>,
+    fixups: List<LinkFix>
+}
+
+record LinkIndex {
+    symbols: List<LinkSymbol>,
+    slots: List<Int>
+}
+
+fn link_index(symbols: List<LinkSymbol>) -> LinkIndex {
+    var slots = check_fill(len(symbols) * 2 + 1, -1)
+    var i = 0
+    while i < len(symbols) {
+        name = symbols[i].name
+        var bucket = check_hash(name, len(slots))
+        while slots[bucket] >= 0 {
+            if symbols[slots[bucket]].name == name {
+                fail("DuplicateSymbol  " + name)
+            }
+            set bucket = (bucket + 1) % len(slots)
+        }
+        set slots = put(slots, bucket, i)
+        set i = i + 1
+    }
+    return LinkIndex(symbols, slots)
+}
+
+fn link_lookup(index: LinkIndex, name: Text) -> Int {
+    var bucket = check_hash(name, len(index.slots))
+    while index.slots[bucket] >= 0 and index.symbols[index.slots[bucket]].name != name {
+        set bucket = (bucket + 1) % len(index.slots)
+    }
+    return index.slots[bucket]
+}
+
+fn link_align(n: Int, alignment: Int) -> Int {
+    if n < 0 or alignment < 1 {
+        fail("InvalidAlignment  Negative offset or nonpositive alignment.")
+    }
+    return n + (alignment - n % alignment) % alignment
+}
+
+fn link_pad(data: List<Int>, size: Int) -> List<Int> {
+    if size < len(data) {
+        fail("InvalidLayout  Overlapping output sections.")
+    }
+    var out = reserve(data, size)
+    while len(out) < size {
+        set out = append(out, 0)
+    }
+    return out
+}
+
+fn link_append(data: List<Int>, source: List<Int>) -> List<Int> {
+    var out = reserve(data, len(data) + len(source))
+    var i = 0
+    while i < len(source) {
+        set out = append(out, source[i])
+        set i = i + 1
+    }
+    return out
+}
+
+fn link_text(data: List<Int>, s: Text) -> List<Int> {
+    var out = data
+    var i = 0
+    while i < byte_count(s) {
+        set out = append(out, byte_at(s, i))
+        set i = i + 1
+    }
+    return out
+}
+
+fn link_low(value: Int) -> Int {
+    return (value % 256 + 256) % 256
+}
+
+fn link_high(value: Int) -> Int {
+    return (value - link_low(value)) / 256
+}
+
+fn link_u8(data: List<Int>, value: Int) -> List<Int> {
+    return append(data, link_low(value))
+}
+
+fn link_u16(data: List<Int>, value: Int) -> List<Int> {
+    return append(append(data, link_low(value)), link_low(link_high(value)))
+}
+
+fn link_u32(data: List<Int>, value: Int) -> List<Int> {
+    v = (value % 4294967296 + 4294967296) % 4294967296
+    var out = append(data, v % 256)
+    set out = append(out, v / 256 % 256)
+    set out = append(out, v / 65536 % 256)
+    return append(out, v / 16777216)
+}
+
+fn link_u64(data: List<Int>, value: Int) -> List<Int> {
+    low = (value % 4294967296 + 4294967296) % 4294967296
+    return link_u32(link_u32(data, low), (value - low) / 4294967296)
+}
+
+fn link_set8(data: List<Int>, at: Int, value: Int) -> List<Int> {
+    return put(data, at, link_low(value))
+}
+
+fn link_set16(data: List<Int>, at: Int, value: Int) -> List<Int> {
+    return put(put(data, at, link_low(value)), at + 1, link_low(link_high(value)))
+}
+
+fn link_set32(data: List<Int>, at: Int, value: Int) -> List<Int> {
+    v = (value % 4294967296 + 4294967296) % 4294967296
+    var out = put(data, at, v % 256)
+    set out = put(out, at + 1, v / 256 % 256)
+    set out = put(out, at + 2, v / 65536 % 256)
+    return put(out, at + 3, v / 16777216)
+}
+
+fn link_set64(data: List<Int>, at: Int, value: Int) -> List<Int> {
+    low = (value % 4294967296 + 4294967296) % 4294967296
+    return link_set32(link_set32(data, at, low), at + 4, (value - low) / 4294967296)
+}
+
+fn link_read8(data: List<Int>, at: Int) -> Int {
+    return data[at]
+}
+
+fn link_read16(data: List<Int>, at: Int) -> Int {
+    return data[at] + data[at + 1] * 256
+}
+
+fn link_read32(data: List<Int>, at: Int) -> Int {
+    return link_read16(data, at) + link_read16(data, at + 2) * 65536
+}
+
+fn link_read64(data: List<Int>, at: Int) -> Int {
+    var high = link_read32(data, at + 4)
+    if high >= 2147483648 {
+        set high = high - 4294967296
+    }
+    return high * 4294967296 + link_read32(data, at)
+}

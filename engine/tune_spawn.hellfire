@@ -1,0 +1,39 @@
+fn tu_payload(result: TuSamples) -> Text {
+    payload = "[" + j_quote(result.reason) + "," + text(result.pooled) + "," + text(result.peak) + "," + gs_ints(result.raw)
+    return payload + "," + text(result.allocations) + "," + text(result.requested_bytes) + "," + text(result.heap_allocations) + "," + text(result.heap_requested_bytes) + "]"
+}
+
+fn tu_spawn(image: Text, unit: Unit, d: Decl, workload: TuWorkload, index: Int, limits: Limits) -> TuSamples {
+    request = "[" + j_quote(unit.file.source) + "," + j_quote(d.name) + "," + gs_ints(workload.inputs) + "," + text(index)
+    budget = "," + text(limits.started) + "," + text(limits.timeout) + "," + text(limits.memory_bytes) + "]"
+    reply = worker_request(image, "@measure", request + budget)
+    if reply.status != 0 {
+        return tu_unmetered([], 0, 0, "The timing worker did not return a result")
+    }
+    return tu_unpack(reply.body)
+}
+
+fn tu_receive(embedded: Bool, source: Text) -> Int {
+    request = j_array(j_parse(os_read("-")))
+    if len(request) != 7 {
+        fail("Arguments  Expected a measurement request.")
+    }
+    model = j_str(request[0])
+    name = j_str(request[1])
+    inputs = tu_numbers(request[2])
+    index = j_num(request[3])
+    if index < 0 or index >= 4 or embedded and model != source {
+        fail("Arguments  Invalid measurement request.")
+    }
+    budget = Limits(-1, -1, -1, j_num(request[5]), j_num(request[6]), j_num(request[4]))
+    unit = ev_engine(syn_compile(model), false)
+    check = ev_validate_scenario(unit, name, inputs)
+    if check.code != "" {
+        fail(gs_fault(unit.file, check))
+    }
+    d = unit.decls[gs_lookup(unit, name)]
+    workload = tu_workload(unit, d, inputs)
+    prepared = ev_engine(unit, index >= 2)
+    result = tu_collect(prepared, d, workload, tu_arena(index), budget)
+    return os_print(1, tu_payload(result))
+}

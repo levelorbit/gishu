@@ -1,0 +1,258 @@
+record PeReferences {
+    fixes: List<LinkFix>,
+    targets: List<Int>,
+    unwind_size: Int
+}
+
+fn pe_references(unit: LinkUnit, index: LinkIndex) -> PeReferences {
+    var fixes = unit.fixups
+    sizes = [0, len(unit.code), len(unit.rodata), len(unit.data), unit.bss]
+    var last_end = 0
+    var unwind_size = 0
+    var i = 0
+    while i < len(unit.symbols) {
+        symbol = unit.symbols[i]
+        if symbol.name == "" or symbol.section < 0 or symbol.section > 4 or symbol.offset < 0 or symbol.offset > sizes[symbol.section] {
+            fail("InvalidObject  Invalid COFF symbol '" + symbol.name + "'.")
+        }
+        if gs_starts(symbol.name, ".pdata.") {
+            key = slice(symbol.name, 7, byte_count(symbol.name))
+            end = link_lookup(index, ".pend." + key)
+            info = link_lookup(index, ".unwind." + key)
+            if end < 0 or info < 0 or symbol.section != 1 or symbol.offset < last_end or unit.symbols[end].section != 1 or unit.symbols[end].offset <= symbol.offset {
+                fail("InvalidUnwind  Missing or overlapping Windows function range for '" + key + "'.")
+            }
+            data = unit.symbols[info]
+            if data.section != 2 or data.offset % 4 != 0 or data.offset + 4 > len(unit.rodata) {
+                fail("InvalidUnwind  Invalid Windows unwind record for '" + key + "'.")
+            }
+            if unit.rodata[data.offset] != 1 {
+                fail("UnsupportedObject  Expected version 1 Windows unwind data without handlers or chaining.")
+            }
+            prologue = unit.rodata[data.offset + 1]
+            codes = unit.rodata[data.offset + 2]
+            if prologue > unit.symbols[end].offset - symbol.offset or data.offset + 4 + link_align(2 * codes, 4) > len(unit.rodata) {
+                fail("InvalidUnwind  Invalid Windows prologue or truncated unwind codes for '" + key + "'.")
+            }
+            set fixes = append(fixes, LinkFix(5, unwind_size, "rva32", symbol.name, 0))
+            set fixes = append(fixes, LinkFix(5, unwind_size + 4, "rva32", unit.symbols[end].name, 0))
+            set fixes = append(fixes, LinkFix(5, unwind_size + 8, "rva32", data.name, 0))
+            set unwind_size = unwind_size + 12
+            set last_end = unit.symbols[end].offset
+        }
+        set i = i + 1
+    }
+    var targets: List<Int> = []
+    set i = 0
+    while i < len(fixes) {
+        fix = fixes[i]
+        if i < len(unit.fixups) and (fix.section < 1 or fix.section > 3 or fix.offset < 0 or fix.offset + 4 > sizes[fix.section] or fix.kind == "abs64" and fix.offset + 8 > sizes[fix.section]) {
+            fail("InvalidRelocation  COFF reference outside its section.")
+        }
+        target = link_lookup(index, fix.name)
+        if target < 0 {
+            fail("UndefinedSymbol  " + fix.name)
+        }
+        set targets = append(targets, target)
+        set i = i + 1
+    }
+    return PeReferences(fixes, targets, unwind_size)
+}
+
+fn pe_kind(kind: Text) -> Int {
+    if kind == "abs64" {
+        return 1
+    }
+    if kind == "abs32" {
+        return 2
+    }
+    if kind == "rva32" {
+        return 3
+    }
+    if kind == "rel32" {
+        return 4
+    }
+    fail("UnsupportedRelocation  Unsupported AMD64 relocation '" + kind + "'.")
+}
+
+fn pe_patch(image: List<Int>, refs: PeReferences, files: List<Int>, bases: List<Int>, addresses: List<Int>) -> List<Int> {
+    var out = image
+    var i = 0
+    while i < len(refs.fixes) {
+        fix = refs.fixes[i]
+        at = files[fix.section] + fix.offset
+        kind = pe_kind(fix.kind)
+        var value = fix.addend
+        if len(bases) == 0 {
+            if kind == 4 {
+                set value = value + 4
+            }
+        } else {
+            set value = value + addresses[refs.targets[i]]
+            if kind == 4 {
+                set value = value - (bases[fix.section] + fix.offset)
+            } else if kind == 1 {
+                set value = value + pe_image_base()
+            } else if kind == 2 {
+                fail("UnsupportedRelocation  Absolute 32-bit addresses do not fit the PE32+ image base.")
+            }
+        }
+        var width = 4
+        if kind == 1 {
+            set width = 8
+        } else if value < -2147483648 or value > 4294967295 or kind == 4 and value > 2147483647 or kind == 3 and len(bases) != 0 and value < 0 {
+            fail("RelocationOverflow  AMD64 relocation out of range for '" + fix.name + "'.")
+        }
+        var n = 0
+        while n < width {
+            byte = link_low(value)
+            set out = put(out, at + n, byte)
+            set value = (value - byte) / 256
+            set n = n + 1
+        }
+        set i = i + 1
+    }
+    return out
+}
+
+fn pe_file_header(count: Int, table: Int, symbols: Int, optional: Int, flags: Int) -> List<Int> {
+    var header = link_u16([100, 134], count)
+    set header = link_u32(header, 0)
+    set header = link_u32(header, table)
+    set header = link_u32(header, symbols)
+    return link_u16(link_u16(header, optional), flags)
+}
+
+fn pe_section_header(name: Text, size: Int, address: Int, raw_size: Int, raw: Int, relocs: Int, count: Int, flags: Int) -> List<Int> {
+    var header = link_pad(link_text([], name), 8)
+    set header = link_u32(header, size)
+    set header = link_u32(header, address)
+    set header = link_u32(header, raw_size)
+    set header = link_u32(header, raw)
+    set header = link_u32(header, relocs)
+    set header = link_u32(header, 0)
+    if count >= 65535 {
+        return link_u32(link_u32(header, 65535), flags + 16777216)
+    }
+    return link_u32(link_u32(header, count), flags)
+}
+
+fn coff_emit_symbols(symbols: List<LinkSymbol>) -> List<Int> {
+    var entries: List<Int> = []
+    var strings = [0, 0, 0, 0]
+    var i = 0
+    while i < len(symbols) {
+        symbol = symbols[i]
+        var row: List<Int> = []
+        if byte_count(symbol.name) <= 8 {
+            set row = link_pad(link_text([], symbol.name), 8)
+        } else {
+            set row = link_u32([0, 0, 0, 0], len(strings))
+            var j = 0
+            while j < byte_count(symbol.name) {
+                set strings = append(strings, byte_at(symbol.name, j))
+                set j = j + 1
+            }
+            set strings = append(strings, 0)
+        }
+        set row = link_u32(row, symbol.offset)
+        set row = link_u16(row, symbol.section)
+        var kind = 0
+        if symbol.public and symbol.section == 1 {
+            set kind = 32
+        }
+        set row = link_u16(row, kind)
+        var storage = 3
+        if symbol.public or symbol.section == 0 {
+            set storage = 2
+        }
+        set row = link_u16(row, storage)
+        var j = 0
+        while j < len(row) {
+            set entries = append(entries, row[j])
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return link_append(entries, link_set32(strings, 0, len(strings)))
+}
+
+fn coff_emit_relocs(refs: PeReferences, section: Int) -> List<Int> {
+    var rows: List<Int> = []
+    var i = 0
+    while i < len(refs.fixes) {
+        fix = refs.fixes[i]
+        if fix.section == section {
+            row = link_u16(link_u32(link_u32([], fix.offset), refs.targets[i]), pe_kind(fix.kind))
+            var j = 0
+            while j < 10 {
+                set rows = append(rows, row[j])
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    return rows
+}
+
+fn pe_object(unit: LinkUnit) -> List<Int> {
+    refs = pe_references(unit, link_index(unit.symbols))
+    var count = 4
+    if refs.unwind_size > 0 {
+        set count = 5
+    }
+    names = ["", ".text", ".rdata", ".data", ".bss", ".pdata"]
+    flags = [0, arm_hex("60500020"), arm_hex("40500040"), arm_hex("C0500040"), arm_hex("C0500080"), arm_hex("40300040")]
+    empty: List<Int> = []
+    sections = [empty, unit.code, unit.rodata, unit.data, empty, check_fill(refs.unwind_size, 0)]
+    var files = [0]
+    var headers: List<Int> = []
+    var blocks: List<List<Int>> = []
+    var cursor = 20 + 40 * count
+    var i = 1
+    while i <= count {
+        set files = append(files, cursor)
+        var raw = cursor
+        var size = len(sections[i])
+        if size == 0 {
+            set raw = 0
+        }
+        if i == 4 {
+            set size = unit.bss
+        }
+        set blocks = append(blocks, sections[i])
+        set cursor = cursor + len(sections[i])
+        rows = coff_emit_relocs(refs, i)
+        n = len(rows) / 10
+        var relocs = 0
+        if n > 0 {
+            set relocs = cursor
+            if n >= 65535 {
+                set blocks = append(blocks, link_pad(link_u32([], n + 1), 10))
+                set cursor = cursor + 10
+            }
+            set blocks = append(blocks, rows)
+            set cursor = cursor + len(rows)
+        }
+        set headers = link_append(headers, pe_section_header(names[i], 0, 0, size, raw, relocs, n, flags[i]))
+        set i = i + 1
+    }
+    table = coff_emit_symbols(unit.symbols)
+    if cursor + len(table) >= 4294967296 or unit.bss >= 4294967296 {
+        fail("ObjectTooLarge  COFF offsets must fit 32 bits.")
+    }
+    set blocks = append(blocks, table)
+    header = pe_file_header(count, cursor, len(unit.symbols), 0, 0)
+    var out = reserve(link_append(header, headers), cursor + len(table))
+    set i = 0
+    while i < len(blocks) {
+        block_bytes = blocks[i]
+        var j = 0
+        while j < len(block_bytes) {
+            set out = append(out, block_bytes[j])
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return pe_patch(out, refs, files, [], [])
+}

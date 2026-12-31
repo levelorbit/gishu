@@ -1,0 +1,175 @@
+record X64Pool {
+    sites: List<Int>,
+    bytes: List<Int>,
+    symbols: List<LinkSymbol>
+}
+
+fn x64_literals(program: Program, roots: List<Int>) -> X64Pool {
+    file = program.file
+    var names = check_fill(len(file.tokens) * 2 + 1, -1)
+    var sites = check_fill(len(file.tokens), -1)
+    var keys: List<Text> = []
+    var data: List<Int> = []
+    var symbols: List<LinkSymbol> = []
+    var i = 0
+    while i < len(roots) {
+        d = program.definitions[roots[i]]
+        var at = d.body + 1
+        while at < d.end - 1 {
+            token = word(file, at)
+            if byte_at(token, 0) == 34 {
+                index = inf_probe(keys, names, token)
+                if names[index] < 0 {
+                    set symbols = append(symbols, LinkSymbol(".str." + text(len(keys)), 2, len(data), false))
+                    set names = put(names, index, len(keys))
+                    set keys = append(keys, token)
+                    value = syn_decode(token)
+                    n = byte_count(value)
+                    header = link_u64(link_u64(link_u64(link_u64([], -1), 0), n), n)
+                    var k = 0
+                    while k < len(header) {
+                        set data = append(data, header[k])
+                        set k = k + 1
+                    }
+                    set k = 0
+                    while k < n {
+                        set data = append(data, byte_at(value, k))
+                        set k = k + 1
+                    }
+                    while len(data) % 8 != 0 {
+                        set data = append(data, 0)
+                    }
+                }
+                set sites = put(sites, at, names[index])
+            }
+            set at = at + 1
+        }
+        set i = i + 1
+    }
+    return X64Pool(sites, data, symbols)
+}
+
+record X64Plan {
+    pool: X64Pool,
+    takes: List<Int>,
+    guards: List<Int>
+}
+
+fn x64_plan(program: Program, roots: List<Int>, marked: List<Int>) -> X64Plan {
+    guards = port_guards(program).guards
+    pool = x64_literals(program, roots)
+    var takes = check_fill(len(program.definitions), 0)
+    var i = 0
+    while i < len(roots) {
+        id = roots[i]
+        d = program.definitions[id]
+        if marked[id] == 0 and d.body != d.end and len(d.fields) > 0 and d.fields[0].kind == d.result and (list_type(d.result) or native_consumes(program, d)) {
+            set takes = put(takes, id, 1)
+        }
+        set i = i + 1
+    }
+    return X64Plan(pool, takes, guards)
+}
+
+fn x64_unit(source: Program, entry: Text, library: Bool, windows: Bool) -> LinkUnit {
+    return x64_program(source, entry, library, windows, "", "")
+}
+
+fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subject: Text, mode: Text) -> LinkUnit {
+    var program = source
+    multi = gs_starts(entry, "!")
+    if library and not multi {
+        set program = native_exposed_layouts(source, entry)
+    }
+    verified = native_validate(program)
+    var roots: List<Int> = []
+    var exports: List<Int> = []
+    if multi {
+        set exports = native_exports(program, slice(entry, 1, byte_count(entry)), true)
+        set roots = native_dependencies(program, exports)
+    } else {
+        set roots = native_roots(program, entry)
+        if entry == "" {
+            if not library {
+                fail("MissingEntry  Choose a function to build.")
+            }
+            set exports = roots
+        } else {
+            d = program.definitions[roots[0]]
+            if d.body == d.end {
+                fail("MissingEntry  Choose an entry with a Hellfire body.")
+            }
+            set exports = [roots[0]]
+        }
+    }
+    marked = native_mark(program, exports)
+    abi = x64_abi(windows)
+    plan = x64_plan(program, roots, marked)
+    pool = plan.pool
+    var symbols = pool.symbols
+    var rodata = pool.bytes
+    var code: List<Int> = []
+    var fixups: List<LinkFix> = []
+    if not library and not multi {
+        set roots = append(roots, -1)
+        if mode != "" {
+            set roots = append(roots, -2)
+        }
+    }
+    var i = 0
+    while i < len(roots) {
+        id = roots[i]
+        var name = "main"
+        var public = true
+        var count = 2
+        var body: List<X64Op> = []
+        if id == -2 {
+            d = app_entry(program, subject)
+            set name = "gi_sample"
+            set public = false
+            set count = len(d.fields)
+            set body = x64_sample(d, mode)
+        } else if id == -1 {
+            set body = x64_driver(program, entry)
+        } else {
+            d = program.definitions[id]
+            if d.body != d.end {
+                set name = "g_" + d.name
+                set public = (library or multi) and marked[id] != 0
+                set count = len(d.fields)
+                set body = x64_body(program, id, pool.sites, plan.takes, plan.guards[id] != 0)
+            }
+        }
+        if len(body) > 0 {
+            if mode != "" and (subject == entry and id == -1 or subject != entry and name == "g_" + entry) {
+                set body = x64_monitor(body, subject)
+            }
+            machine = x64_assemble(abi, count, body)
+            base = len(code)
+            set symbols = append(symbols, LinkSymbol(name, 1, base, public))
+            var j = 0
+            while j < len(machine.code) {
+                set code = append(code, machine.code[j])
+                set j = j + 1
+            }
+            set j = 0
+            while j < len(machine.fixups) {
+                fix = machine.fixups[j]
+                set fixups = append(fixups, x64_fix(base + fix.offset, fix.name))
+                set j = j + 1
+            }
+            if len(machine.unwind) > 0 {
+                set symbols = append(symbols, LinkSymbol(".pdata." + name, 1, base, false))
+                set symbols = append(symbols, LinkSymbol(".pend." + name, 1, len(code), false))
+                set symbols = append(symbols, LinkSymbol(".unwind." + name, 2, len(rodata), false))
+                set j = 0
+                while j < len(machine.unwind) {
+                    set rodata = append(rodata, machine.unwind[j])
+                    set j = j + 1
+                }
+            }
+        }
+        set i = i + 1
+    }
+    return LinkUnit(code, rodata, [], 0, link_imports(symbols, fixups), fixups)
+}

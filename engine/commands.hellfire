@@ -43,9 +43,14 @@ fn gs_check(unit: Unit, args: GsArgs) -> GsOutput {
     }
     if args.json {
         var types: List<Text> = []
+        var effects: List<Text> = []
+        model = len(gs_names(unit, "fn")) < len(unit.decls)
         var i = 0
         while i < len(unit.decls) {
             d = unit.decls[i]
+            if d.tag == "fn" {
+                set effects = append(effects, j_quote(d.name) + ":" + effect_empty_json(model))
+            }
             if d.result != "" and d.tag != "type" {
                 set types = append(types, j_quote(d.name) + ":" + gs_type_json(d.result))
             }
@@ -53,7 +58,7 @@ fn gs_check(unit: Unit, args: GsArgs) -> GsOutput {
         }
         var data = "{\"status\":" + j_quote(status) + ",\"program_id\":" + j_quote(gs_id(unit.file.source)) + ",\"declarations\":" + text(len(unit.decls))
         set data = data + ",\"scenarios\":" + gs_strings(scenarios) + ",\"plans\":" + gs_strings(plans) + ",\"lints\":" + lints
-        return GsOutput(gs_exit(status), data + ",\"types\":{" + text_join(types, ",") + "}}")
+        return GsOutput(gs_exit(status), data + ",\"effects\":{" + text_join(effects, ",") + "},\"types\":{" + text_join(types, ",") + "}}")
     }
     return GsOutput(gs_exit(status), status + "  " + args.file + "  " + gs_quantity(len(unit.decls), "declaration") + "   " + gs_quantity(len(scenarios), "scenario") + "   " + gs_quantity(len(plans), "plan") + lints)
 }
@@ -68,22 +73,28 @@ fn app_summary(file: File, parts: AppParts, args: GsArgs, report: Bool) -> GsOut
     library = gs_flag(args, "library")
     validated = app_validate(file, parts, analyze_file(parts.file, library))
     program = validated.program
-    audit = inf_analyze(program, gs_opt(args, "entry"), inf_cutoff(file, args), gs_flag(args, "no-alloc"), library, gs_flag(args, "against"))
+    platform = standalone_target(gs_option(args, "target", os_target()))
+    audit = inf_analyze(program, gs_opt(args, "entry"), inf_cutoff(file, args), gs_flag(args, "no-alloc"), library, gs_flag(args, "against"), platform)
     findings = inf_report(audit, args)
     var status = "PASS"
     var result = 0
-    var extra = findings.details
+    var extra = findings.details + effect_report(audit, args.json)
     if findings.blocking > 0 {
         set status = "FAIL"
         set result = 1
     }
+    static_status = status
+    var formatting = "PASS"
     if report {
         formatted = app_format(file, parts) == file.source
         if not formatted {
+            set formatting = "FAIL"
             set status = "FAIL"
             set result = 1
         }
-        set extra = extra + ",\"mode\":\"native\",\"static_checks\":\"PASS\",\"formatted\":" + text(formatted)
+        if args.json {
+            set extra = extra + ",\"mode\":\"native\",\"static_checks\":" + j_quote(static_status) + ",\"formatted\":" + text(formatted)
+        }
     }
     if args.json {
         var types: List<Text> = []
@@ -101,13 +112,13 @@ fn app_summary(file: File, parts: AppParts, args: GsArgs, report: Bool) -> GsOut
         return GsOutput(result, data + ",\"scenarios\":[],\"plans\":" + gs_strings(plans) + ",\"lints\":" + findings.lints + ",\"types\":{" + text_join(types, ",") + "}}")
     }
     if report {
-        return GsOutput(result, "Formatting " + status + "   static checks PASS   " + gs_quantity(len(parts.rules), "optimization") + "\n" + args.file + findings.details + findings.lints)
+        return GsOutput(result, "Formatting " + formatting + "   static checks " + static_status + "   " + gs_quantity(len(parts.rules), "optimization") + "\n" + args.file + extra + findings.lints)
     }
     var summary = status + "  " + args.file
     if not gs_native(file.source) {
         set summary = summary + "  " + gs_quantity(len(program.definitions), "declaration") + "   0 scenarios   0 plans"
     }
-    return GsOutput(result, summary + findings.details + findings.lints)
+    return GsOutput(result, summary + extra + findings.lints)
 }
 
 fn gs_format(source: Text, args: GsArgs) -> GsOutput {

@@ -12,7 +12,7 @@ fn tr_location(file: File, path: Text, lines: IndexLines, pos: Int) -> Text {
     return path + ":" + text(line + 1) + ":" + text(column + 1)
 }
 
-fn tr_outline(unit: Unit, path: Text, lines: IndexLines) -> Text {
+fn tr_outline(unit: Unit, path: Text, lines: IndexLines, rows: List<Text>) -> Text {
     var out = path + "  " + text(len(unit.decls)) + " declarations"
     var i = 0
     while i < len(unit.decls) {
@@ -25,7 +25,7 @@ fn tr_outline(unit: Unit, path: Text, lines: IndexLines) -> Text {
         while byte_count(kind) < 10 {
             set kind = kind + " "
         }
-        set out = out + "\n  " + row + "  " + kind + " " + index_signature(d)
+        set out = out + "\n  " + row + "  " + kind + " " + index_signature(d) + rows[i]
         set i = i + 1
     }
     return out
@@ -145,9 +145,9 @@ fn tr_run(unit: Unit, name: Text, outline: Bool, run: GsRun, json: Bool) -> Text
             fail(gs_fault(unit.file, ev_driver_error("ConflictingInputs", "An outline does not take runtime inputs.")))
         }
         if json {
-            return tr_json_document(unit)
+            return tr_json_document(unit, effect_model_rows(unit, true), "PASS")
         }
-        return tr_outline(unit, file, tr_lines(unit.file.source))
+        return tr_outline(unit, file, tr_lines(unit.file.source), effect_model_rows(unit, false))
     }
     view = tr_static(unit, name)
     points = tr_timeline(unit, view, run)

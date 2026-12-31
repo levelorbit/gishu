@@ -34,7 +34,17 @@ fn app_display(result: AppObservation, kind: Text) -> Text {
     return value
 }
 
-fn app_execute(folder: Text, index: Int, executable: Text, params: List<Text>, limits: Limits) -> AppObservation {
+record AppTrial {
+    program: Text,
+    out: Text,
+    err: Text
+}
+
+fn app_trial_files(folder: Text, index: Int, executable: Text) -> AppTrial {
+    return AppTrial(folder + "/" + text(index) + "/" + executable, folder + "/stdout", folder + "/stderr")
+}
+
+fn app_observe(files: AppTrial, params: List<Text>, limits: Limits) -> AppObservation {
     stopped = gs_limit(limits, -1, -1)
     if stopped != "" {
         return AppObservation(-2, "", stopped)
@@ -46,10 +56,7 @@ fn app_execute(folder: Text, index: Int, executable: Text, params: List<Text>, l
             return AppObservation(-2, "", "timeout")
         }
     }
-    path = folder + "/" + text(index) + "/" + executable
-    out = folder + "/stdout"
-    err = folder + "/stderr"
-    code = os_trial(path, params, out, err, timeout, limits.memory_bytes)
+    code = os_trial(files.program, params, files.out, files.err, timeout, limits.memory_bytes)
     if os_cancelled() {
         return AppObservation(-2, "", "cancelled")
     }
@@ -62,7 +69,7 @@ fn app_execute(folder: Text, index: Int, executable: Text, params: List<Text>, l
     if code < 0 or code == 127 {
         fail("ExecutionError  Cannot run the compiled experiment.")
     }
-    return AppObservation(code, os_read(out), os_read(err))
+    return AppObservation(code, os_read(files.out), os_read(files.err))
 }
 
 fn app_unit_time(total: Int, count: Int) -> Int {
@@ -107,8 +114,8 @@ fn app_miss(reason: Text) -> AppMeasurement {
     return AppMeasurement(reason, "", [-1, -1, -1, -1], 0)
 }
 
-fn app_timed(folder: Text, index: Int, values: List<Text>, limits: Limits) -> AppMeasurement {
-    timed = app_execute(folder, index, "timed", values, limits)
+fn app_timed(work: AppWorkspace, index: Int, values: List<Text>, limits: Limits) -> AppMeasurement {
+    timed = app_execute(work, index, "timed", values, limits)
     if timed.status < 0 {
         return app_miss(timed.diagnostic_text)
     }
@@ -118,12 +125,12 @@ fn app_timed(folder: Text, index: Int, values: List<Text>, limits: Limits) -> Ap
     return AppMeasurement("", timed.output, [], os_trial_peak())
 }
 
-fn app_measure(folder: Text, index: Int, values: List<Text>, expected: AppObservation, limits: Limits) -> AppMeasurement {
-    timed = app_timed(folder, index, values, limits)
+fn app_measure(work: AppWorkspace, index: Int, values: List<Text>, expected: AppObservation, limits: Limits) -> AppMeasurement {
+    timed = app_timed(work, index, values, limits)
     if timed.reason != "" {
         return timed
     }
-    measured = app_execute(folder, index, "counted", values, limits)
+    measured = app_execute(work, index, "counted", values, limits)
     if measured.status < 0 {
         return app_miss(measured.diagnostic_text)
     }
@@ -173,10 +180,9 @@ fn app_clock_result(result: AppMeasurement) -> AppClock {
     return AppClock(reason, batch, elapsed, stats, samples)
 }
 
-fn app_result(folder: Text, index: Int, matches: Bool, checked: Int, result: AppMeasurement, peak: Int, steps: Int, image: AppImage) -> TuCandidate {
-    prefix = folder + "/" + text(index)
-    label = os_read(prefix + ".name")
-    bytes = j_num(gs_trim(os_read(prefix + ".size")))
+fn app_result(work: AppWorkspace, index: Int, matches: Bool, checked: Int, result: AppMeasurement, peak: Int, steps: Int, image: AppImage) -> TuCandidate {
+    label = work.products[index].name
+    bytes = work.products[index].size
     counts = result.counts
     clock = app_clock_result(result)
     stats = clock.stats
@@ -188,7 +194,7 @@ fn app_result(folder: Text, index: Int, matches: Bool, checked: Int, result: App
 }
 
 record AppBuilds {
-    folder: Text,
+    work: AppWorkspace,
     ids: List<Text>,
     artifacts: List<Text>,
     images: List<AppImage>,
@@ -218,7 +224,7 @@ fn app_trial(builds: AppBuilds, schedule: AppSchedule, checks: AppChecks, limits
         var reason = app_change(checks.differences[i], builds.entry.result)
         var equivalent = reason == "" and checks.checked[i] == schedule.count
         if original >= 0 {
-            set reason = "Same executable as " + os_read(builds.folder + "/" + text(original) + ".name")
+            set reason = "Same executable as " + builds.work.products[original].name
             set differences = append(differences, differences[original])
             set equivalent = runs[original].equivalent
         } else {
@@ -274,7 +280,7 @@ fn app_trial(builds: AppBuilds, schedule: AppSchedule, checks: AppChecks, limits
             }
             set chosen = append(chosen, -1)
             set timed_peaks = append(timed_peaks, 0)
-            row = app_result(builds.folder, i, run.equivalent, checks.checked[i], app_miss(reason), sample.peaks[i], 0, builds.images[i])
+            row = app_result(builds.work, i, run.equivalent, checks.checked[i], app_miss(reason), sample.peaks[i], 0, builds.images[i])
             set rows = append(rows, row)
         }
         set i = i + 1
@@ -293,37 +299,40 @@ fn app_collect(raw: List<Text>) -> Int {
     } else {
         context = gs_filename(args.file, source)
     }
+    work = app_artifacts(folder, args, source)
     if gs_flag(args, "specialize") {
-        return sp_collect(folder, syn_compile(source), args)
+        return sp_collect(work, syn_compile(source), args)
     }
     file = syn_scan(source, true)
     app = app_check(file, app_parts(file))
-    entry = app_target(app, args)
+    return app_observations(work, folder, app, app_target(app, args), source, args)
+}
+
+fn app_observations(work: AppWorkspace, folder: Text, app: AppUnit, entry: Definition, source: Text, args: GsArgs) -> Int {
     if args.action == "compare" or args.action == "explain" {
-        comparison = app_comparison_schedule(folder, app.program, entry, args)
-        output = app_compare(folder, entry, args, comparison)
+        comparison = app_comparison_schedule(folder, work.products[1].source, app.program, entry, args)
+        output = app_compare(work, entry, args, comparison)
         if args.action == "explain" {
-            return gs_deliver(impact_output(folder, source, args, entry, output), args.json)
+            return gs_deliver(impact_output(work.mutation, source, args, entry, output), args.json)
         }
         return gs_deliver(output, args.json)
     }
     schedule = app_schedule(folder, entry, args, false)
     plan = app_plan(app.rules, args)
-    count = j_num(os_read(folder + "/count"))
     var ids: List<Text> = []
     var artifacts: List<Text> = []
     var images: List<AppImage> = []
     var i = 0
-    while i < count {
-        linked = size_map(os_read(folder + "/" + text(i) + ".map"))
-        set images = append(images, AppImage(linked.code, linked.constants))
-        set ids = append(ids, os_read(folder + "/" + text(i) + ".identity"))
-        set artifacts = append(artifacts, "sha256:" + gs_trim(os_read(folder + "/" + text(i) + ".digest")))
+    while i < len(work.products) {
+        product = work.products[i]
+        set images = append(images, product.image)
+        set ids = append(ids, product.id)
+        set artifacts = append(artifacts, "sha256:" + product.digest)
         set i = i + 1
     }
     limits = gs_limits(args)
-    builds = AppBuilds(folder, ids, artifacts, images, entry, gs_number(args, "cases", 100), gs_number(args, "rounds", 1))
-    checks = app_check_cases(folder, schedule, limits, artifacts, false, len(schedule.workloads))
+    builds = AppBuilds(work, ids, artifacts, images, entry, gs_number(args, "cases", 100), gs_number(args, "rounds", 1))
+    checks = app_check_cases(work, schedule, limits, artifacts, false, len(schedule.workloads))
     var stopped = checks.stopped
     var trials: List<Experiment> = []
     set i = 0
@@ -334,13 +343,13 @@ fn app_collect(raw: List<Text>) -> Int {
         set i = i + 1
     }
     if gs_flag(args, "workloads") {
-        return gs_deliver(exp_suite(app.rules, args, plan, trials, schedule, folder), args.json)
+        return gs_deliver(exp_suite(app.rules, args, plan, trials, schedule, work.products), args.json)
     }
-    return gs_deliver(exp_output(app.rules, args, plan, trials[0], folder), args.json)
+    return gs_deliver(exp_output(app.rules, args, plan, trials[0], work.products), args.json)
 }
 
-fn app_save_builds(work: Text, folder: Text, trial: Experiment, result: ExpResult, report: Text) -> Text {
-    if work == "" {
+fn app_save_builds(work: List<AppProduct>, folder: Text, trial: Experiment, result: ExpResult, report: Text) -> Text {
+    if len(work) == 0 {
         fail("Arguments  Only a native experiment can save executables.")
     }
     if not os_mkdir(folder) {
@@ -351,26 +360,26 @@ fn app_save_builds(work: Text, folder: Text, trial: Experiment, result: ExpResul
     while i < len(result.frontier) and (result.status == "MEASURED" or result.status == "TARGET_UNMET") {
         index = result.frontier[i]
         id = text(index)
-        name = "candidate-" + id
+        stem = "candidate-" + id
+        var name = stem
         if trial.subject == "native" or trial.candidates[index].backend == "specialized" {
-            var build = id
+            var build = index
             if trial.subject == "simulation" {
-                set build = "0"
+                set build = 0
             }
-            if not os_copy_build(work + "/" + build + "/application", cp_filename(folder, name)) {
+            if gs_ends(work[build].application, ".exe") {
+                set name = name + ".exe"
+            }
+            if not os_copy_build(work[build].application, cp_filename(folder, name)) {
                 fail("FileError  Cannot save " + cp_filename(folder, name) + ".")
             }
             var file = "{\"id\":" + id + ",\"file\":" + j_quote(name) + ",\"executable_id\":" + j_quote(trial.artifacts[index]) + "}"
             if trial.subject == "simulation" or app_source_variant(trial.candidates[index].backend) {
-                var path = work + "/" + id + ".hellfire"
-                if trial.subject == "simulation" {
-                    set path = work + "/generated.hellfire"
-                }
-                generated = os_read(path)
-                if gs_id(generated) != trial.source_ids[index] or not os_save(cp_filename(folder, name + ".hellfire"), generated, false) {
+                generated = work[build].source
+                if gs_id(generated) != trial.source_ids[index] or not os_save(cp_filename(folder, stem + ".hellfire"), generated, false) {
                     fail("FileError  Cannot save the measured source.")
                 }
-                set file = gs_extend(file, "\"source\":" + j_quote(name + ".hellfire") + ",\"program_id\":" + j_quote(trial.source_ids[index]))
+                set file = gs_extend(file, "\"source\":" + j_quote(stem + ".hellfire") + ",\"program_id\":" + j_quote(trial.source_ids[index]))
             }
             set files = append(files, file)
         }

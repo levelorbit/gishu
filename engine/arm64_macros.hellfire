@@ -1,0 +1,423 @@
+record ArmDefine {
+    name: Text,
+    value: Int
+}
+
+record ArmMacro {
+    signature: List<Text>,
+    body: List<ArmLine>
+}
+
+record ArmRow {
+    line: ArmLine,
+    constants: List<ArmDefine>
+}
+
+record ArmExpansion {
+    rows: List<ArmRow>,
+    constants: List<ArmDefine>,
+    serial: Int
+}
+
+fn arm_defined(constants: List<ArmDefine>, name: Text) -> Int {
+    var i = len(constants)
+    while i > 0 {
+        set i = i - 1
+        if constants[i].name == name {
+            return i
+        }
+    }
+    return -1
+}
+
+fn arm_literal_hex(line: ArmLine, s: Text) -> Int {
+    if byte_count(s) < 3 or byte_count(s) > 18 {
+        fail(arm_error(line, "Expected a 64-bit hexadecimal value"))
+    }
+    var value = 0
+    var i = 2
+    while i < byte_count(s) {
+        c = byte_at(s, i)
+        var v = c - 48
+        if c >= 97 and c <= 102 {
+            set v = c - 87
+        } else if c >= 65 and c <= 70 {
+            set v = c - 55
+        } else if not digit(c) {
+            fail(arm_error(line, "Invalid hexadecimal digit"))
+        }
+        if i == 2 and byte_count(s) == 18 and v >= 8 {
+            set v = v - 16
+        }
+        set value = value * 16 + v
+        set i = i + 1
+    }
+    return value
+}
+
+fn arm_binary(line: ArmLine, op: Text, a: Int, b: Int) -> Int {
+    if op == "==" or op == ">" or op == ">=" {
+        if op == "==" and a == b or op == ">" and a > b or op == ">=" and a >= b {
+            return 1
+        }
+        return 0
+    }
+    if op == "+" {
+        return a + b
+    }
+    if op == "-" {
+        return a - b
+    }
+    if op == "*" {
+        return a * b
+    }
+    if op == "/" and b != 0 {
+        return a / b
+    }
+    if (op == "<<" or op == ">>") and b >= 0 and b < 64 {
+        var value = a
+        var i = 0
+        while i < b {
+            if op == ">>" {
+                set value = value / 2
+            } else if value == 4611686018427387904 {
+                set value = -9223372036854775807 - 1
+            } else {
+                set value = value * 2
+            }
+            set i = i + 1
+        }
+        return value
+    }
+    if (op == "&" or op == "|") and a >= 0 and b >= 0 {
+        var left = a
+        var right = b
+        var result = 0
+        var unit = 1
+        while left > 0 or right > 0 {
+            bits = left % 2 + right % 2
+            if bits == 2 or op == "|" and bits == 1 {
+                set result = result + unit
+            }
+            set left = left / 2
+            set right = right / 2
+            if left > 0 or right > 0 {
+                set unit = unit * 2
+            }
+        }
+        return result
+    }
+    fail(arm_error(line, "Invalid constant operation '" + op + "'"))
+}
+
+fn arm_expression(line: ArmLine, raw: Text, constants: List<ArmDefine>) -> Int {
+    s = gs_trim(raw)
+    if j_int(s) {
+        return j_num(s)
+    }
+    slot = arm_defined(constants, s)
+    if slot >= 0 {
+        return constants[slot].value
+    }
+    var nesting = 0
+    var rank = 10
+    var split = -1
+    var op = ""
+    var i = 0
+    while i < byte_count(s) {
+        c = byte_at(s, i)
+        if c == 40 {
+            set nesting = nesting + 1
+        } else if c == 41 {
+            set nesting = nesting - 1
+        } else if nesting == 0 and i > 0 {
+            var priority = 11
+            var size = 1
+            if native_prefix_at(s, i, ">>") or native_prefix_at(s, i, "<<") {
+                set priority = 4
+                set size = 2
+            } else if native_prefix_at(s, i, "==") or native_prefix_at(s, i, ">=") {
+                set priority = 1
+                set size = 2
+            } else if c == 62 {
+                set priority = 1
+            } else if c == 124 {
+                set priority = 2
+            } else if c == 38 {
+                set priority = 3
+            } else if c == 43 or c == 45 {
+                set priority = 5
+            } else if c == 42 or c == 47 {
+                set priority = 6
+            }
+            if priority <= rank {
+                set split = i
+                set rank = priority
+                set op = slice(s, i, i + size)
+            }
+            set i = i + size - 1
+        }
+        set i = i + 1
+    }
+    if nesting == 0 and split > 0 {
+        a = arm_expression(line, slice(s, 0, split), constants)
+        b = arm_expression(line, slice(s, split + byte_count(op), byte_count(s)), constants)
+        return arm_binary(line, op, a, b)
+    }
+    if nesting == 0 and gs_starts(s, "(") and gs_ends(s, ")") {
+        return arm_expression(line, slice(s, 1, byte_count(s) - 1), constants)
+    }
+    if gs_starts(s, "0x") {
+        return arm_literal_hex(line, s)
+    }
+    fail(arm_error(line, "Invalid constant expression '" + s + "'"))
+}
+
+fn arm_substitute(line: ArmLine, names: List<Text>, actual: List<Text>, serial: Int) -> ArmLine {
+    s = line.source
+    var start = 0
+    var i = 0
+    var out = ""
+    while i < byte_count(s) {
+        c = byte_at(s, i)
+        if c == 92 or c == 36 and digit(j_char(s, i + 1)) {
+            set out = out + slice(s, start, i)
+            set i = i + 1
+            if c == 36 {
+                index = byte_at(s, i) - 48
+                if index >= len(actual) {
+                    fail(arm_error(line, "Missing positional macro argument"))
+                }
+                set out = out + actual[index]
+                set i = i + 1
+            } else if j_char(s, i) == 64 {
+                set out = out + text(serial)
+                set i = i + 1
+            } else if native_prefix_at(s, i, "()") {
+                set i = i + 2
+            } else {
+                first = i
+                while i < byte_count(s) and (letter(byte_at(s, i)) or digit(byte_at(s, i))) {
+                    set i = i + 1
+                }
+                name = slice(s, first, i)
+                var j = 0
+                while j < len(names) and names[j] != name {
+                    set j = j + 1
+                }
+                if j == len(names) {
+                    fail(arm_error(line, "Unknown macro parameter '" + name + "'"))
+                }
+                set out = out + actual[j]
+            }
+            set start = i
+        } else {
+            set i = i + 1
+        }
+    }
+    if start == 0 {
+        return line
+    }
+    return ArmLine(out + slice(s, start, byte_count(s)), line.row)
+}
+
+fn arm_macro_call(line: ArmLine, macro: ArmMacro, serial: Int) -> List<ArmLine> {
+    args = arm_operands(line)
+    spec = macro.signature
+    var names: List<Text> = []
+    var values: List<Text> = []
+    var i = 1
+    while i < len(spec) or i < len(args) {
+        var fallback = ""
+        if i < len(spec) {
+            key = gs_split(spec[i], 61)
+            set names = append(names, key[0])
+            if len(key) == 2 {
+                set fallback = key[1]
+            }
+        } else if len(spec) > 1 {
+            fail(arm_error(line, "Too many macro arguments"))
+        }
+        if i < len(args) {
+            set values = append(values, args[i])
+        } else if fallback != "" {
+            set values = append(values, fallback)
+        } else {
+            fail(arm_error(line, "Missing macro argument"))
+        }
+        set i = i + 1
+    }
+    var rows: List<ArmLine> = []
+    set i = 0
+    while i < len(macro.body) {
+        set rows = append(rows, arm_substitute(macro.body[i], names, values, serial))
+        set i = i + 1
+    }
+    return rows
+}
+
+fn arm_condition_value(line: ArmLine, constants: List<ArmDefine>) -> Bool {
+    s = line.source
+    cut = native_character(s, 0, 32)
+    arg = gs_trim(slice(s, cut, byte_count(s)))
+    if gs_starts(s, ".ifdef ") or gs_starts(s, ".ifndef ") {
+        return (arm_defined(constants, arg) >= 0) == gs_starts(s, ".ifdef ")
+    }
+    return arm_expression(line, arg, constants) != 0
+}
+
+fn arm_expand(rows: List<ArmLine>, known: List<ArmMacro>, initial: List<ArmDefine>, instance: Int, nesting: Int) -> ArmExpansion {
+    if nesting > 32 {
+        fail("UnsupportedInstruction  ARM64 macro nesting exceeds 32")
+    }
+    var macros = known
+    var constants = initial
+    var serial = instance
+    var result: List<ArmRow> = []
+    var branches = [1]
+    var level = 0
+    var i = 0
+    while i < len(rows) {
+        line = rows[i]
+        s = line.source
+        set i = i + 1
+        op = slice(s, 0, native_character(s, 0, 32))
+        active = branches[level] == 1
+        if op == ".if" or op == ".ifdef" or op == ".ifndef" {
+            var mode = -1
+            if active {
+                set mode = 0
+                if arm_condition_value(line, constants) {
+                    set mode = 1
+                }
+            }
+            set level = level + 1
+            if level == len(branches) {
+                set branches = append(branches, mode)
+            } else {
+                set branches = put(branches, level, mode)
+            }
+        } else if op == ".else" or op == ".elseif" or op == ".endif" {
+            if level == 0 {
+                fail(arm_error(line, "Unmatched assembly conditional"))
+            }
+            if op == ".endif" {
+                set level = level - 1
+            } else if branches[level] != 0 {
+                set branches = put(branches, level, -1)
+            } else if op == ".else" or arm_condition_value(line, constants) {
+                set branches = put(branches, level, 1)
+            }
+        } else if op == ".macro" or op == ".rept" or op == ".irp" {
+            var end = ".endr"
+            if op == ".macro" {
+                set end = ".endm"
+            }
+            var body: List<ArmLine> = []
+            while i < len(rows) and rows[i].source != end {
+                set body = append(body, rows[i])
+                set i = i + 1
+            }
+            if i == len(rows) {
+                fail(arm_error(line, "Expected " + end))
+            }
+            set i = i + 1
+            if active {
+                rest = gs_trim(slice(s, byte_count(op), byte_count(s)))
+                if op == ".macro" {
+                    signature = arm_operands(ArmLine(rest, line.row))
+                    set macros = append(macros, ArmMacro(signature, body))
+                } else {
+                    parts = arm_operands(line)
+                    var count = len(parts) - 2
+                    if op == ".rept" {
+                        set count = arm_expression(line, rest, constants)
+                    }
+                    if count < 0 or count > 65536 {
+                        fail(arm_error(line, "Invalid repetition count"))
+                    }
+                    var k = 0
+                    while k < count {
+                        var input = body
+                        if op == ".irp" {
+                            set input = []
+                            var j = 0
+                            while j < len(body) {
+                                set input = append(input, arm_substitute(body[j], [parts[1]], [parts[k + 2]], serial))
+                                set j = j + 1
+                            }
+                        }
+                        expanded = arm_expand(input, macros, constants, serial, nesting + 1)
+                        set constants = expanded.constants
+                        set serial = expanded.serial
+                        var j = 0
+                        while j < len(expanded.rows) {
+                            set result = append(result, expanded.rows[j])
+                            set j = j + 1
+                        }
+                        set k = k + 1
+                    }
+                }
+            }
+        } else if active {
+            if op == ".set" {
+                parts = arm_operands(line)
+                if len(parts) != 3 {
+                    fail(arm_error(line, "Expected .set name, value"))
+                }
+                item = ArmDefine(parts[1], arm_expression(line, parts[2], constants))
+                index = arm_defined(constants, item.name)
+                if index < 0 {
+                    set constants = append(constants, item)
+                } else {
+                    set constants = put(constants, index, item)
+                }
+            } else {
+                var j = 0
+                while j < len(macros) and macros[j].signature[0] != op {
+                    set j = j + 1
+                }
+                if j < len(macros) {
+                    input = arm_macro_call(line, macros[j], serial)
+                    expanded = arm_expand(input, macros, constants, serial + 1, nesting + 1)
+                    set constants = expanded.constants
+                    set serial = expanded.serial
+                    set j = 0
+                    while j < len(expanded.rows) {
+                        set result = append(result, expanded.rows[j])
+                        set j = j + 1
+                    }
+                } else {
+                    set result = append(result, ArmRow(line, constants))
+                }
+            }
+        }
+    }
+    if level != 0 {
+        fail(arm_error(rows[len(rows) - 1], "Unterminated .if"))
+    }
+    return ArmExpansion(result, constants, serial)
+}
+
+fn arm_runtime_rows(source: Text) -> List<ArmRow> {
+    lines = gs_split(source, 10)
+    var rows: List<ArmLine> = []
+    var i = 0
+    while i < len(lines) {
+        s = lines[i]
+        var cursor = 0
+        while cursor < byte_count(s) and (byte_at(s, cursor) != 47 or j_char(s, cursor + 1) != 47) {
+            if byte_at(s, cursor) == 34 {
+                set cursor = j_string_after(s, cursor)
+            } else {
+                set cursor = cursor + 1
+            }
+        }
+        line = gs_trim(slice(s, 0, cursor))
+        if line != "" {
+            set rows = append(rows, ArmLine(line, i + 1))
+        }
+        set i = i + 1
+    }
+    return arm_expand(rows, [], [], 0, 0).rows
+}

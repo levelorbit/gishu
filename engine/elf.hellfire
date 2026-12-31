@@ -1,0 +1,259 @@
+record ElfImports {
+    names: List<Int>,
+    table: List<Int>,
+    hash: List<Int>,
+    symbols: List<Int>,
+    got: List<Int>,
+    stubs: Int,
+    slots: List<Int>,
+    pointers: List<Int>
+}
+
+fn elf_libc(name: Text) -> Bool {
+    return gs_has([
+        "__libc_start_main", "__errno_location", "_exit", "exit",
+        "malloc", "calloc", "free", "realloc", "memchr", "memcmp", "memcpy", "memmove", "memset", "strcmp", "strlen",
+        "dlopen", "dlsym", "pthread_once", "clock_gettime", "getrlimit", "getrusage", "uname", "getenv", "syscall",
+        "open", "read", "write", "close", "mkdir", "mkdtemp", "rmdir", "mkstemp", "link", "unlink", "rename", "fsync", "fchmod", "canonicalize_file_name",
+        "fork", "wait4", "kill", "usleep", "pipe2", "dup2", "execv", "signal", "mmap", "munmap"
+    ], name)
+}
+
+fn elf_sysv_hash(count: Int) -> List<Int> {
+    var hash = link_u32([], 1)
+    set hash = link_u32(hash, count + 1)
+    set hash = link_u32(hash, ir_min(count, 1))
+    set hash = link_u32(hash, 0)
+    var i = 1
+    while i <= count {
+        set hash = link_u32(hash, (i + 1) % (count + 1))
+        set i = i + 1
+    }
+    return hash
+}
+
+fn elf_imports(unit: LinkUnit, targets: List<Int>) -> ElfImports {
+    var names = append(link_text([0], "libc.so.6"), 0)
+    var table = check_fill(24, 0)
+    var symbols = check_fill(len(unit.symbols), 0)
+    var got: List<Int> = []
+    var slots = check_fill(len(unit.symbols), -1)
+    var pointers: List<Int> = []
+    var indirect: List<Int> = []
+    var i = 0
+    while i < len(targets) {
+        fix = unit.fixups[i]
+        id = targets[i]
+        sym = unit.symbols[id]
+        if sym.section == 0 and symbols[id] == 0 {
+            if not elf_libc(sym.name) {
+                fail("UndefinedSymbol  Cannot resolve '" + sym.name + "' in the Linux runtime")
+            }
+            set symbols = put(symbols, id, len(table) / 24)
+            set table = link_append(table, elf_symbol(len(names), 18, 0, 0))
+            set names = append(link_text(names, sym.name), 0)
+        }
+        if fix.kind == "abs64" {
+            if fix.section != 3 {
+                fail("UnsupportedRelocation  ELF absolute pointers require writable data")
+            }
+            set pointers = append(pointers, i)
+        } else if fix.kind == "got32" and slots[id] == -1 {
+            set indirect = append(indirect, id)
+            set slots = put(slots, id, -2)
+        } else if fix.kind == "rel32" and sym.section == 0 and slots[id] < 0 {
+            set slots = put(slots, id, len(got))
+            set got = append(got, id)
+        }
+        set i = i + 1
+    }
+    stubs = len(got)
+    set i = 0
+    while i < len(indirect) {
+        id = indirect[i]
+        if slots[id] < 0 {
+            set slots = put(slots, id, len(got))
+            set got = append(got, id)
+        }
+        set i = i + 1
+    }
+    hash = elf_sysv_hash(len(table) / 24 - 1)
+    return ElfImports(names, table, hash, symbols, got, stubs, slots, pointers)
+}
+
+fn elf_image_parts(unit: LinkUnit, imports: ElfImports) -> List<ElfSection> {
+    interpreter = append(link_text([], "/lib64/ld-linux-x86-64.so.2"), 0)
+    slots = len(imports.got)
+    var data = unit.data
+    if len(data) == 0 and unit.bss > 0 {
+        set data = [0]
+    }
+    return [
+        elf_part(".interp", 1, 2, 1, 0, 0, 0, 0, interpreter),
+        elf_part(".dynstr", 3, 2, 1, 0, 0, 0, 0, imports.names),
+        elf_part(".dynsym", 11, 2, 8, 24, 2, 1, 0, imports.table),
+        elf_part(".hash", 5, 2, 4, 4, 3, 0, 0, imports.hash),
+        ElfSection(".rela.dyn", 4, 2, 8, 24, 3, 0, 0, (slots + len(imports.pointers)) * 24, []),
+        elf_part(".rodata", 1, 2, 16, 0, 0, 0, 0, unit.rodata),
+        elf_part(".text", 1, 6, 16, 0, 0, 0, 4096, unit.code),
+        ElfSection(".plt", 1, 6, 2, 6, 0, 0, 4096, imports.stubs * 6, []),
+        ElfSection(".dynamic", 6, 3, 8, 16, 2, 0, 8192, 13 * 16, []),
+        elf_part(".got", 1, 3, 8, 8, 0, 0, 8192, check_fill(slots * 8, 0)),
+        elf_part(".data", 1, 3, 16, 0, 0, 0, 12288, data),
+        elf_bss(unit.bss, 12288)
+    ]
+}
+
+record ElfLayout {
+    offsets: List<Int>,
+    files: List<Int>,
+    addresses: List<Int>,
+    plt: Int,
+    got: Int
+}
+
+fn elf_layout(parts: List<ElfSection>) -> ElfLayout {
+    var count = 8
+    if parts[10].size != 0 {
+        set count = 9
+    }
+    offsets = elf_offsets(parts, count)
+    files = [0, offsets[7], offsets[6], offsets[11], offsets[12]]
+    addresses = [0, files[1] + parts[6].bias, files[2], files[3] + parts[10].bias, files[4] + parts[11].bias]
+    return ElfLayout(offsets, files, addresses, offsets[8] + parts[7].bias, offsets[10] + parts[9].bias)
+}
+
+fn elf_segment(kind: Int, flags: Int, offset: Int, bias: Int, size: Int, memory: Int, alignment: Int) -> List<Int> {
+    address = offset + bias
+    return elf_words([kind + flags * 4294967296, offset, address, address, size, memory, alignment])
+}
+
+fn elf_segments(parts: List<ElfSection>, layout: ElfLayout) -> List<Int> {
+    off = layout.offsets
+    gnu_stack = 1685382481
+    gnu_relro = 1685382482
+    headers = off[1] - 64
+    code = off[9] - off[7]
+    relro = off[10] + parts[9].size - off[9]
+    protected = link_align(off[9] + relro, 4096) - off[9]
+    var out = elf_segment(6, 4, 64, 0, headers, headers, 8)
+    set out = link_append(out, elf_segment(3, 4, off[1], 0, parts[0].size, parts[0].size, 1))
+    set out = link_append(out, elf_segment(1, 4, 0, 0, off[7], off[7], 4096))
+    set out = link_append(out, elf_segment(1, 5, off[7], parts[6].bias, code, code, 4096))
+    set out = link_append(out, elf_segment(1, 6, off[9], parts[8].bias, relro, protected, 4096))
+    if parts[10].size != 0 {
+        memory = off[12] + parts[11].size - off[11]
+        set out = link_append(out, elf_segment(1, 6, off[11], parts[10].bias, parts[10].size, memory, 4096))
+    }
+    set out = link_append(out, elf_segment(2, 6, off[9], parts[8].bias, parts[8].size, parts[8].size, 8))
+    set out = link_append(out, elf_segment(gnu_relro, 4, off[9], parts[8].bias, relro, protected, 1))
+    return link_append(out, elf_segment(gnu_stack, 6, 0, 0, 0, 0, 16))
+}
+
+fn elf_dynamic(parts: List<ElfSection>, layout: ElfLayout) -> List<Int> {
+    off = layout.offsets
+    flags_1 = 1879048187
+    pie = 134217728
+    return elf_words([
+        1, 1, 4, off[4], 5, off[2], 6, off[3], 10, parts[1].size, 11, 24,
+        7, off[5], 8, parts[4].size, 9, 24, 21, 0, 30, 8, flags_1, pie + 1, 0, 0
+    ])
+}
+
+fn elf_stubs(layout: ElfLayout, count: Int) -> List<Int> {
+    var out: List<Int> = []
+    var i = 0
+    while i < count {
+        delta = layout.got + 8 * i - (layout.plt + 6 * i + 6)
+        set out = append(out, 255)
+        set out = append(out, 37)
+        set out = link_u32(out, delta)
+        set i = i + 1
+    }
+    return out
+}
+
+fn elf_dynamic_rela(unit: LinkUnit, layout: ElfLayout, targets: List<Int>, imports: ElfImports) -> List<Int> {
+    var out: List<Int> = []
+    var i = 0
+    while i < len(imports.got) + len(imports.pointers) {
+        var address = 0
+        var id = 0
+        var kind = 6
+        var addend = 0
+        if i < len(imports.got) {
+            set address = layout.got + i * 8
+            set id = imports.got[i]
+        } else {
+            at = imports.pointers[i - len(imports.got)]
+            fix = unit.fixups[at]
+            set address = layout.addresses[3] + fix.offset
+            set id = targets[at]
+            set kind = 1
+            set addend = fix.addend
+        }
+        sym = unit.symbols[id]
+        if sym.section != 0 {
+            set kind = 8
+            set addend = layout.addresses[sym.section] + sym.offset + addend
+        }
+        row = elf_words([address, imports.symbols[id] * 4294967296 + kind, addend])
+        var j = 0
+        while j < len(row) {
+            set out = append(out, row[j])
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return out
+}
+
+fn elf_displacement(layout: ElfLayout, sym: LinkSymbol, slot: Int, fix: LinkFix) -> Int {
+    var address = layout.addresses[sym.section] + sym.offset
+    if fix.kind == "got32" {
+        set address = layout.got + 8 * slot
+    } else if sym.section == 0 {
+        set address = layout.plt + 6 * slot
+    }
+    delta = address - (layout.addresses[fix.section] + fix.offset)
+    if fix.addend < -2147483648 - delta or fix.addend > 2147483647 - delta {
+        fail("RelocationOverflow  ELF reference to '" + fix.name + "' exceeds the signed 32-bit range")
+    }
+    return (delta + fix.addend + 4294967296) % 4294967296
+}
+
+fn elf_contents(part: ElfSection, bytes: List<Int>) -> ElfSection {
+    return ElfSection(part.name, part.kind, part.flags, part.alignment, part.stride, part.link, part.info, part.bias, part.size, bytes)
+}
+
+fn elf_executable(unit: LinkUnit) -> List<Int> {
+    index = link_index(unit.symbols)
+    targets = elf_fixes(unit, index)
+    start = link_lookup(index, "gi_start")
+    if start < 0 or unit.symbols[start].section != 1 or unit.symbols[start].offset >= len(unit.code) {
+        fail("MissingEntry  Expected gi_start in the Linux x64 runtime")
+    }
+    imports = elf_imports(unit, targets)
+    var parts = elf_image_parts(unit, imports)
+    layout = elf_layout(parts)
+    set parts = put(parts, 4, elf_contents(parts[4], elf_dynamic_rela(unit, layout, targets, imports)))
+    set parts = put(parts, 7, elf_contents(parts[7], elf_stubs(layout, imports.stubs)))
+    set parts = put(parts, 8, elf_contents(parts[8], elf_dynamic(parts, layout)))
+    entry = layout.addresses[1] + unit.symbols[start].offset
+    var bytes = elf_file(parts, layout.offsets, entry, elf_segments(parts, layout))
+    var i = 0
+    while i < len(targets) {
+        fix = unit.fixups[i]
+        if fix.kind != "abs64" {
+            id = targets[i]
+            value = elf_displacement(layout, unit.symbols[id], imports.slots[id], fix)
+            at = layout.files[fix.section] + fix.offset
+            set bytes = put(bytes, at, value % 256)
+            set bytes = put(bytes, at + 1, value / 256 % 256)
+            set bytes = put(bytes, at + 2, value / 65536 % 256)
+            set bytes = put(bytes, at + 3, value / 16777216)
+        }
+        set i = i + 1
+    }
+    return bytes
+}

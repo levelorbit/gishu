@@ -1,0 +1,95 @@
+fn x64_section(unit: LinkUnit, section: Int, windows: Bool) -> Text {
+    var bytes = unit.code
+    var out = ".text\n"
+    if section == 2 {
+        set bytes = unit.rodata
+        set out = ".section .rodata,\"a\",@progbits\n"
+        if windows {
+            set out = ".section .rdata,\"dr\"\n"
+        }
+    }
+    set out = out + ".p2align 4\n"
+    var numbers: List<Text> = []
+    var i = 0
+    while i < 256 {
+        set numbers = append(numbers, text(i))
+        set i = i + 1
+    }
+    var cursor = 0
+    var label = 0
+    var ref = 0
+    while cursor <= len(bytes) {
+        var limit = len(bytes)
+        while label < len(unit.symbols) and (unit.symbols[label].section != section or unit.symbols[label].offset == cursor) {
+            symbol = unit.symbols[label]
+            if symbol.section == section {
+                if symbol.public {
+                    set out = out + ".globl " + symbol.name + "\n"
+                }
+                if not windows and section == 1 {
+                    set out = out + ".type " + symbol.name + ",@function\n"
+                }
+                set out = out + symbol.name + ":\n"
+            }
+            set label = label + 1
+        }
+        if label < len(unit.symbols) {
+            set limit = unit.symbols[label].offset
+        }
+        if cursor == len(bytes) {
+            return out
+        }
+        if section == 1 and ref < len(unit.fixups) and unit.fixups[ref].offset <= limit {
+            fix = unit.fixups[ref]
+            set limit = fix.offset
+            call = not gs_starts(fix.name, ".str.")
+            if call {
+                set limit = limit - 1
+            }
+            if fix.kind != "rel32" or fix.addend != -4 or fix.section != 1 or limit < cursor or call and bytes[limit] != 232 {
+                fail("InternalError  Unexpected reference in x64 listing.")
+            }
+            if cursor == limit {
+                if call {
+                    set out = out + "    callq " + fix.name + "\n"
+                } else {
+                    set out = out + "    .long " + fix.name + " - . - 4\n"
+                }
+                set cursor = fix.offset + 4
+                set ref = ref + 1
+            }
+        }
+        while cursor < limit {
+            set out = out + "    .byte " + numbers[bytes[cursor]]
+            end = cursor + 16
+            set cursor = cursor + 1
+            while cursor < limit and cursor < end {
+                set out = out + ", " + numbers[bytes[cursor]]
+                set cursor = cursor + 1
+            }
+            set out = out + "\n"
+        }
+    }
+    fail("InternalError  Truncated x64 listing.")
+}
+
+fn x64_listing(unit: LinkUnit, windows: Bool) -> Text {
+    if len(unit.data) != 0 or unit.bss != 0 {
+        fail("InternalError  Expected an unlinked x64 application.")
+    }
+    sections = x64_section(unit, 1, windows) + x64_section(unit, 2, windows)
+    if not windows {
+        return sections + ".section .note.GNU-stack,\"\",@progbits\n"
+    }
+    var out = sections + ".section .pdata,\"dr\"\n.p2align 2\n"
+    var i = 0
+    while i < len(unit.symbols) {
+        name = unit.symbols[i].name
+        if gs_starts(name, ".pdata.") {
+            key = slice(name, 7, byte_count(name))
+            set out = out + "    .rva " + name + ", .pend." + key + ", .unwind." + key + "\n"
+        }
+        set i = i + 1
+    }
+    return out
+}

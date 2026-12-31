@@ -1,0 +1,291 @@
+record CoffPart {
+    section: Int,
+    offset: Int,
+    size: Int,
+    raw: Int,
+    relocs: Int,
+    count: Int
+}
+
+record CoffNames {
+    symbols: List<LinkSymbol>,
+    slots: List<Int>
+}
+
+fn coff_ascii(bytes: List<Int>, start: Int, limit: Int, terminated: Bool) -> Text {
+    var name = ""
+    var i = start
+    while i < limit and bytes[i] != 0 {
+        if bytes[i] < 32 or bytes[i] > 126 {
+            fail("InvalidObject  Expected an ASCII COFF name.")
+        }
+        set name = name + os_scalar(bytes[i])
+        set i = i + 1
+    }
+    if name == "" or terminated and i == limit {
+        fail("InvalidObject  Missing or unterminated COFF name.")
+    }
+    return name
+}
+
+fn coff_section(bytes: List<Int>, at: Int, flags: Int, strings: Int, end: Int) -> Int {
+    if flags / 2048 % 2 == 1 or flags / 33554432 % 2 == 1 {
+        return 0
+    }
+    var name = coff_ascii(bytes, at, at + 8, false)
+    if gs_starts(name, "/") {
+        var offset = 0
+        var i = 1
+        while i < byte_count(name) {
+            c = byte_at(name, i)
+            if not digit(c) {
+                fail("InvalidObject  Expected a decimal COFF name offset.")
+            }
+            set offset = offset * 10 + c - 48
+            set i = i + 1
+        }
+        if offset < 4 or strings + offset >= end {
+            fail("InvalidObject  Invalid COFF section name offset.")
+        }
+        set name = coff_ascii(bytes, strings + offset, end, true)
+    }
+    if flags / 1048576 % 16 > 5 {
+        fail("UnsupportedObject  COFF section '" + name + "' requires more than 16-byte alignment.")
+    }
+    if name == ".text" or gs_starts(name, ".text$") {
+        return 1
+    }
+    if name == ".rdata" or gs_starts(name, ".rdata$") or name == ".xdata" {
+        return 2
+    }
+    if name == ".data" or gs_starts(name, ".data$") {
+        return 3
+    }
+    if name == ".bss" or gs_starts(name, ".bss$") {
+        return 4
+    }
+    if name == ".pdata" {
+        return 5
+    }
+    fail("UnsupportedObject  Unsupported COFF runtime section '" + name + "'.")
+}
+
+fn coff_parts(bytes: List<Int>, count: Int, table: Int, strings: Int, end: Int) -> List<CoffPart> {
+    first = 20 + 40 * count
+    var parts = [CoffPart(0, 0, 0, 0, 0, 0)]
+    var sizes = [0, 0, 0, 0, 0, 0]
+    while len(parts) <= count {
+        at = 20 + 40 * (len(parts) - 1)
+        size = link_read32(bytes, at + 16)
+        raw = link_read32(bytes, at + 20)
+        var relocs = link_read32(bytes, at + 24)
+        var n = link_read16(bytes, at + 32)
+        flags = link_read32(bytes, at + 36)
+        section = coff_section(bytes, at, flags, strings, end)
+        if flags / 16777216 % 2 == 1 {
+            if n != 65535 or relocs < first or relocs + 10 > table or link_read32(bytes, relocs) <= 65535 {
+                fail("InvalidObject  Invalid extended COFF relocation count.")
+            }
+            set n = link_read32(bytes, relocs) - 1
+            set relocs = relocs + 10
+        }
+        if n > 0 and (relocs < first or relocs + 10 * n > table or section == 4) {
+            fail("InvalidObject  Invalid COFF relocation range.")
+        }
+        if section > 0 and section != 4 and size > 0 and (raw < first or raw + size > table) {
+            fail("InvalidObject  Invalid COFF section range.")
+        }
+        if section == 5 and (size % 12 != 0 or n != size / 4) {
+            fail("InvalidUnwind  Expected three COFF relocations per Windows function range.")
+        }
+        offset = link_align(sizes[section], 16)
+        set sizes = put(sizes, section, offset + size)
+        set parts = append(parts, CoffPart(section, offset, size, raw, relocs, n))
+    }
+    return parts
+}
+
+fn coff_data(bytes: List<Int>, parts: List<CoffPart>, section: Int) -> List<Int> {
+    var data: List<Int> = []
+    var i = 1
+    while i < len(parts) {
+        part = parts[i]
+        if part.section == section and part.size > 0 {
+            while len(data) < part.offset {
+                set data = append(data, 0)
+            }
+            var j = 0
+            while j < part.size {
+                set data = append(data, bytes[part.raw + j])
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    return data
+}
+
+fn coff_symbol_name(bytes: List<Int>, at: Int, strings: Int, end: Int) -> Text {
+    if link_read32(bytes, at) != 0 {
+        return coff_ascii(bytes, at, at + 8, false)
+    }
+    offset = link_read32(bytes, at + 4)
+    if offset < 4 or strings + offset >= end {
+        fail("InvalidObject  Invalid COFF symbol name offset.")
+    }
+    return coff_ascii(bytes, strings + offset, end, true)
+}
+
+fn coff_symbols(bytes: List<Int>, parts: List<CoffPart>, table: Int, count: Int, end: Int) -> CoffNames {
+    strings = table + 18 * count
+    var symbols: List<LinkSymbol> = []
+    var atoms = check_fill(len(parts), -1)
+    var i = 1
+    while i < len(parts) {
+        part = parts[i]
+        if part.section > 0 and part.section <= 4 and part.size > 0 {
+            set atoms = put(atoms, i, len(symbols))
+            set symbols = append(symbols, LinkSymbol(".atom." + text(i), part.section, part.offset, false))
+        }
+        set i = i + 1
+    }
+    var slots = check_fill(count, -1)
+    var pooled = check_fill(len(parts), 0)
+    set i = 0
+    while i < count {
+        at = table + 18 * i
+        value = link_read32(bytes, at + 8)
+        id = link_read16(bytes, at + 12)
+        storage = bytes[at + 16]
+        aux = bytes[at + 17]
+        if i + aux >= count or id >= len(parts) and id < 65534 {
+            fail("InvalidObject  Invalid COFF symbol record.")
+        }
+        if id == 0 or id < len(parts) and atoms[id] >= 0 {
+            part = parts[id]
+            if value > part.size or storage != 2 and storage != 3 and storage != 6 {
+                fail("UnsupportedObject  Unsupported COFF symbol class or value.")
+            }
+            if part.section == 2 and storage == 3 and aux == 1 and bytes[at + 18 + 14] == 2 {
+                set pooled = put(pooled, id, 1)
+            }
+            var name = coff_symbol_name(bytes, at, strings, end)
+            external = storage == 2 and pooled[id] == 0
+            if not external and id > 0 and value == 0 {
+                set slots = put(slots, i, atoms[id])
+            } else {
+                if not external and gs_starts(name, ".atom.") {
+                    set name = ".atom.coff." + text(i)
+                } else if not external {
+                    set name = ".coff." + text(i)
+                }
+                set slots = put(slots, i, len(symbols))
+                set symbols = append(symbols, LinkSymbol(name, part.section, part.offset + value, external))
+            }
+        }
+        set i = i + aux + 1
+    }
+    return CoffNames(symbols, slots)
+}
+
+fn coff_fixups(bytes: List<Int>, parts: List<CoffPart>, names: CoffNames) -> List<LinkFix> {
+    var fixes: List<LinkFix> = []
+    var i = 1
+    while i < len(parts) {
+        part = parts[i]
+        var j = 0
+        while part.section > 0 and part.section <= 3 and j < part.count {
+            at = part.relocs + j * 10
+            offset = link_read32(bytes, at)
+            id = link_read32(bytes, at + 4)
+            kind = link_read16(bytes, at + 8)
+            if kind > 9 {
+                fail("UnsupportedRelocation  AMD64 COFF relocation " + text(kind) + ".")
+            }
+            if kind != 0 {
+                if offset + 4 > part.size or kind == 1 and offset + 8 > part.size or id >= len(names.slots) or names.slots[id] < 0 {
+                    fail("InvalidObject  COFF relocation outside its section or missing its symbol.")
+                }
+                target = names.symbols[names.slots[id]]
+                var addend = link_read32(bytes, part.raw + offset)
+                if addend >= 2147483648 {
+                    set addend = addend - 4294967296
+                }
+                var tag = "rel32"
+                if kind == 1 {
+                    set tag = "abs64"
+                    set addend = link_read64(bytes, part.raw + offset)
+                } else if kind == 2 {
+                    set tag = "abs32"
+                } else if kind == 3 {
+                    set tag = "rva32"
+                } else {
+                    set addend = addend - kind
+                }
+                set fixes = append(fixes, LinkFix(part.section, part.offset + offset, tag, target.name, addend))
+            }
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return fixes
+}
+
+fn coff_unwind(bytes: List<Int>, parts: List<CoffPart>, names: CoffNames) -> List<LinkSymbol> {
+    var symbols = names.symbols
+    prefixes = [".pdata.", ".pend.", ".unwind."]
+    expected = [1, 1, 2]
+    var i = 1
+    while i < len(parts) {
+        part = parts[i]
+        var j = 0
+        while part.section == 5 and j < part.count {
+            at = part.relocs + j * 10
+            id = link_read32(bytes, at + 4)
+            if link_read32(bytes, at) != j * 4 or link_read16(bytes, at + 8) != 3 or id >= len(names.slots) or names.slots[id] < 0 {
+                fail("InvalidUnwind  Expected ordered AMD64 RVA references in .pdata.")
+            }
+            target = names.symbols[names.slots[id]]
+            if target.section != expected[j % 3] {
+                fail("InvalidUnwind  Unexpected Windows unwind target section.")
+            }
+            name = prefixes[j % 3] + text(i) + "." + text(j / 3)
+            offset = target.offset + link_read32(bytes, part.raw + j * 4)
+            set symbols = append(symbols, LinkSymbol(name, target.section, offset, false))
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return symbols
+}
+
+fn coff_read(bytes: List<Int>) -> LinkUnit {
+    if len(bytes) < 20 or link_read16(bytes, 0) != 34404 or link_read16(bytes, 16) != 0 {
+        fail("InvalidObject  Expected an AMD64 COFF runtime object.")
+    }
+    count = link_read16(bytes, 2)
+    table = link_read32(bytes, 8)
+    if count == 0 or count > 32767 or table < 20 + count * 40 or table > len(bytes) {
+        fail("InvalidObject  Invalid COFF section or symbol table.")
+    }
+    symbol_count = link_read32(bytes, 12)
+    strings = table + 18 * symbol_count
+    if strings + 4 > len(bytes) {
+        fail("InvalidObject  Truncated COFF symbol table.")
+    }
+    end = strings + link_read32(bytes, strings)
+    if end < strings + 4 or end > len(bytes) {
+        fail("InvalidObject  Invalid COFF string table.")
+    }
+    parts = coff_parts(bytes, count, table, strings, end)
+    names = coff_symbols(bytes, parts, table, symbol_count, end)
+    var bss = 0
+    var i = 1
+    while i < len(parts) {
+        if parts[i].section == 4 {
+            set bss = parts[i].offset + parts[i].size
+        }
+        set i = i + 1
+    }
+    return LinkUnit(coff_data(bytes, parts, 1), coff_data(bytes, parts, 2), coff_data(bytes, parts, 3), bss, coff_unwind(bytes, parts, names), coff_fixups(bytes, parts, names))
+}

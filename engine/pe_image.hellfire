@@ -1,0 +1,207 @@
+record PeSection {
+    name: Text,
+    rva: Int,
+    virtual_size: Int,
+    raw_size: Int,
+    flags: Int
+}
+
+fn pe_image_base() -> Int {
+    return 5368709120
+}
+
+fn pe_base_relocs(refs: PeReferences, bases: List<Int>, limit: Int) -> List<Int> {
+    var locations: List<Int> = []
+    var i = 0
+    while i < len(refs.fixes) {
+        fix = refs.fixes[i]
+        if fix.kind == "abs64" {
+            set locations = append(locations, bases[fix.section] + fix.offset)
+        }
+        set i = i + 1
+    }
+    if len(locations) == 0 {
+        return []
+    }
+    var heads = check_fill(limit / 4096, -1)
+    var links = check_fill(len(locations), -1)
+    set i = len(locations)
+    while i > 0 {
+        set i = i - 1
+        page = locations[i] / 4096
+        set links = put(links, i, heads[page])
+        set heads = put(heads, page, i)
+    }
+    var out: List<Int> = []
+    set i = 0
+    while i < len(heads) {
+        if heads[i] >= 0 {
+            var n = 0
+            var j = heads[i]
+            while j >= 0 {
+                set n = n + 1
+                set j = links[j]
+            }
+            row = link_u32(link_u32([], i * 4096), 8 + link_align(n * 2, 4))
+            set j = 0
+            while j < 8 {
+                set out = append(out, row[j])
+                set j = j + 1
+            }
+            set j = heads[i]
+            while j >= 0 {
+                offset = locations[j] % 4096
+                set out = append(out, offset % 256)
+                set out = append(out, 160 + offset / 256)
+                set j = links[j]
+            }
+            if n % 2 == 1 {
+                set out = append(out, 0)
+                set out = append(out, 0)
+            }
+        }
+        set i = i + 1
+    }
+    return out
+}
+
+fn pe_directory(header: List<Int>, id: Int, rva: Int, size: Int) -> List<Int> {
+    if size == 0 {
+        return header
+    }
+    at = 112 + id * 8
+    return link_set32(link_set32(header, at, rva), at + 4, size)
+}
+
+fn pe_optional(sections: List<PeSection>, tables: PeTables, entry: Int, headers: Int, total: Int, extent: Int) -> List<Int> {
+    var opt = check_fill(240, 0)
+    set opt = link_set16(opt, 0, 523)
+    set opt = link_set8(opt, 2, 1)
+    set opt = link_set32(opt, 4, sections[1].raw_size)
+    set opt = link_set32(opt, 8, total - headers - sections[1].raw_size)
+    set opt = link_set32(opt, 16, entry)
+    set opt = link_set32(opt, 20, sections[1].rva)
+    set opt = link_set64(opt, 24, pe_image_base())
+    set opt = link_set32(opt, 32, 4096)
+    set opt = link_set32(opt, 36, 512)
+    set opt = link_set16(opt, 40, 6)
+    set opt = link_set16(opt, 42, 2)
+    set opt = link_set16(opt, 48, 6)
+    set opt = link_set16(opt, 50, 2)
+    set opt = link_set32(opt, 56, extent)
+    set opt = link_set32(opt, 60, headers)
+    set opt = link_set16(opt, 68, 3)
+    set opt = link_set16(opt, 70, arm_hex("8160"))
+    set opt = link_set64(opt, 72, 16777216)
+    set opt = link_set64(opt, 80, 65536)
+    set opt = link_set64(opt, 88, 1048576)
+    set opt = link_set64(opt, 96, 4096)
+    set opt = link_set32(opt, 108, 16)
+    set opt = pe_directory(opt, 1, tables.directory, tables.directory_size)
+    set opt = pe_directory(opt, 3, sections[5].rva, sections[5].virtual_size)
+    set opt = pe_directory(opt, 5, sections[6].rva, sections[6].virtual_size)
+    return pe_directory(opt, 12, tables.iat, tables.iat_size)
+}
+
+fn pe_image(unit: LinkUnit, refs: PeReferences, bases: List<Int>, entry: Int, tables: PeTables, reloc: List<Int>, addresses: List<Int>) -> List<Int> {
+    code = len(unit.code) + len(tables.thunks)
+    rodata = link_align(len(unit.rodata), 8) + len(tables.imports)
+    writable = bases[4] - bases[3] + unit.bss
+    extent = bases[6] + link_align(len(reloc), 4096)
+    if extent > 2147483648 {
+        fail("ObjectTooLarge  PE32+ image exceeds 2 GiB.")
+    }
+    empty = PeSection("", 0, 0, 0, 0)
+    sections = [
+        empty,
+        PeSection(".text", bases[1], code, link_align(code, 512), arm_hex("60000020")),
+        PeSection(".rdata", bases[2], rodata, link_align(rodata, 512), arm_hex("40000040")),
+        PeSection(".data", bases[3], writable, link_align(len(unit.data), 512), arm_hex("C0000040")),
+        empty,
+        PeSection(".pdata", bases[5], refs.unwind_size, link_align(refs.unwind_size, 512), arm_hex("40000040")),
+        PeSection(".reloc", bases[6], len(reloc), link_align(len(reloc), 512), arm_hex("42000040"))
+    ]
+    var count = 0
+    var i = 1
+    while i < len(sections) {
+        if sections[i].virtual_size > 0 {
+            set count = count + 1
+        }
+        set i = i + 1
+    }
+    size = link_align(328 + count * 40, 512)
+    var cursor = size
+    var files = [0]
+    var headers: List<Int> = []
+    set i = 1
+    while i < len(sections) {
+        s = sections[i]
+        set files = append(files, cursor)
+        if s.virtual_size > 0 {
+            var raw = cursor
+            if s.raw_size == 0 {
+                set raw = 0
+            }
+            header = pe_section_header(s.name, s.virtual_size, s.rva, s.raw_size, raw, 0, 0, s.flags)
+            set headers = link_append(headers, header)
+            set cursor = cursor + s.raw_size
+        }
+        set i = i + 1
+    }
+    dos = link_u32(link_pad([77, 90, 64, 0, 1, 0, 0, 0, 4], 60), 64)
+    signature = link_append(dos, [80, 69, 0, 0])
+    coff = pe_file_header(count, 0, 0, 240, 34)
+    opt = pe_optional(sections, tables, entry, size, cursor, extent)
+    var out = reserve(link_append(link_append(link_append(signature, coff), opt), headers), cursor)
+    parts = [unit.code, tables.thunks, unit.rodata, tables.imports, unit.data, reloc]
+    starts = [files[1], files[1] + len(unit.code), files[2], files[2] + link_align(len(unit.rodata), 8), files[3], files[6]]
+    set i = 0
+    while i < len(parts) {
+        while len(out) < starts[i] {
+            set out = append(out, 0)
+        }
+        part = parts[i]
+        var j = 0
+        while j < len(part) {
+            set out = append(out, part[j])
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    while len(out) < cursor {
+        set out = append(out, 0)
+    }
+    return pe_patch(out, refs, files, bases, addresses)
+}
+
+fn pe_executable(unit: LinkUnit) -> List<Int> {
+    index = link_index(unit.symbols)
+    start = link_lookup(index, "gi_start")
+    if start < 0 or unit.symbols[start].section != 1 or unit.symbols[start].offset >= len(unit.code) {
+        fail("MissingEntry  PE32+ requires executable code at gi_start.")
+    }
+    refs = pe_references(unit, index)
+    deps = pe_dependencies(index)
+    code = 4096
+    rodata = link_align(code + len(unit.code) + deps.code_size, 4096)
+    tables = pe_tables(deps, len(unit.symbols), rodata + link_align(len(unit.rodata), 8), code + len(unit.code))
+    data = link_align(rodata + link_align(len(unit.rodata), 8) + len(tables.imports), 4096)
+    bss = data + link_align(len(unit.data), 16)
+    unwind = link_align(bss + unit.bss, 4096)
+    reloc = link_align(unwind + refs.unwind_size, 4096)
+    if unit.bss < 0 or reloc > 2147483648 {
+        fail("ObjectTooLarge  Invalid PE32+ section sizes.")
+    }
+    bases = [0, code, rodata, data, bss, unwind, reloc]
+    var addresses = tables.addresses
+    var i = 0
+    while i < len(unit.symbols) {
+        s = unit.symbols[i]
+        if s.section != 0 {
+            set addresses = put(addresses, i, bases[s.section] + s.offset)
+        }
+        set i = i + 1
+    }
+    blocks = pe_base_relocs(refs, bases, reloc)
+    return pe_image(unit, refs, bases, addresses[start], tables, blocks, addresses)
+}

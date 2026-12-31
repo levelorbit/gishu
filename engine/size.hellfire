@@ -187,21 +187,9 @@ record SizeOrigins {
 }
 
 fn size_origins(raw: List<Text>, linked: SizeMap) -> SizeOrigins {
-    labels = ["application", "standard_library", "shared", "generated", "simulation", "runtime", "platform", "unattributed"]
-    var totals = check_fill(len(labels), 0)
     var names: List<Text> = []
     var codes: List<Int> = []
-    var sources: List<Text> = []
-    var resources = 0
-    var i = 0
-    while i < len(linked.sections) {
-        part = linked.sections[i]
-        if part.name == ".rsrc" {
-            set resources = resources + part.bytes
-        }
-        set i = i + 1
-    }
-    package = len(raw) > 10 and raw[11] == "package"
+    package = len(raw) > 11 and raw[11] == "package"
     var path = 13
     while not package and path < len(raw) {
         var group = 2
@@ -211,7 +199,7 @@ fn size_origins(raw: List<Text>, linked: SizeMap) -> SizeOrigins {
             set group = 1
         }
         file = syn_scan(os_read(raw[path]), true)
-        set i = 0
+        var i = 0
         while i + 1 < len(file.tokens) {
             if word(file, i) == "fn" {
                 set names = append(names, word(file, i + 1))
@@ -224,13 +212,40 @@ fn size_origins(raw: List<Text>, linked: SizeMap) -> SizeOrigins {
             set path = path + 1
         }
     }
+    return size_classify(linked, names, codes, package, len(raw) > 10)
+}
+
+fn size_platform(name: Text, x64: Bool) -> Bool {
+    if x64 and not gs_starts(name, "gi_") and not gs_starts(name, ".") {
+        return true
+    }
+    var service = name
+    if not x64 and gs_starts(name, "_") {
+        set service = slice(name, 1, byte_count(name))
+    }
+    return gs_starts(service, "g_os_") or gs_starts(service, "host_") or gs_starts(service, "gi_print_") or gs_starts(service, "gi_arg_") or service == "gi_write" or service == "gi_start"
+}
+
+fn size_classify(linked: SizeMap, names: List<Text>, codes: List<Int>, package: Bool, identify: Bool) -> SizeOrigins {
+    labels = ["application", "standard_library", "shared", "generated", "simulation", "runtime", "platform", "unattributed"]
+    var totals = check_fill(len(labels), 0)
+    var sources: List<Text> = []
+    var resources = 0
+    var i = 0
+    while i < len(linked.sections) {
+        part = linked.sections[i]
+        if part.name == ".rsrc" {
+            set resources = resources + part.bytes
+        }
+        set i = i + 1
+    }
     var slots = check_fill(len(names) * 2 + 1, -1)
     set i = 0
     while i < len(names) {
         set slots = put(slots, inf_probe(names, slots, names[i]), i)
         set i = i + 1
     }
-    windows = linked.sections[0].category == "PE"
+    x64 = linked.sections[0].category == "PE" or linked.sections[0].category == "ELF"
     var covered = 0
     set i = 0
     while i < len(linked.symbols) {
@@ -246,9 +261,9 @@ fn size_origins(raw: List<Text>, linked: SizeMap) -> SizeOrigins {
                     set code = 3
                 } else if package {
                     set code = 4
-                } else if len(raw) > 10 {
+                } else if identify {
                     var prefix = 2
-                    if not windows {
+                    if not x64 {
                         set prefix = 3
                     }
                     if gs_starts(name, "_go_") or gs_starts(name, "_gb_") or gs_starts(name, "go_") {
@@ -262,7 +277,7 @@ fn size_origins(raw: List<Text>, linked: SizeMap) -> SizeOrigins {
                         set code = codes[id]
                     }
                 }
-            } else if windows and not gs_starts(name, "gi_") or gs_starts(name, "host_") or gs_starts(name, "_gi_print_") or gs_starts(name, "_gi_arg_") or name == "_gi_write" {
+            } else if size_platform(name, x64) {
                 set code = 6
             }
             set sources = append(sources, labels[code])
@@ -275,14 +290,14 @@ fn size_origins(raw: List<Text>, linked: SizeMap) -> SizeOrigins {
     return SizeOrigins(labels, totals, sources, resources)
 }
 
-fn size_breakdown(info: SizeOrigins, old: Text, json: Bool) -> Text {
+fn size_breakdown(info: SizeOrigins, old: List<Int>, json: Bool) -> Text {
     var values: List<Text> = []
     var i = 0
     while i < len(info.labels) {
         label = info.labels[i]
         var n = info.totals[i]
-        if old != "" {
-            set n = n - j_num(j_get(old, label))
+        if len(old) > 0 {
+            set n = n - old[i]
         }
         if json {
             set values = append(values, j_quote(label) + ":" + text(n))
@@ -349,6 +364,20 @@ fn size_limit(value: Text) -> Int {
     return j_num(value)
 }
 
+record StandaloneSize {
+    linked: SizeMap,
+    origins: SizeOrigins,
+    bytes: Int,
+    target: Text
+}
+
+record SizeBaseline {
+    file: Text,
+    bytes: Int,
+    code: Int,
+    totals: List<Int>
+}
+
 fn size_report(raw: List<Text>) -> GsOutput {
     linked = size_map(os_read(raw[1]))
     origins = size_origins(raw, linked)
@@ -356,7 +385,29 @@ fn size_report(raw: List<Text>) -> GsOutput {
     total = size_limit(raw[3])
     code = size_limit(raw[4])
     growth = size_limit(raw[5])
-    json = raw[7] == "yes"
+    var previous = SizeBaseline("", -1, 0, [])
+    if raw[6] != "" {
+        old = j_parse(os_read(raw[6]))
+        distribution = j_get(old, "code_breakdown")
+        var totals: List<Int> = []
+        while distribution != "" and len(totals) < len(origins.labels) {
+            set totals = append(totals, j_num(j_get(distribution, origins.labels[len(totals)])))
+        }
+        set previous = SizeBaseline(raw[9], j_num(j_get(old, "file_bytes")), j_num(j_get(old, "code_bytes")), totals)
+    }
+    var target = ""
+    var variant = ""
+    if len(raw) >= 15 {
+        set target = raw[10]
+        set variant = raw[12]
+    }
+    return size_output(StandaloneSize(linked, origins, bytes, target), raw[8], variant, total, code, growth, previous, raw[7] == "yes")
+}
+
+fn size_output(current: StandaloneSize, file: Text, variant: Text, total: Int, code: Int, growth: Int, previous: SizeBaseline, json: Bool) -> GsOutput {
+    linked = current.linked
+    origins = current.origins
+    bytes = current.bytes
     other = bytes - linked.code - linked.constants
     if other < 0 {
         fail("InvalidLinkMap  Sections exceed the executable size.")
@@ -369,23 +420,21 @@ fn size_report(raw: List<Text>) -> GsOutput {
         set violations = append(violations, "Machine code exceeds " + text(code) + " bytes by " + text(linked.code - code))
     }
     var compare = ""
-    if raw[6] != "" {
-        old = j_parse(os_read(raw[6]))
-        distribution = j_get(old, "code_breakdown")
-        delta = bytes - j_num(j_get(old, "file_bytes"))
-        instructions = linked.code - j_num(j_get(old, "code_bytes"))
+    if previous.bytes >= 0 {
+        delta = bytes - previous.bytes
+        instructions = linked.code - previous.code
         if growth >= 0 and delta > growth {
             set violations = append(violations, "Executable growth exceeds " + text(growth) + " bytes by " + text(delta - growth))
         }
         if json {
-            set compare = ",\"against\":" + j_quote(raw[9]) + ",\"delta_bytes\":" + text(delta) + ",\"delta_code_bytes\":" + text(instructions)
-            if distribution != "" {
-                set compare = compare + ",\"delta_code_breakdown\":" + size_breakdown(origins, distribution, true)
+            set compare = ",\"against\":" + j_quote(previous.file) + ",\"delta_bytes\":" + text(delta) + ",\"delta_code_bytes\":" + text(instructions)
+            if len(previous.totals) > 0 {
+                set compare = compare + ",\"delta_code_breakdown\":" + size_breakdown(origins, previous.totals, true)
             }
         } else {
-            set compare = "\nChange from " + raw[9] + "    File " + text(delta) + " bytes    Code " + text(instructions) + " bytes"
-            if distribution != "" {
-                differences = size_breakdown(origins, distribution, false)
+            set compare = "\nChange from " + previous.file + "    File " + text(delta) + " bytes    Code " + text(instructions) + " bytes"
+            if len(previous.totals) > 0 {
+                differences = size_breakdown(origins, previous.totals, false)
                 if differences != "" {
                     set compare = compare + "\n  " + differences
                 }
@@ -399,18 +448,18 @@ fn size_report(raw: List<Text>) -> GsOutput {
         set result = 1
     }
     if json {
-        header = "{\"status\":" + j_quote(status) + ",\"file\":" + j_quote(raw[8]) + ",\"file_bytes\":" + text(bytes) + ",\"code_bytes\":" + text(linked.code)
+        header = "{\"status\":" + j_quote(status) + ",\"file\":" + j_quote(file) + ",\"file_bytes\":" + text(bytes) + ",\"code_bytes\":" + text(linked.code)
         detail = ",\"function_code_bytes\":" + text(linked.functions) + ",\"runtime_code_bytes\":" + text(linked.runtime) + ",\"constant_bytes\":" + text(linked.constants) + ",\"literal_bytes\":" + text(linked.literals) + ",\"other_bytes\":" + text(other)
         var build = ""
-        if len(raw) >= 15 {
-            set build = ",\"target\":" + j_quote(raw[10]) + ",\"variant\":" + gs_optional(raw[12])
+        if current.target != "" {
+            set build = ",\"target\":" + j_quote(current.target) + ",\"variant\":" + gs_optional(variant)
         }
-        groups = ",\"code_breakdown\":" + size_breakdown(origins, "", true) + ",\"resource_bytes\":" + text(origins.resources)
+        groups = ",\"code_breakdown\":" + size_breakdown(origins, [], true) + ",\"resource_bytes\":" + text(origins.resources)
         body = ",\"sections\":" + size_symbols(linked.sections, []) + ",\"symbols\":" + size_symbols(linked.symbols, origins.sources)
         return GsOutput(result, header + build + detail + groups + compare + body + ",\"violations\":" + gs_strings(violations) + "}")
     }
-    summary = status + "  " + raw[8] + "    " + text(bytes) + " bytes" + compare
-    machine = "\nCode " + text(linked.code) + "    " + size_breakdown(origins, "", false)
+    summary = status + "  " + file + "    " + text(bytes) + " bytes" + compare
+    machine = "\nCode " + text(linked.code) + "    " + size_breakdown(origins, [], false)
     data = "\nRead-only data " + text(linked.constants) + "    Literals and tables " + text(linked.literals) + "    Other file bytes " + text(other) + "    Resources " + text(origins.resources)
     var out = summary + machine + data + "\nLargest linked symbols" + size_top(linked.symbols)
     if result != 0 {

@@ -1,0 +1,99 @@
+fn qa_macho_runtime() -> LinkUnit {
+    ret = arm_hex("D65F03C0")
+    branch = arm_hex("14000000")
+    words = [
+        ret, arm_hex("54000040"), ret,
+        arm_hex("90000000"), arm_hex("B9400000"), arm_hex("90000002"), arm_hex("F9400042"),
+        arm_hex("90000001"), arm_hex("F9400021"), arm_hex("94000000"), branch,
+        ret, ret, arm_hex("3607FFE0"), branch, ret
+    ]
+    symbols = [
+        LinkSymbol("_main", 1, 4, true), LinkSymbol("helper", 1, 52, false),
+        LinkSymbol("data", 3, 8, false), LinkSymbol("state", 4, 12, false),
+        LinkSymbol("___stdinp", 0, 0, true), LinkSymbol("_getpid", 0, 0, true)
+    ]
+    fixes = [
+        LinkFix(1, 12, "page21", "state", 0), LinkFix(1, 16, "pageoff12", "state", 0),
+        LinkFix(1, 20, "page21", "data", 0), LinkFix(1, 24, "pageoff12", "data", 0),
+        LinkFix(1, 28, "gotpage21", "___stdinp", 0), LinkFix(1, 32, "gotpageoff12", "___stdinp", 0),
+        LinkFix(1, 36, "call26", "_getpid", 0), LinkFix(1, 40, "call26", "helper", 0),
+        LinkFix(1, 56, "call26", "_main", 0)
+    ]
+    return LinkUnit(mach_words(words), [], link_u64(link_u64([], 0), 42), 16400, symbols, fixes)
+}
+
+fn qa_macho_command(image: List<Int>, command: Int) -> Int {
+    var at = 32
+    end = at + link_read32(image, 20)
+    while at < end {
+        size = link_read32(image, at + 4)
+        if size < 8 or size % 8 != 0 or at + size > end {
+            fail("MachTest  Invalid load command size.")
+        }
+        if link_read32(image, at) == command {
+            return at
+        }
+        set at = at + size
+    }
+    fail("MachTest  Missing load command " + text(command) + ".")
+}
+
+fn qa_macho_be(image: List<Int>, at: Int) -> Int {
+    return image[at] * 16777216 + image[at + 1] * 65536 + image[at + 2] * 256 + image[at + 3]
+}
+
+fn qa_macho_signature(image: List<Int>) -> Bool {
+    cmd = qa_macho_command(image, 29)
+    limit = link_read32(image, cmd + 8)
+    if limit + link_read32(image, cmd + 12) != len(image) or qa_macho_be(image, limit) != arm_hex("FADE0CC0") {
+        fail("MachTest  Expected an embedded signature at end of file.")
+    }
+    directory = limit + qa_macho_be(image, limit + 16)
+    hashes = directory + qa_macho_be(image, directory + 16)
+    count = qa_macho_be(image, directory + 28)
+    if qa_macho_be(image, directory) != arm_hex("FADE0C02") or qa_macho_be(image, directory + 32) != limit or count != (limit + 4095) / 4096 {
+        fail("MachTest  Invalid CodeDirectory coverage.")
+    }
+    var page = 0
+    while page < count {
+        start = page * 4096
+        digest = os_sha_bytes(image, start, ir_min(4096, limit - start))
+        var i = 0
+        while i < 32 {
+            if image[hashes + 32 * page + i] != digest[i] {
+                fail("MachTest  Incorrect signature hash on page " + text(page) + ".")
+            }
+            set i = i + 1
+        }
+        set page = page + 1
+    }
+    return true
+}
+
+fn gs_macho_tests() -> Text {
+    unit = macho_prune(qa_macho_runtime(), LinkUnit([], [], [], 0, [], []))
+    if len(unit.code) != 52 or len(unit.fixups) != 9 {
+        fail("MachTest  Expected live branches across returns and no unused code.")
+    }
+    image = macho_executable(unit)
+    if image != macho_executable(unit) or link_read32(image, 0) != arm_hex("FEEDFACF") or link_read32(image, 4) != arm_hex("0100000C") {
+        fail("MachTest  Expected reproducible ARM64 Mach-O output.")
+    }
+    entry = link_read64(image, qa_macho_command(image, arm_hex("80000028")) + 8)
+    expected = [
+        "54000040", "D65F03C0", "90000040", "B9401C00", "90000042", "F9400442", "90000021", "F9400421",
+        "94000005", "14000002", "D65F03C0", "3607FFE0", "17FFFFF4", "90000030", "F9400210", "D61F0200"
+    ]
+    var i = 0
+    while i < len(expected) {
+        if link_read32(image, entry + i * 4) != arm_hex(expected[i]) {
+            fail("MachTest  Unexpected ARM64 relocation at word " + text(i) + ".")
+        }
+        set i = i + 1
+    }
+    if link_read32(image, 16388) != arm_hex("80100000") or link_read32(image, 16392) != 1 or link_read32(image, 16396) != arm_hex("80000000") or link_read64(image, 32776) != 42 {
+        fail("MachTest  Incorrect chained binds or writable data.")
+    }
+    signed = qa_macho_signature(image)
+    return "PASS  ARM64 runtime pruning, Mach-O relocations, chained imports and embedded page hashes"
+}

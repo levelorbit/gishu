@@ -1,0 +1,14 @@
+fn fixed_clock() -> Int pure {
+    return 42
+}
+
+fn stored(path: Text) -> Text pure {
+    if path == "notes" {
+        return "original"
+    }
+    return ""
+}
+
+fn decline(path: Text, data: Text, replace: Bool) -> Bool pure {
+    return not (replace and path == "notes" and data == "original @ 42")
+}

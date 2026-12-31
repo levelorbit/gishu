@@ -1,0 +1,49 @@
+fn mach_signature_size(limit: Int) -> Int {
+    return 20 + 88 + byte_count("hellfire") + 1 + (limit + 4095) / 4096 * 32
+}
+
+fn mach_signature_header(limit: Int, executable_size: Int) -> List<Int> {
+    size = mach_signature_size(limit)
+    words = [
+        arm_hex("FADE0CC0"), size, 1, 0, 20,
+        arm_hex("FADE0C02"), size - 20, arm_hex("20400"), arm_hex("20002"),
+        88 + byte_count("hellfire") + 1, 88, 0, (limit + 4095) / 4096, limit,
+        arm_hex("2002000C"), 0, 0, 0, 0, 0, 0, 0, 0, 0, executable_size, 0, 1
+    ]
+    var bytes: List<Int> = []
+    var i = 0
+    while i < len(words) {
+        n = words[i]
+        set bytes = append(bytes, n / 16777216)
+        set bytes = append(bytes, n / 65536 % 256)
+        set bytes = append(bytes, n / 256 % 256)
+        set bytes = append(bytes, n % 256)
+        set i = i + 1
+    }
+    return append(link_text(bytes, "hellfire"), 0)
+}
+
+fn mach_page_hashes(image: List<Int>) -> List<Int> {
+    var hashes: List<Int> = []
+    var start = 0
+    while start < len(image) {
+        digest = os_sha_bytes(image, start, ir_min(4096, len(image) - start))
+        if len(digest) != 32 {
+            fail("InvalidSignature  Expected a 32-byte SHA-256 digest.")
+        }
+        var i = 0
+        while i < 32 {
+            set hashes = append(hashes, digest[i])
+            set i = i + 1
+        }
+        set start = start + 4096
+    }
+    return hashes
+}
+
+fn mach_uuid(hashes: List<Int>) -> List<Int> {
+    var digest = os_sha_bytes(hashes, 0, len(hashes))
+    set digest = put(digest, 6, 128 + digest[6] % 16)
+    set digest = put(digest, 8, 128 + digest[8] % 64)
+    return digest
+}

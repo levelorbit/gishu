@@ -1,0 +1,102 @@
+fn accumulate(rounds: Int) -> Int pure {
+    var x = 31
+    var total = 0
+    var i = 0
+    while i < rounds {
+        set x = (x * 123456791 + i) % 2000000011
+        set total = total + x / 67 + x % 67 + x / 256 + x % 256
+        set i = i + 1
+    }
+    return total
+}
+
+fn delayed(seed: Int, rounds: Int) -> List<Int> pure {
+    var a = 1
+    var b = 2
+    var c = 3
+    var d = 4
+    var e = 5
+    var f = 6
+    var i = 0
+    while i < rounds {
+        set a = b
+        set b = c
+        set c = d
+        set d = e
+        set e = f
+        set f = seed
+        set i = i + 1
+    }
+    return [a / 13, a % 13, a / 16, a % 16]
+}
+
+fn read_item(mode: Int, index: Int, value: Text) -> Int pure {
+    if mode == 0 {
+        return byte_at(value, index)
+    }
+    if mode == 1 {
+        return [7, -13, -9223372036854775807 - 1][index]
+    }
+    return byte_at([value + value, value][index], 1)
+}
+
+fn edit_item(index: Int) -> Int pure {
+    var row = [7, 9]
+    saved = row
+    set row = put(row, 0, 1)
+    var i = 0
+    while i < 32 {
+        set row = append(row, i)
+        set row = put(row, i + 2, row[i + 2] + 1)
+        set i = i + 1
+    }
+    set row = put(row, index, 42)
+    if saved != [7, 9] or len(row) != 34 or row[0] != 1 or row[33] != 32 {
+        return -1
+    }
+    return row[index]
+}
+
+fn typed_bounds() -> Int fails(Bounds) {
+    fail(Bounds, "")
+}
+
+fn bounds_or_fault(index: Int) -> Int fails(Bounds) {
+    if index == 0 {
+        return typed_bounds()
+    }
+    return [1][index]
+}
+
+fn quotient(divisor: Int) -> Int pure {
+    n = 1155 / divisor
+    return n / 13 + n % 16
+}
+
+fn main() -> Int fails(ArithmeticMismatch) {
+    if edit_item(1) != 42 {
+        fail(ArithmeticMismatch, "An edit changed a snapshot or another list element")
+    }
+    if read_item(0, 0, "é") != 195 or read_item(0, 1, "é") != 169 {
+        fail(ArithmeticMismatch, "Unsigned bytes of a multibyte scalar")
+    }
+    if read_item(1, 2, "") != -9223372036854775807 - 1 or read_item(1, 0, "") != 7 {
+        fail(ArithmeticMismatch, "Signed word at the first and last index")
+    }
+    if read_item(2, 0, "x") != 120 or read_item(2, 1, "abc") != 98 {
+        fail(ArithmeticMismatch, "Nested read through an owned temporary")
+    }
+    if quotient(-11) != -17 or quotient(11) != 17 {
+        fail(ArithmeticMismatch, "Constant division after a variable divisor")
+    }
+    if delayed(-105, 5) != [0, 6, 0, 6] or delayed(-105, 6) != [-8, -1, -6, -9] {
+        fail(ArithmeticMismatch, "A negative value crosses loop iterations")
+    }
+    if delayed(-9223372036854775807 - 1, 7) != [-709490156681136600, -8, -576460752303423488, 0] {
+        fail(ArithmeticMismatch, "Signed division of the minimum integer")
+    }
+    if delayed(9223372036854775807, 9) != [709490156681136600, 7, 576460752303423487, 15] {
+        fail(ArithmeticMismatch, "Signed division of the maximum integer")
+    }
+    return accumulate(1500)
+}

@@ -6,19 +6,21 @@ record IndexNative {
 fn index_native_document(file: File, checked: Bool) -> IndexNative {
     parts = app_parts(file)
     if not checked {
-        return index_native_declarations(fmt_native_parse(file, parts.rules), parts.rules, false)
+        return index_native_declarations(file, fmt_native_parse(file, parts.rules), parts.rules, false)
     }
     if len(parts.rules) == 0 {
-        return index_native_declarations(analyze_file(file, true), parts.rules, true)
+        return index_native_declarations(file, analyze_file(file, true), parts.rules, true)
     }
     application = app_validate(file, parts, analyze_file(parts.file, true))
     rules = application.rules.decls
-    return index_native_declarations(fmt_native_parse(file, rules), rules, true)
+    parsed = fmt_native_parse(file, rules)
+    lowered = native_unit(effect_lower(file, parsed.definitions), parsed.definitions, parsed.slots)
+    return index_native_declarations(file, lowered, rules, true)
 }
 
-fn index_native_declarations(program: Program, rules: List<Decl>, checked: Bool) -> IndexNative {
+fn index_native_declarations(file: File, program: Program, rules: List<Decl>, checked: Bool) -> IndexNative {
     if checked {
-        valid = native_validate(program)
+        valid = native_types(program)
     }
     var decls: List<Decl> = []
     var i = 0
@@ -47,7 +49,7 @@ fn index_native_declarations(program: Program, rules: List<Decl>, checked: Bool)
         set decls = append(decls, rules[k])
         set k = k + 1
     }
-    return IndexNative(program, Unit(program.file, decls, [], [], [], ev_unprepared()))
+    return IndexNative(program, Unit(file, decls, [], [], [], ev_unprepared()))
 }
 
 record IndexReceiver {
@@ -85,7 +87,7 @@ fn index_native_symbols(document: IndexNative) -> SynIndex {
             set j = j + 1
         }
         set j = d.start + 2
-        while j < d.body {
+        while j < d.body and j != d.contract.start {
             s = word(file, j)
             if syn_is_name(s) and word(file, j + 1) != ":" {
                 slot = native_lookup(program, s)

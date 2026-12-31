@@ -1,0 +1,112 @@
+fn standalone_protect(path: Text, source: Text) -> Bool {
+    if path == "" or path == "-" {
+        fail("Arguments  Choose a file for the output.")
+    }
+    if os_exists(path) {
+        if os_same_file(path, "") {
+            fail("OutputConflict  Choose a path other than the running compiler.")
+        }
+        if source != "" and source != "-" and os_same_file(path, source) {
+            fail("OutputConflict  Output would overwrite the source.")
+        }
+    }
+    return true
+}
+
+fn standalone_binary(data: List<Int>, target: Text) -> Bool {
+    if len(data) < 20 {
+        return false
+    }
+    magic = link_read32(data, 0)
+    if target == "macos-arm64" {
+        return magic == 4277009103 and len(data) >= 32 and link_read32(data, 4) == 16777228 and (link_read32(data, 12) == 1 or link_read32(data, 12) == 2)
+    }
+    if target == "linux-x64" {
+        kind = link_read16(data, 16)
+        return magic == 1179403647 and len(data) >= 64 and data[4] == 2 and data[5] == 1 and data[6] == 1 and link_read16(data, 18) == 62 and kind >= 1 and kind <= 3
+    }
+    if link_read16(data, 0) == 34404 {
+        return link_read16(data, 2) > 0 and 20 + link_read16(data, 2) * 40 <= len(data) and link_read16(data, 16) == 0
+    }
+    if len(data) >= 64 and link_read16(data, 0) == 23117 {
+        pe = link_read32(data, 60)
+        return pe >= 64 and pe + 26 <= len(data) and link_read32(data, pe) == 17744 and link_read16(data, pe + 4) == 34404 and link_read16(data, pe + 24) == 523
+    }
+    return false
+}
+
+fn standalone_write(path: Text, bytes: List<Int>, executable: Bool, target: Text) -> Bool {
+    if os_exists(path) {
+        protected = ["bootstrap/hellfirec", "build/hellfirec", "build/hellfire-asm", "build/hellfire-engine", "build/hellfire-plan"]
+        var i = 0
+        while i < len(protected) {
+            if os_exists(protected[i]) and os_same_file(path, protected[i]) {
+                fail("OutputConflict  Refusing to overwrite a compiler or reference tool.")
+            }
+            set i = i + 1
+        }
+        if not standalone_binary(os_read_bytes(path), target) {
+            fail("OutputConflict  Output already exists at " + path + ". Choose a different path for " + target + ".")
+        }
+    }
+    if not os_publish(path, bytes, executable) {
+        fail("FileError  Cannot publish " + path + ".")
+    }
+    return true
+}
+
+fn standalone_report(path: Text, bytes: List<Int>, target: Text, json: Bool) -> Int {
+    if json {
+        result = "{\"status\":\"PASS\",\"target\":" + j_quote(target) + ",\"output\":" + j_quote(path)
+        return gs_deliver(GsOutput(0, result + ",\"file_bytes\":" + text(len(bytes)) + ",\"sha256\":" + j_quote(bundle_digest(bytes)) + "}"), true)
+    }
+    return os_print(1, "Built  " + path + "\n")
+}
+
+fn standalone_sources(root: Text, path: Text) -> Program {
+    manifest = root + "tools/compiler.sources"
+    names = gs_split(gs_trim(os_read(manifest)), 10)
+    var units: List<Text> = []
+    var locations: List<Text> = []
+    var offset = 0
+    var i = 0
+    while i < len(names) {
+        name = gs_trim(names[i])
+        if not (gs_starts(name, "compiler/") or gs_starts(name, "engine/")) or not gs_source_path(name) or gs_find(name, "..") >= 0 {
+            fail("InvalidManifest  Expected a compiler or engine source in " + manifest + ".")
+        }
+        checked = standalone_protect(path, root + name)
+        code = os_read(root + name)
+        set locations = append(locations, gs_source_part(root + name, offset, offset + byte_count(code)))
+        set offset = offset + byte_count(code)
+        set units = append(units, code)
+        set i = i + 1
+    }
+    source = text_join(units, "")
+    context = gs_source_context(j_join(locations), source)
+    return analyze_file(scan(source), true)
+}
+
+fn standalone_rebuild(args: GsArgs) -> Int {
+    target = standalone_target(gs_option(args, "target", os_target()))
+    var fallback = "hellfire-stage"
+    if target == "windows-x64" {
+        set fallback = fallback + ".exe"
+    }
+    path = gs_option(args, "out", fallback)
+    root = gs_option(args, "root", ".") + "/"
+    checked = standalone_protect(path, root + "tools/compiler.sources")
+    if gs_source_path(path) or gs_ends(path, ".s") or gs_ends(path, ".sha256") or gs_ends(path, ".c") or gs_ends(path, ".h") {
+        fail("OutputConflict  Choose a binary output path.")
+    }
+    program = standalone_sources(root, path)
+    var files = bundle_runtime(root)
+    set files = append(files, BundleFile("std", link_text([], os_read(root + "std/core.hellfire"))))
+    set files = append(files, BundleFile("models", model_sources(program)))
+    resources = bundle_pack(files)
+    app = standalone_unit(program, "!gs_tool,gs_error", target)
+    image = standalone_merge(app, resources, target, true, resources.bytes)
+    bytes = standalone_link(image, target)
+    saved = standalone_write(path, bytes, true, target)
+    return standalone_report(path, bytes, target, args.json)
+}

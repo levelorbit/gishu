@@ -53,8 +53,10 @@ fn gs_prepare_function(raw: List<Text>) -> Int {
     if action == "check" {
         return gs_deliver(gs_check_native(source, GsArgs(action, shown, [], [], [], true, false)), true)
     }
+    summaries = effects_checked(program)
     assembly = compile_native(program, entry)
-    declaration = program.definitions[native_lookup(program, entry)]
+    id = native_lookup(program, entry)
+    declaration = program.definitions[id]
     if len(raw) - 8 != len(declaration.fields) {
         fail("Arity  Expected " + text(len(declaration.fields)) + " arguments, found " + text(len(raw) - 8) + ".")
     }
@@ -77,21 +79,29 @@ fn gs_prepare_function(raw: List<Text>) -> Int {
     }
     name = j_quote(entry)
     prefix = "{\"status\":\"PASS\",\"program_id\":" + j_quote(gs_id(source)) + ",\"function\":" + name + ",\"arguments\":" + j_join(arguments_json) + ",\"result\":"
-    if not os_save(folder + "/wire", declaration.result + "\n" + prefix, false) or not os_save(folder + "/unit.s", assembly, false) {
+    header = declaration.result + "," + text_join(effect_runtime_codes(summaries[id]), ",")
+    if not os_save(folder + "/wire", header + "\n" + prefix, false) or not os_save(folder + "/unit.s", assembly, false) {
         fail("FileError  Cannot prepare native function.")
     }
     return 0
 }
 
 fn gs_function_output(folder: Text, succeeded: Bool) -> Int {
+    wire = os_read(folder + "/wire")
+    split_at = gs_find(wire, "\n")
+    header = slice(wire, 0, split_at)
+    separator = native_character(header, 0, 44)
     if not succeeded {
-        message = gs_trim(os_read(folder + "/diagnostic"))
-        code = app_status(message)
+        raw_error = os_read(folder + "/diagnostic")
+        message = gs_trim(raw_error)
+        var codes: List<Text> = []
+        if separator < byte_count(header) {
+            set codes = gs_split(slice(header, separator + 1, byte_count(header)), 44)
+        }
+        code = effect_status(codes, raw_error)
         issue = "{\"category\":\"Execution\",\"code\":" + j_quote(code) + ",\"message\":" + j_quote(message) + ",\"span\":null,\"notes\":[]}"
         return gs_deliver(gs_problem("", "", issue, true), true)
     }
-    wire = os_read(folder + "/wire")
-    split_at = gs_find(wire, "\n")
     prefix = slice(wire, split_at + 1, byte_count(wire))
     raw = os_read(folder + "/result")
     if not gs_ends(raw, "\n") {
@@ -99,7 +109,7 @@ fn gs_function_output(folder: Text, succeeded: Bool) -> Int {
     }
     value = slice(raw, 0, byte_count(raw) - 1)
     var output = value
-    if slice(wire, 0, split_at) == "Text" {
+    if slice(header, 0, separator) == "Text" {
         set output = j_quote(value)
     }
     return gs_deliver(GsOutput(0, prefix + output + "}"), true)

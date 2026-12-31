@@ -124,6 +124,19 @@ fn et_large_file() -> Bool {
     return et_ok(len(unit.decls) == 1027 and unit.order == [1025] and len(view.writers) == 1 and unit.decls[view.writers[0].owner].name == "bump", "iterative navigation through a thousand forward declarations")
 }
 
+fn et_contracts() -> Bool {
+    source = "host fn os_now() -> Int\nfn uses(pure: Int) -> Int pure { return pure }\nfn main() -> Int uses(clock) fails(ClockError, TooLate) { if os_now() > 99 { fail(TooLate, \"late\") } return uses(1) }"
+    doc = index_native_document(syn_scan(source, true), true)
+    styles = index_styles(doc.unit, index_native_symbols(doc), true)
+    first = doc.program.definitions[1]
+    last = doc.program.definitions[2]
+    contextual = et_ok(styles[0].class == 8 and styles[first.start + 1].class == 6 and styles[first.fields[0].position].class == 2 and styles[first.contract.start].class == 8, "contextual host and pure modifiers")
+    start = last.contract.start
+    modifiers = et_ok(styles[start].class == 8 and styles[start + 4].class == 8 and styles[start + 2].class == 0, "effect group keywords and service names")
+    failures = et_ok(styles[start + 6].class == 1 and styles[start + 8].class == 1 and styles[last.failures[0].site + 2].class == 1, "typed failure names in contracts and statements")
+    return et_ok(styles[last.end - 5].class == 6, "a call named uses remains a function")
+}
+
 fn et_native_fields() -> Bool {
     fragment = "record Packet{payload:External}"
     shape = et_ok(fmt_native_source(fragment) == "record Packet {\n    payload: External\n}\n" and len(j_array(et_request(fragment, "documentSymbol", "{}"))) == 1, "formatting and outline do not resolve external types")
@@ -288,6 +301,7 @@ fn gs_editor_tests() -> Text {
     formatting = et_format()
     diagnostics = et_diagnostics()
     navigation = et_navigation()
+    contracts = et_contracts()
     fields = et_native_fields()
     native_plans = et_native_plans()
     native_trace = et_native_plan_trace()

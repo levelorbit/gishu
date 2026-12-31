@@ -410,7 +410,7 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
     return out + "\nThe comparison covers the cases above. Universal equivalence and optimality remain unproven."
 }
 
-fn exp_output(unit: Unit, args: GsArgs, d: Decl, trial: Experiment, workspace: Text) -> GsOutput {
+fn exp_output(unit: Unit, args: GsArgs, d: Decl, trial: Experiment, workspace: List<AppProduct>) -> GsOutput {
     result = exp_rank(unit, d, trial, gs_flag(args, "allow-tradeoffs"))
     var raw = ""
     var shown = ""
@@ -423,7 +423,7 @@ fn exp_output(unit: Unit, args: GsArgs, d: Decl, trial: Experiment, workspace: T
     return exp_publish(args, trial, result, workspace, raw, shown)
 }
 
-fn exp_publish(args: GsArgs, trial: Experiment, result: ExpResult, workspace: Text, data: Text, report: Text) -> GsOutput {
+fn exp_publish(args: GsArgs, trial: Experiment, result: ExpResult, workspace: List<AppProduct>, data: Text, report: Text) -> GsOutput {
     path = gs_opt(args, "samples")
     folder = gs_opt(args, "save-builds")
     if args.json or path != "" or folder != "" {

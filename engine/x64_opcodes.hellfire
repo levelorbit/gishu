@@ -1,0 +1,356 @@
+fn att_condition(name: Text) -> Int {
+    id = att_number(["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"], name)
+    if id < 0 {
+        fail("UnsupportedInstruction  Unknown x64 condition " + name)
+    }
+    return id
+}
+
+fn att_branch(op: Text, target: Text) -> AttInstruction {
+    var name = target
+    if gs_ends(name, "@PLT") {
+        set name = slice(name, 0, byte_count(name) - 4)
+    }
+    var opcodes = [232]
+    if op == "jmp" {
+        set opcodes = [233]
+    } else if op != "callq" {
+        set opcodes = [15, 128 + att_condition(att_after(op, 1))]
+    }
+    if gs_starts(name, ".L") and op != "callq" {
+        var short = 235
+        if op != "jmp" {
+            set short = opcodes[1] - 16
+        }
+        return AttInstruction([short, 0], name, "branch", 1, -1)
+    }
+    return AttInstruction(link_u32(opcodes, 0), name, "rel32", len(opcodes), -4)
+}
+
+fn att_size(op: Text) -> Int {
+    suffix = j_char(op, byte_count(op) - 1)
+    if suffix == 98 {
+        return 1
+    }
+    if suffix == 119 {
+        return 2
+    }
+    if suffix == 108 {
+        return 4
+    }
+    if suffix == 113 {
+        return 8
+    }
+    fail("UnsupportedInstruction  Missing operand size for " + op)
+}
+
+fn att_value(n: Int, size: Int) -> List<Int> {
+    if size == 1 and n >= -128 and n < 256 {
+        return [link_low(n)]
+    }
+    if size == 2 and n >= -32768 and n < 65536 {
+        return link_u16([], n)
+    }
+    if n >= -2147483648 and (size == 4 and n < 4294967296 or size == 8 and n <= 2147483647) {
+        return link_u32([], n)
+    }
+    fail("UnsupportedInstruction  Immediate does not fit the x64 instruction.")
+}
+
+fn att_short(n: Int) -> Bool {
+    return n >= -128 and n <= 127
+}
+
+fn att_accumulator(op: Int, size: Int) -> List<Int> {
+    if size == 1 {
+        return [op]
+    }
+    if size == 2 {
+        return [102, op + 1]
+    }
+    if size == 8 {
+        return [72, op + 1]
+    }
+    return [op + 1]
+}
+
+fn att_reg_opcode(op: List<Int>, arg: AttArg, wide: Bool) -> List<Int> {
+    var prefix: List<Int> = []
+    if wide {
+        set prefix = [72 + arg.reg / 8]
+    } else if arg.reg >= 8 or att_byte_rex(arg) {
+        set prefix = [64 + arg.reg / 8]
+    }
+    last = len(op) - 1
+    return link_append(prefix, put(op, last, op[last] + arg.reg % 8))
+}
+
+fn att_scalar(op: Text, src: AttArg, dest: AttArg) -> AttInstruction {
+    size = att_size(op)
+    name = slice(op, 0, byte_count(op) - 1)
+    wide = size == 8
+    var plus = 1
+    var prefix: List<Int> = []
+    if size == 1 {
+        set plus = 0
+    } else if size == 2 {
+        set prefix = [102]
+    }
+    if dest.size != 0 and dest.size != size {
+        fail("UnsupportedInstruction  Wrong destination width for " + op)
+    }
+    if name == "lea" {
+        if not att_memory(src) {
+            fail("UnsupportedInstruction  Expected an address for " + op)
+        }
+        return att_rm([141], wide, dest, src, [])
+    }
+    if gs_starts(name, "cmov") {
+        return att_rm([15, 64 + att_condition(att_after(name, 4))], wide, dest, src, [])
+    }
+    if name == "movzb" or name == "movzw" or name == "movsb" or name == "movsl" {
+        if name == "movsl" {
+            return att_rm([99], true, dest, src, [])
+        }
+        var code = 182
+        if name == "movsb" {
+            set code = 190
+        } else if name == "movzw" {
+            set code = 183
+        }
+        return att_rm([15, code], wide, dest, src, [])
+    }
+    if name == "shl" or name == "shr" or name == "rol" {
+        var extension = 0
+        if name == "shl" {
+            set extension = 4
+        } else if name == "shr" {
+            set extension = 5
+        }
+        if src.kind == "imm" {
+            if src.value == 1 {
+                return att_rm([208 + plus], wide, att_digit(extension), dest, [])
+            }
+            return att_rm([192 + plus], wide, att_digit(extension), dest, att_value(src.value, 1))
+        }
+        if src.size != 1 or src.reg != 1 {
+            fail("UnsupportedInstruction  Shift count must be an immediate or %cl.")
+        }
+        return att_rm([210 + plus], wide, att_digit(extension), dest, [])
+    }
+    if src.size != 0 and src.size != size {
+        fail("UnsupportedInstruction  Wrong source width for " + op)
+    }
+    if name == "imul" {
+        return att_rm([15, 175], wide, dest, src, [])
+    }
+    if name == "bt" {
+        return att_rm([15, 163], wide, src, dest, [])
+    }
+    if name == "movabs" {
+        return att_bytes(link_u64(att_reg_opcode([184], dest, true), src.value))
+    }
+    group = att_number(["add", "or", "adc", "sbb", "and", "sub", "xor", "cmp", "test", "mov"], name)
+    if group < 0 {
+        fail("UnsupportedInstruction  Unknown x64 binary operation " + op)
+    }
+    if src.kind == "imm" {
+        n = src.value
+        accumulator = dest.kind == "reg" and dest.reg == 0
+        if name == "mov" {
+            if dest.kind == "reg" and not wide {
+                bytes = link_append(prefix, att_reg_opcode([176 + plus * 8], dest, false))
+                return att_bytes(link_append(bytes, att_value(n, size)))
+            }
+            return att_rm(append(prefix, 198 + plus), wide, att_digit(0), dest, att_value(n, size))
+        }
+        if name == "test" {
+            if accumulator {
+                return att_bytes(link_append(att_accumulator(168, size), att_value(n, size)))
+            }
+            return att_rm(append(prefix, 246 + plus), wide, att_digit(0), dest, att_value(n, size))
+        }
+        if size > 1 and att_short(n) {
+            return att_rm(append(prefix, 131), wide, att_digit(group), dest, [link_low(n)])
+        }
+        if accumulator {
+            return att_bytes(link_append(att_accumulator(group * 8 + 4, size), att_value(n, size)))
+        }
+        return att_rm(append(prefix, 128 + plus), wide, att_digit(group), dest, att_value(n, size))
+    }
+    var code = group * 8
+    if name == "test" {
+        set code = 132
+    } else if name == "mov" {
+        set code = 136
+    }
+    if att_memory(src) and name != "test" {
+        return att_rm(append(prefix, code + plus + 2), wide, dest, src, [])
+    }
+    return att_rm(append(prefix, code + plus), wide, src, dest, [])
+}
+
+fn att_single(op: Text, src: AttArg) -> AttInstruction {
+    if op == "pushq" or op == "popq" {
+        if src.kind == "imm" and op == "pushq" {
+            if att_short(src.value) {
+                return att_bytes([106, link_low(src.value)])
+            }
+            return att_bytes(link_u32([104], src.value))
+        }
+        if src.size != 8 {
+            fail("UnsupportedInstruction  Expected a 64-bit register for " + op)
+        }
+        if op == "pushq" {
+            return att_bytes(att_reg_opcode([80], src, false))
+        }
+        return att_bytes(att_reg_opcode([88], src, false))
+    }
+    if gs_starts(op, "set") {
+        return att_rm([15, 144 + att_condition(att_after(op, 3))], false, att_digit(0), src, [])
+    }
+    if op == "bswapl" {
+        return att_bytes(att_reg_opcode([15, 200], src, false))
+    }
+    if op == "shrq" {
+        return att_rm([209], true, att_digit(5), src, [])
+    }
+    extension = att_number(["inc", "dec", "not", "neg", "mul", "imul", "div", "idiv"], slice(op, 0, byte_count(op) - 1))
+    if extension < 0 {
+        fail("UnsupportedInstruction  Unknown x64 unary operation " + op)
+    }
+    var code = 247
+    if extension <= 1 {
+        set code = 255
+    }
+    size = att_size(op)
+    if src.size != 0 and src.size != size {
+        fail("UnsupportedInstruction  Wrong operand width for " + op)
+    }
+    if size == 1 {
+        return att_rm([code - 1], false, att_digit(extension), src, [])
+    }
+    if size == 2 {
+        return att_rm([102, code], false, att_digit(extension), src, [])
+    }
+    return att_rm([code], size == 8, att_digit(extension), src, [])
+}
+
+fn att_vector(op: Text, src: AttArg, dest: AttArg) -> AttInstruction {
+    if op == "movd" or op == "movq" {
+        if op == "movq" and att_memory(src) {
+            return att_rm([243, 15, 126], false, dest, src, [])
+        }
+        if src.kind == "xmm" {
+            return att_rm([102, 15, 126], op == "movq", src, dest, [])
+        }
+        return att_rm([102, 15, 110], op == "movq", dest, src, [])
+    }
+    if op == "movmskps" {
+        return att_rm([15, 80], false, dest, src, [])
+    }
+    if op == "pmovmskb" {
+        return att_rm([102, 15, 215], false, dest, src, [])
+    }
+    if op == "psrld" or op == "psllw" {
+        if op == "psrld" {
+            return att_rm([102, 15, 114], false, att_digit(2), dest, att_value(src.value, 1))
+        }
+        return att_rm([102, 15, 113], false, att_digit(6), dest, att_value(src.value, 1))
+    }
+    if op == "movaps" or op == "movups" or op == "movdqa" or op == "movdqu" {
+        var prefix = [15]
+        var code = 40
+        var store = 41
+        if op == "movups" {
+            set code = 16
+            set store = 17
+        } else if op == "movdqa" or op == "movdqu" {
+            set prefix = [102, 15]
+            if op == "movdqu" {
+                set prefix = [243, 15]
+            }
+            set code = 111
+            set store = 127
+        }
+        if att_memory(dest) {
+            return att_rm(append(prefix, store), false, src, dest, [])
+        }
+        return att_rm(append(prefix, code), false, dest, src, [])
+    }
+    if op == "andps" {
+        return att_rm([15, 84], false, dest, src, [])
+    }
+    if op == "xorps" {
+        return att_rm([15, 87], false, dest, src, [])
+    }
+    slot = att_number(["punpcklbw", "punpcklwd", "punpckldq", "packsswb", "pcmpgtb", "pcmpgtw", "pcmpgtd", "packuswb", "punpckhbw", "punpckhwd", "punpckhdq", "packssdw", "punpcklqdq", "punpckhqdq", "pcmpeqb", "pcmpeqw", "pcmpeqd", "paddq", "pand", "por", "pxor", "psubd"], op)
+    codes = [96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 116, 117, 118, 212, 219, 235, 239, 250]
+    if slot < 0 {
+        fail("UnsupportedInstruction  Unknown x64 vector operation " + op)
+    }
+    return att_rm([102, 15, codes[slot]], false, dest, src, [])
+}
+
+fn att_ternary(op: Text, n: Int, src: AttArg, dest: AttArg) -> AttInstruction {
+    if op == "imulq" {
+        if att_short(n) {
+            return att_rm([107], true, dest, src, [link_low(n)])
+        }
+        return att_rm([105], true, dest, src, att_value(n, 8))
+    }
+    if op == "shufps" {
+        return att_rm([15, 198], false, dest, src, att_value(n, 1))
+    }
+    if op == "pshufd" {
+        return att_rm([102, 15, 112], false, dest, src, att_value(n, 1))
+    }
+    if op == "pshuflw" {
+        return att_rm([242, 15, 112], false, dest, src, att_value(n, 1))
+    }
+    fail("UnsupportedInstruction  Unknown x64 three-operand operation " + op)
+}
+
+fn att_instruction(op: Text, args: Text) -> AttInstruction {
+    if args == "" {
+        slot = att_number(["retq", "int3", "nop", "cpuid", "cqto", "cltq", "ud2"], op)
+        codes = [[195], [204], [144], [15, 162], [72, 153], [72, 152], [15, 11]]
+        if slot < 0 {
+            fail("UnsupportedInstruction  Unknown x64 instruction " + op)
+        }
+        return att_bytes(codes[slot])
+    }
+    if op == "callq" or gs_starts(op, "j") {
+        if gs_starts(args, "*") {
+            if op == "callq" {
+                return att_rm([255], false, att_digit(2), att_arg(att_after(args, 1)), [])
+            }
+            return att_rm([255], false, att_digit(4), att_arg(att_after(args, 1)), [])
+        }
+        return att_branch(op, args)
+    }
+    if op == "rex64" and gs_starts(args, "jmpq *") {
+        return att_rm([255], true, att_digit(4), att_arg(att_after(args, 6)), [])
+    }
+    first = gs_find(args, ", ")
+    if first < 0 {
+        return att_single(op, att_arg(args))
+    }
+    tail = att_after(args, first + 2)
+    if op == "rep" and (gs_starts(args, "bsfq ") or gs_starts(args, "bsfl ")) {
+        return att_rm([243, 15, 188], j_char(args, 3) == 113, att_arg(tail), att_arg(slice(args, 5, first)), [])
+    }
+    src = att_arg(slice(args, 0, first))
+    second = gs_find(tail, ", ")
+    if second >= 0 {
+        if src.kind != "imm" {
+            fail("UnsupportedInstruction  Expected immediate operand in " + op)
+        }
+        return att_ternary(op, src.value, att_arg(slice(tail, 0, second)), att_arg(att_after(tail, second + 2)))
+    }
+    dest = att_arg(tail)
+    if src.kind == "xmm" or dest.kind == "xmm" {
+        return att_vector(op, src, dest)
+    }
+    return att_scalar(op, src, dest)
+}

@@ -51,14 +51,16 @@ fn index_influence(source: Text, uri: Text) -> Text {
     file = syn_scan(source, true)
     parts = app_parts(file)
     program = app_validate(file, parts, analyze_file(parts.file, true)).program
-    audit = inf_analyze(program, "", byte_count(source), false, inf_imports(program), false)
+    audit = inf_analyze(program, "", byte_count(source), false, inf_imports(program), false, "")
     lines = index_lines(source)
     var diagnostics: List<Text> = []
     var i = 0
     while i < len(audit.lints) {
         item = audit.lints[i]
         var severity = 2
-        if not item.proven {
+        if effect_blocking(item) {
+            set severity = 1
+        } else if not item.proven {
             set severity = 3
         }
         set diagnostics = append(diagnostics, index_diagnostic(uri, lines, inf_lint_json(program.file, item), severity))
@@ -250,24 +252,49 @@ fn index_failure(context: Text, message: Text) -> Int {
     return 0
 }
 
-fn index_worker(buffer: IndexBuffer, id: Text, method: Text, params: Text) -> Int {
-    if os_child() {
-        var header = "{\"id\":" + id + ",\"method\":" + j_quote(method) + ",\"version\":" + text(buffer.version)
-        set header = header + ",\"uri\":" + j_quote(buffer.uri) + ",\"source\":" + j_quote(buffer.source)
-        if index_is_semantic(method) {
-            set header = header + ",\"params\":" + params
-        }
-        active = os_context(header + "}")
-        native = gs_native(buffer.source)
-        result = index_lsp(buffer.source, buffer.uri, method, params, native)
-        if method == "diagnostics" {
-            sent = index_publish(buffer.uri, text(buffer.version), result)
-        } else {
-            sent = index_reply(id, result)
-        }
-        return os_done(0)
+fn index_respond(buffer: IndexBuffer, id: Text, method: Text, params: Text) -> Int {
+    var header = "{\"id\":" + id + ",\"method\":" + j_quote(method) + ",\"version\":" + text(buffer.version)
+    set header = header + ",\"uri\":" + j_quote(buffer.uri) + ",\"source\":" + j_quote(buffer.source)
+    if index_is_semantic(method) {
+        set header = header + ",\"params\":" + params
     }
-    if os_child_status() != 0 and method != "diagnostics" {
+    active = os_context(header + "}")
+    native = gs_native(buffer.source)
+    result = index_lsp(buffer.source, buffer.uri, method, params, native)
+    if method == "diagnostics" {
+        sent = index_publish(buffer.uri, text(buffer.version), result)
+    } else {
+        sent = index_reply(id, result)
+    }
+    return 0
+}
+
+fn index_receive() -> Int {
+    request = j_array(j_parse(os_read("-")))
+    if len(request) != 6 {
+        fail("Arguments  Expected an editor request.")
+    }
+    buffer = IndexBuffer(j_str(request[0]), j_num(request[1]), j_str(request[2]))
+    return index_respond(buffer, j_str(request[3]), j_str(request[4]), j_str(request[5]))
+}
+
+fn index_worker(buffer: IndexBuffer, id: Text, method: Text, params: Text) -> Int {
+    image = os_worker_image()
+    var status = 0
+    if image != "" {
+        request = "[" + j_quote(buffer.uri) + "," + text(buffer.version) + "," + j_quote(buffer.source)
+        reply = worker_request(image, "@editor", request + "," + j_quote(id) + "," + j_quote(method) + "," + j_quote(params) + "]")
+        if reply.status == 0 {
+            return os_print(1, reply.body)
+        }
+        set status = reply.status
+    } else {
+        if os_child() {
+            return os_done(index_respond(buffer, id, method, params))
+        }
+        set status = os_child_status()
+    }
+    if status != 0 and method != "diagnostics" {
         return index_error(id, -32603, "Language service request failed")
     }
     return 0
@@ -401,13 +428,25 @@ fn index_request(session: IndexSession, id: Text, method: Text, params: Text) ->
     return session
 }
 
-fn index_accept(session: IndexSession, body: Text) -> IndexSession {
-    if os_child() {
-        active = os_context("@index-json")
-        parsed = j_parse(body)
-        status = os_done(0)
+fn index_parse(body: Text) -> Int {
+    active = os_context("@index-json")
+    parsed = j_parse(body)
+    return 0
+}
+
+fn index_validate_packet(body: Text) -> Bool {
+    image = os_worker_image()
+    if image != "" {
+        return worker_request(image, "@json", body).status == 0
     }
-    if os_child_status() != 0 {
+    if os_child() {
+        status = os_done(index_parse(body))
+    }
+    return os_child_status() == 0
+}
+
+fn index_accept(session: IndexSession, body: Text) -> IndexSession {
+    if not index_validate_packet(body) {
         sent = index_error("null", -32700, "Invalid JSON")
         return session
     }

@@ -42,9 +42,9 @@ This is the Pareto frontier. A faster delivery costs more energy. `--prove` chec
 
 ## Platform support
 
-Development requires macOS 14 or later on Apple Silicon with Apple’s Command Line Tools or Xcode.
+**0.7.0-unstable** is in development. It builds native applications for Apple Silicon macOS, Linux x64 and Windows x64. The compiler includes its assembler, linkers, runtime and standard library. An ordinary build runs offline without a developer SDK.
 
-Windows x64 is a cross-compilation target only. The Hellfire development toolchain cannot run on Windows or Linux. Linux is also unsupported as a compilation target.
+See the [development guide](docs/development.md) for host requirements, verification results and remaining limitations.
 
 ## Install
 
@@ -60,13 +60,13 @@ Extract `hellfire-0.6.0-unstable-macos-arm64.zip` and open the `hellfire` direct
 
 ### Current checkout
 
-[Verify the bundled compiler and bootstrap Hellfire](docs/development.md#bootstrap). This checkout requires `.hellfire` for source files. Rename older files and update paths in scripts before using them here.
+[Bootstrap from a verified compiler](docs/development.md#bootstrap). Use `.hellfire` for source files in this checkout. Rename older files and update paths in scripts before using them here.
 
 ## Documentation
 
 Start with the [guide](docs/guide.md) to write a function, build an application and explore a model. The [development guide](docs/development.md) covers the compiler, tests, benchmarks and packaging.
 
-Run `./hellfire docs` for the standard library API or `./hellfire docs FILE` for a source file. Add `--json` to either command for machine-readable declarations.
+Run `./hellfire docs` for the standard library API or `./hellfire docs FILE` for a source file. Function entries show which services they use, which failures can escape and how each is reached. Add `--json` for machine-readable results.
 
 Open the [Hellfire bundle](editors/Hellfire.tmbundle) in TextMate to install syntax highlighting for `.hellfire` files. The [grammar](editors/Hellfire.tmbundle/Syntaxes/Hellfire.tmLanguage) uses the `source.hellfire` scope.
 

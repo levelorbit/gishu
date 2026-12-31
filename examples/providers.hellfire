@@ -1,0 +1,15 @@
+host fn os_now() -> Int
+host fn os_read(path: Text) -> Text
+host fn os_save(path: Text, data: Text, replace: Bool) -> Bool
+
+fn stamp() -> Text uses(clock) fails(ClockError) {
+    return text(os_now())
+}
+
+fn main(path: Text) -> Text uses(clock, filesystem) fails(ClockError, FileError) {
+    previous = os_read(path)
+    if os_save(path, previous + " @ " + stamp(), true) {
+        return "saved"
+    }
+    return "kept " + os_read(path)
+}

@@ -1,0 +1,75 @@
+record AppProduct {
+    name: Text,
+    entry: Text,
+    source: Text,
+    id: Text,
+    digest: Text,
+    size: Int,
+    image: AppImage,
+    application: Text,
+    timed: Text,
+    counted: Text,
+    batch: Text
+}
+
+record AppWorkspace {
+    products: List<AppProduct>,
+    out: Text,
+    err: Text,
+    forwarded: Text,
+    mutation: Text
+}
+
+fn app_artifacts(folder: Text, args: GsArgs, original: Text) -> AppWorkspace {
+    var products: List<AppProduct> = []
+    count = j_num(os_read(folder + "/count"))
+    var i = 0
+    while i < count {
+        path = folder + "/" + text(i)
+        name = os_read(path + ".name")
+        var source = original
+        var image = AppImage(0, 0)
+        if gs_flag(args, "specialize") {
+            set source = os_read(folder + "/generated.hellfire")
+        } else if args.action == "optimize" {
+            linked = size_map(os_read(path + ".map"))
+            set image = AppImage(linked.code, linked.constants)
+            if app_source_variant(name) {
+                set source = os_read(path + ".hellfire")
+            }
+        } else if i > 0 {
+            set source = os_read(path + ".hellfire")
+        }
+        id = os_read(path + ".identity")
+        digest = gs_trim(os_read(path + ".digest"))
+        size = j_num(gs_trim(os_read(path + ".size")))
+        product = AppProduct(name, os_read(path + ".entry"), source, id, digest, size, image, path + "/application", path + "/timed", path + "/counted", path + "/batch")
+        set products = append(products, product)
+        set i = i + 1
+    }
+    var forwarded = ""
+    var mutation = ""
+    if gs_flag(args, "without") {
+        set forwarded = os_read(folder + "/forwarded")
+    }
+    if args.action == "explain" {
+        set mutation = os_read(folder + "/mutation")
+    }
+    return AppWorkspace(products, folder + "/stdout", folder + "/stderr", forwarded, mutation)
+}
+
+fn app_execute(work: AppWorkspace, index: Int, executable: Text, params: List<Text>, limits: Limits) -> AppObservation {
+    product = work.products[index]
+    var path = product.application
+    if executable == "timed" {
+        set path = product.timed
+    } else if executable == "counted" {
+        set path = product.counted
+    } else if executable == "batch" {
+        set path = product.batch
+    }
+    if path == "" {
+        fail("ExecutionError  Missing " + executable + " for " + product.name + ".")
+    }
+    return app_observe(AppTrial(path, work.out, work.err), params, limits)
+}

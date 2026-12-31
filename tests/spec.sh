@@ -1,6 +1,6 @@
 export MACOSX_DEPLOYMENT_TARGET=14.0
 sdk=$(xcrun --show-sdk-path)
-for part in host arena service measure trial; do
+for part in host arena service measure trial darwin; do
     xcrun as -arch arm64 "runtime/$part.s" -o "$sandbox/$part.o"
 done
 { printf '.set GS_ARENA, 1\n'; cat runtime/values.s runtime/filter.s; } >"$sandbox/pooled.s"
@@ -13,21 +13,14 @@ test_program() {
     build/hellfirec - "@$target" <"$sandbox/test.hellfire" >"$sandbox/test.s"
     xcrun as -arch arm64 "$sandbox/test.s" -o "$sandbox/test.o"
     xcrun ld -arch arm64 -syslibroot "$sdk" -platform_version macos 14.0 14.0 -dead_strip -lSystem \
-        -o "$sandbox/test" "$sandbox/test.o" "$sandbox/host.o" "$sandbox/values.o" "$sandbox/arena.o" "$sandbox/measure.o" "$sandbox/trial.o" "$sandbox/service.o"
+        -o "$sandbox/test" "$sandbox/test.o" "$sandbox/host.o" "$sandbox/values.o" "$sandbox/arena.o" "$sandbox/measure.o" "$sandbox/trial.o" "$sandbox/service.o" "$sandbox/darwin.o"
     "$sandbox/test"
     passed
 }
 
-test_program gs_acceptance "$root/tests/acceptance.hellfire"
-test_program gs_search_tests "$root/tests/search.hellfire"
-test_program gs_encoder_tests "$root/tests/arm64.hellfire"
-test_program gs_register_tests "$root/tests/register.hellfire"
-test_program gs_fusion_tests "$root/tests/fusion.hellfire"
-test_program gs_editor_tests "$root/tests/editor.hellfire"
-test_program gs_native_trace_tests "$root/tests/native_trace.hellfire"
-test_program gs_lifetime_tests "$root/tests/lifetime.hellfire"
-test_program gs_optimization_tests "$root/tests/optimization.hellfire"
-test_program gs_tuning_tests "$root/tests/tuning.hellfire"
+while read -r entry file; do
+    test_program "$entry" "$root/$file" </dev/null
+done <"$root/tests/unit.sources"
 
 expect_status() {
     expected=$1

@@ -248,6 +248,10 @@ fn gs_error(message: Text) -> Int {
     if header != "" and not gs_starts(header, "@cli:") {
         return index_failure(header, message)
     }
+    return gs_cli_error(message, header)
+}
+
+fn gs_cli_error(message: Text, header: Text) -> Int {
     args = os_args()
     json = gs_has(args, "--json")
     marker = "\n@hellfire "

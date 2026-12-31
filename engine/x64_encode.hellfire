@@ -1,0 +1,567 @@
+record X64ABI {
+    registers: List<Int>,
+    shadow: Int
+}
+
+record X64Frame {
+    abi: X64ABI,
+    size: Int,
+    prologue: List<Int>,
+    epilogue: List<Int>
+}
+
+record X64Machine {
+    code: List<Int>,
+    fixups: List<LinkFix>,
+    unwind: List<Int>
+}
+
+record X64Branch {
+    site: Int,
+    target: Int
+}
+
+fn x64_abi(windows: Bool) -> X64ABI {
+    if windows {
+        return X64ABI([1, 2, 8, 9], 32)
+    }
+    return X64ABI([7, 6, 2, 1, 8, 9], 0)
+}
+
+fn x64_stack(abi: X64ABI, index: Int) -> Int {
+    return abi.shadow + (index - len(abi.registers)) * 8
+}
+
+fn x64_displacement(slot: Int) -> Int {
+    return -8 - slot * 8
+}
+
+fn x64_memory(opcode: Int, reg: Int, base: Int, displacement: Int) -> List<Int> {
+    var mode = 128
+    if displacement == 0 and base % 8 != 5 {
+        set mode = 0
+    } else if displacement >= -128 and displacement <= 127 {
+        set mode = 64
+    }
+    rex = 72 + 4 * (reg / 8) + base / 8
+    var data = [rex, opcode, mode + reg % 8 * 8 + base % 8]
+    if base % 8 == 4 {
+        set data = append(data, 36)
+    }
+    if mode == 128 {
+        return link_u32(data, displacement)
+    }
+    if mode == 64 {
+        return link_u8(data, displacement)
+    }
+    return data
+}
+
+fn x64_immediate(reg: Int, n: Int) -> List<Int> {
+    var prefix: List<Int> = []
+    if n >= 0 and n < 4294967296 {
+        if n == 0 {
+            if reg >= 8 {
+                set prefix = [69]
+            }
+            return append(append(prefix, 49), 192 + 9 * (reg % 8))
+        }
+        if reg >= 8 {
+            set prefix = [65]
+        }
+        return link_u32(append(prefix, 184 + reg % 8), n)
+    }
+    if n >= -2147483648 and n < 0 {
+        return link_u32([72 + reg / 8, 199, 192 + reg % 8], n)
+    }
+    return link_u64([72 + reg / 8, 184 + reg % 8], n)
+}
+
+fn x64_source(arg: X64Arg, reg: Int) -> List<Int> {
+    if arg.slot == -1 {
+        return x64_immediate(reg, arg.number)
+    }
+    if arg.slot == -2 {
+        return [72 + reg / 8 * 4, 141, reg % 8 * 8 + 5, 0, 0, 0, 0]
+    }
+    return x64_memory(139, reg, 5, x64_displacement(arg.slot))
+}
+
+fn x64_stack_probe(size: Int) -> List<Int> {
+    data = link_u32([73, 137, 226, 65, 187], size / 4096)
+    loop = [73, 129, 234, 0, 16, 0, 0, 65, 133, 2, 65, 255, 203, 117, 241]
+    if size % 4096 == 0 {
+        return link_append(data, loop)
+    }
+    return link_u32(link_append(link_append(data, loop), [133, 132, 36]), -size)
+}
+
+record X64Layout {
+    size: Int,
+    forward: List<Int>,
+    spill: List<Int>,
+    readback: List<Int>,
+    signs: List<Int>
+}
+
+fn x64_is_branch(op: Text) -> Bool {
+    return op == "jump" or op == "true" or op == "false" or op == "branch"
+}
+
+fn x64_nonnegative(signs: List<Int>, arg: X64Arg) -> Bool {
+    if arg.slot < 0 {
+        return arg.slot == -1 and arg.number >= 0
+    }
+    return len(signs) != 0 and signs[arg.slot] == 0
+}
+
+fn x64_signs(code: List<X64Op>, slots: Int, parameters: Int) -> List<Int> {
+    var signs = check_fill(slots, 0)
+    var i = 0
+    while i < parameters {
+        set signs = put(signs, i, 1)
+        set i = i + 1
+    }
+    var pass = 0
+    while pass < 4 {
+        var changed = false
+        set i = 0
+        while i < len(code) {
+            item = code[i]
+            if item.dst >= 0 and signs[item.dst] == 0 {
+                op = item.op
+                var safe = op == "not" or comparison_operator(op)
+                if op == "copy" or op == "%" or op == "/" {
+                    set safe = x64_nonnegative(signs, item.args[0])
+                } else if op == "+" or op == "*" {
+                    set safe = x64_nonnegative(signs, item.args[0]) and x64_nonnegative(signs, item.args[1])
+                }
+                if not safe {
+                    set signs = put(signs, item.dst, 1)
+                    set changed = true
+                }
+            }
+            set i = i + 1
+        }
+        if not changed {
+            return signs
+        }
+        set pass = pass + 1
+    }
+    return []
+}
+
+fn x64_layout(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Layout {
+    var slots = count
+    var outgoing = abi.shadow
+    var division = false
+    var incoming = check_fill(len(code) + 1, 0)
+    var i = 0
+    while i < len(code) {
+        item = code[i]
+        if item.dst >= slots {
+            set slots = item.dst + 1
+        }
+        if item.op == "/" or item.op == "%" {
+            set division = true
+        }
+        if item.op == "call" {
+            set outgoing = ir_max(outgoing, x64_stack(abi, len(item.args)))
+        } else if x64_is_branch(item.op) {
+            set incoming = put(incoming, i + 1 + item.extra, 1)
+        }
+        set i = i + 1
+    }
+    var signs: List<Int> = []
+    if division {
+        set signs = x64_signs(code, slots, count)
+    }
+    var forward = check_fill(len(code), 0)
+    var spill = check_fill(len(code), 0)
+    var needed = check_fill(slots, 0)
+    var readback = check_fill(slots, 0)
+    var epoch = 1
+    var live = false
+    set slots = 0
+    while i > 0 {
+        set i = i - 1
+        item = code[i]
+        if item.op == "return" or x64_is_branch(item.op) {
+            set epoch = epoch + 1
+            set live = item.op != "return"
+        }
+        if item.dst >= 0 {
+            use = needed[item.dst]
+            if use == epoch or live and use != -epoch {
+                set spill = put(spill, i, 1)
+            }
+            set needed = put(needed, item.dst, -epoch)
+        }
+        var j = 0
+        if i > 0 and incoming[i] == 0 and len(item.args) > 0 and item.args[0].slot >= 0 and item.args[0].slot == code[i - 1].dst {
+            set forward = put(forward, i, 1)
+            set j = 1
+        }
+        while j < len(item.args) {
+            slot = item.args[j].slot
+            if slot >= 0 {
+                set needed = put(needed, slot, epoch)
+                set readback = put(readback, slot, 1)
+                set slots = ir_max(slots, slot + 1)
+            }
+            set j = j + 1
+        }
+    }
+    return X64Layout(link_align(slots * 8 + outgoing, 16), forward, spill, readback, signs)
+}
+
+fn x64_frame(abi: X64ABI, size: Int) -> X64Frame {
+    if size > 2147483647 {
+        fail("FrameTooLarge  x64 stack offsets must fit in 32 bits.")
+    }
+    var start = [85, 72, 137, 229]
+    var end: List<Int> = []
+    if size > 0 {
+        if size >= 4096 and abi.shadow != 0 {
+            set start = link_append(start, x64_stack_probe(size))
+        }
+        if size <= 127 {
+            set start = link_append(start, [72, 131, 236, size])
+            set end = [72, 131, 196, size]
+        } else {
+            set start = link_u32(link_append(start, [72, 129, 236]), size)
+            set end = link_u32([72, 129, 196], size)
+        }
+    }
+    return X64Frame(abi, size, start, append(append(end, 93), 195))
+}
+
+fn x64_unwind(frame: X64Frame) -> List<Int> {
+    if frame.abi.shadow == 0 {
+        return []
+    }
+    size = frame.size
+    last = len(frame.prologue)
+    if size <= 128 {
+        return [1, last, 2, 0, last, (size / 8 - 1) * 16 + 2, 1, 80]
+    }
+    if size < 524288 {
+        return link_append(link_u16([1, last, 3, 0, last, 1], size / 8), [1, 80, 0, 0])
+    }
+    return link_append(link_u32([1, last, 4, 0, last, 17], size), [1, 80])
+}
+
+fn x64_input(abi: X64ABI, i: Int) -> List<Int> {
+    offset = x64_displacement(i)
+    if i < len(abi.registers) {
+        return x64_memory(137, abi.registers[i], 5, offset)
+    }
+    load = x64_memory(139, 0, 5, 16 + x64_stack(abi, i))
+    return link_append(load, x64_memory(137, 0, 5, offset))
+}
+
+fn x64_cc(op: Text) -> Int {
+    if op == "==" {
+        return 4
+    }
+    if op == "!=" {
+        return 5
+    }
+    if op == "<" {
+        return 12
+    }
+    if op == ">=" {
+        return 13
+    }
+    if op == "<=" {
+        return 14
+    }
+    if op == ">" {
+        return 15
+    }
+    fail("InternalError  Unsupported x64 operation '" + op + "'.")
+}
+
+fn x64_immediate_op(op: Text, n: Int) -> List<Int> {
+    var extension = 248
+    if op == "+" {
+        set extension = 192
+    } else if op == "-" {
+        set extension = 232
+    } else if op == "and" {
+        set extension = 224
+    } else if op == "*" {
+        if n >= -128 and n <= 127 {
+            return [72, 107, 192, link_low(n)]
+        }
+        return link_u32([72, 105, 192], n)
+    } else if n == 0 {
+        return [72, 133, 192]
+    }
+    if n >= -128 and n <= 127 {
+        return [72, 131, extension, link_low(n)]
+    }
+    return link_u32([72, 129, extension], n)
+}
+
+fn x64_constant_division(op: Text, divisor: Int, unsigned: Bool) -> List<Int> {
+    if divisor == 1 {
+        if op == "/" {
+            return []
+        }
+        return [49, 192]
+    }
+    power = ir_power(divisor)
+    if power > 0 {
+        if unsigned {
+            if op == "/" {
+                return [72, 193, 232, power]
+            }
+            return x64_immediate_op("and", divisor - 1)
+        }
+        bias = [72, 137, 193, 72, 193, 249, 63, 72, 193, 233, 64 - power, 72, 1, 200]
+        if op == "/" {
+            return link_append(bias, [72, 193, 248, power])
+        }
+        return link_append(link_append(bias, x64_immediate_op("and", divisor - 1)), [72, 41, 200])
+    }
+    reciprocal = ir_reciprocal(divisor)
+    load = link_u64([72, 137, 193, 72, 186], reciprocal.low_bits - 9223372036854775807 - 1)
+    var product = [72, 247, 234, 72, 1, 202, 72, 193, 250, reciprocal.shift, 72, 137, 200, 72, 193, 232, 63, 72, 1, 208]
+    if unsigned {
+        set product = [72, 247, 226, 72, 193, 234, reciprocal.shift, 72, 137, 208]
+    }
+    quotient = link_append(load, product)
+    if op == "/" {
+        return quotient
+    }
+    return link_append(link_append(quotient, x64_immediate_op("*", divisor)), [72, 41, 193, 72, 137, 200])
+}
+
+fn x64_immediate_rhs(item: X64Op) -> Bool {
+    if len(item.args) != 2 or item.args[1].slot != -1 {
+        return false
+    }
+    rhs = item.args[1].number
+    op = item.op
+    return rhs >= -2147483648 and rhs < 2147483648 and (op == "+" or op == "-" or op == "*" or op == "branch" or comparison_operator(op))
+}
+
+fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, signs: List<Int>) -> List<Int> {
+    op = item.op
+    if op == "return" {
+        return frame.epilogue
+    }
+    if op == "copy" {
+        return []
+    }
+    if op == "index" {
+        return [72, 59, 72, 16]
+    }
+    if op == "probe" {
+        regs = frame.abi.registers
+        compare = x64_memory(59, regs[1], regs[0], 16)
+        return link_append(link_append([49, 192], compare), [115, 5])
+    }
+    if op == "load" {
+        return x64_memory(139, 0, 0, item.extra)
+    }
+    if op == "store" {
+        return x64_memory(137, 1, 0, item.extra)
+    }
+    if op == "jump" {
+        return [233, 0, 0, 0, 0]
+    }
+    if op == "true" {
+        return [133, 192, 15, 133, 0, 0, 0, 0]
+    }
+    if op == "false" {
+        return [133, 192, 15, 132, 0, 0, 0, 0]
+    }
+    if op == "not" {
+        return [131, 240, 1]
+    }
+    if op == "/" or op == "%" {
+        return x64_constant_division(op, item.extra, x64_nonnegative(signs, item.args[0]))
+    }
+    if immediate_rhs and (op == "+" or op == "-" or op == "*") {
+        return x64_immediate_op(op, item.args[1].number)
+    }
+    if op == "+" {
+        return [72, 1, 200]
+    }
+    if op == "-" {
+        return [72, 41, 200]
+    }
+    if op == "*" {
+        return [72, 15, 175, 193]
+    }
+    if op == "neg" {
+        return [72, 247, 216]
+    }
+    if op == "guard" {
+        return [133, 192, 117, 5]
+    }
+    if op == "arity" {
+        return append(append(link_u32([61], item.extra), 116), 5)
+    }
+    var compare = [72, 57, 200]
+    if immediate_rhs {
+        set compare = x64_immediate_op(op, item.args[1].number)
+    }
+    if op == "branch" {
+        return link_append(compare, [15, 128 + x64_cc(ir_inverse(item.name)), 0, 0, 0, 0])
+    }
+    return link_append(compare, [15, 144 + x64_cc(op), 192, 15, 182, 192])
+}
+
+fn x64_fix(offset: Int, name: Text) -> LinkFix {
+    return LinkFix(1, offset, "rel32", name, -4)
+}
+
+fn x64_assemble(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Machine {
+    layout = x64_layout(abi, count, code)
+    frame = x64_frame(abi, layout.size)
+    var data = frame.prologue
+    var fixups: List<LinkFix> = []
+    var labels: List<Int> = []
+    var branches: List<X64Branch> = []
+    var overflow = -1
+    var bounds = -1
+    var i = 0
+    while i < count {
+        if layout.readback[i] != 0 {
+            input = x64_input(abi, i)
+            var k = 0
+            while k < len(input) {
+                set data = append(data, input[k])
+                set k = k + 1
+            }
+        }
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(code) {
+        item = code[i]
+        op = item.op
+        set labels = append(labels, len(data))
+        var j = layout.forward[i]
+        immediate_rhs = x64_immediate_rhs(item)
+        if j == 1 and (op == "call" or op == "probe") {
+            set data = append(data, 72)
+            set data = append(data, 137)
+            set data = append(data, 192 + abi.registers[0])
+        }
+        while j < len(item.args) and (not immediate_rhs or j != 1) {
+            arg = item.args[j]
+            var reg = j
+            if op == "call" or op == "probe" {
+                set reg = 0
+                if j < len(abi.registers) {
+                    set reg = abi.registers[j]
+                }
+            }
+            var part = x64_source(arg, reg)
+            if arg.slot == -2 {
+                set fixups = append(fixups, x64_fix(len(data) + 3, ".str." + text(arg.number)))
+            }
+            if op == "call" and j >= len(abi.registers) {
+                set part = link_append(part, x64_memory(137, 0, 4, x64_stack(abi, j)))
+            }
+            var k = 0
+            while k < len(part) {
+                set data = append(data, part[k])
+                set k = k + 1
+            }
+            set j = j + 1
+        }
+        var target = item.name
+        if op != "call" {
+            set target = ""
+            body = x64_opcode(item, frame, immediate_rhs, layout.signs)
+            set j = 0
+            while j < len(body) {
+                set data = append(data, body[j])
+                set j = j + 1
+            }
+            if op == "+" or op == "-" or op == "*" or op == "neg" or op == "index" {
+                var fault = overflow
+                var passed = 113
+                var failed = 112
+                if op == "index" {
+                    set fault = bounds
+                    set passed = 114
+                    set failed = 115
+                }
+                if fault < 0 {
+                    set data = append(data, passed)
+                    set data = append(data, 5)
+                    if op == "index" {
+                        set bounds = len(data)
+                        set target = "gi_bounds"
+                    } else {
+                        set overflow = len(data)
+                        set target = "gi_overflow"
+                    }
+                } else if len(data) - fault <= 126 {
+                    set data = append(data, failed)
+                    set data = append(data, 255 + fault - len(data))
+                } else {
+                    delta = fault - len(data) - 6
+                    set data = link_u32(append(append(data, 15), failed + 16), delta)
+                }
+            } else if op == "probe" {
+                set target = "gi_at"
+            } else if op == "guard" {
+                set target = "gi_stack"
+            } else if op == "arity" {
+                set target = "gi_arity"
+            } else if x64_is_branch(op) {
+                set branches = append(branches, X64Branch(len(data), i + 1 + item.extra))
+            }
+        }
+        if target != "" {
+            set data = append(data, 232)
+            set fixups = append(fixups, x64_fix(len(data), target))
+            set j = 0
+            while j < 4 {
+                set data = append(data, 0)
+                set j = j + 1
+            }
+        }
+        if op == "index" {
+            if item.extra == 1 {
+                set data = link_append(data, [15, 182, 68, 8, 32])
+            } else {
+                set data = link_append(data, [72, 139, 68, 200, 32])
+            }
+        }
+        if layout.spill[i] != 0 and layout.readback[item.dst] != 0 {
+            store = x64_memory(137, 0, 5, x64_displacement(item.dst))
+            set j = 0
+            while j < len(store) {
+                set data = append(data, store[j])
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    set labels = append(labels, len(data))
+    set i = 0
+    while i < len(branches) {
+        branch = branches[i]
+        delta = labels[branch.target] - branch.site
+        if delta < -2147483648 or delta >= 2147483648 {
+            fail("BranchTooFar  x64 branch exceeds signed 32 bits.")
+        }
+        var n = (delta + 4294967296) % 4294967296
+        var j = branch.site - 4
+        while j < branch.site {
+            set data = put(data, j, n % 256)
+            set n = n / 256
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    return X64Machine(data, fixups, x64_unwind(frame))
+}

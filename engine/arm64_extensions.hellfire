@@ -1,0 +1,643 @@
+fn arm_gpr(line: ArmLine, s: Text, width: Text, stack: Bool) -> Int {
+    return arm_number(line, s, width, stack, not stack)
+}
+
+fn arm_vector_register(line: ArmLine, s: Text, prefix: Text, suffix: Text) -> Int {
+    if byte_count(s) > byte_count(suffix) + 1 and gs_starts(s, prefix) and gs_ends(s, suffix) {
+        id = slice(s, 1, byte_count(s) - byte_count(suffix))
+        if j_int(id) and j_num(id) >= 0 and j_num(id) <= 31 {
+            return j_num(id)
+        }
+    }
+    fail(arm_error(line, "Invalid vector register '" + s + "'"))
+}
+
+fn arm_vector(line: ArmLine, p: List<Text>) -> Int {
+    op = p[0]
+    if len(p) == 3 {
+        if op == "fmov" {
+            if gs_starts(p[1], "x") {
+                return arm_hex("9E660000") + arm_vector_register(line, p[2], "d", "") * 32 + arm_gpr(line, p[1], "x", false)
+            }
+            if gs_starts(p[1], "w") {
+                return arm_hex("1E260000") + arm_vector_register(line, p[2], "s", "") * 32 + arm_gpr(line, p[1], "w", false)
+            }
+            return arm_hex("9E670000") + arm_gpr(line, p[2], "x", false) * 32 + arm_vector_register(line, p[1], "d", "")
+        }
+        if op == "movi" {
+            imm = arm_imm(line, p[2], 0, 255)
+            return arm_hex("4F00E400") + imm / 32 * 65536 + imm % 32 * 32 + arm_vector_register(line, p[1], "v", ".16b")
+        }
+        if op == "dup" {
+            if gs_ends(p[1], ".2d") {
+                return arm_hex("4E080C00") + arm_gpr(line, p[2], "x", false) * 32 + arm_vector_register(line, p[1], "v", ".2d")
+            }
+            return arm_hex("4E010C00") + arm_gpr(line, p[2], "w", false) * 32 + arm_vector_register(line, p[1], "v", ".16b")
+        }
+        if op == "umov" {
+            return arm_hex("0E013C00") + arm_vector_register(line, p[2], "v", ".b[0]") * 32 + arm_gpr(line, p[1], "w", false)
+        }
+        if op == "umaxv" {
+            return arm_hex("6E30A800") + arm_vector_register(line, p[2], "v", ".16b") * 32 + arm_vector_register(line, p[1], "b", "")
+        }
+        if op == "cnt" {
+            return arm_hex("0E205800") + arm_vector_register(line, p[2], "v", ".8b") * 32 + arm_vector_register(line, p[1], "v", ".8b")
+        }
+        if op == "addv" {
+            return arm_hex("0E31B800") + arm_vector_register(line, p[2], "v", ".8b") * 32 + arm_vector_register(line, p[1], "b", "")
+        }
+    }
+    if len(p) == 4 {
+        if op == "shrn" {
+            imm = 16 - arm_imm(line, p[3], 1, 8)
+            return arm_hex("0F008400") + imm * 65536 + arm_vector_register(line, p[2], "v", ".8h") * 32 + arm_vector_register(line, p[1], "v", ".8b")
+        }
+        if op == "ushll" {
+            imm = 8 + arm_imm(line, p[3], 0, 7)
+            return arm_hex("2F00A400") + imm * 65536 + arm_vector_register(line, p[2], "v", ".8b") * 32 + arm_vector_register(line, p[1], "v", ".8h")
+        }
+        fields = arm_vector_register(line, p[1], "v", ".16b") + arm_vector_register(line, p[2], "v", ".16b") * 32
+        if op == "cmlt" and p[3] == "#0" {
+            return arm_hex("4E20A800") + fields
+        }
+        if op == "sri" {
+            return arm_hex("6F004400") + (16 - arm_imm(line, p[3], 1, 8)) * 65536 + fields
+        }
+        target = fields + arm_vector_register(line, p[3], "v", ".16b") * 65536
+        if op == "cmeq" {
+            return arm_hex("6E208C00") + target
+        }
+        if op == "cmhi" {
+            return arm_hex("6E203400") + target
+        }
+        if op == "cmhs" {
+            return arm_hex("6E203C00") + target
+        }
+        if op == "and" {
+            return arm_hex("4E201C00") + target
+        }
+        if op == "orr" {
+            return arm_hex("4EA01C00") + target
+        }
+        if op == "eor" {
+            return arm_hex("6E201C00") + target
+        }
+        if op == "add" {
+            return arm_hex("4E208400") + target
+        }
+        if op == "sub" {
+            return arm_hex("6E208400") + target
+        }
+    }
+    fail(arm_error(line, "Unsupported SIMD instruction"))
+}
+
+fn arm_access_register(line: ArmLine, reg: Text, width: Text) -> Int {
+    if width == "q" {
+        return arm_vector_register(line, reg, width, "")
+    }
+    return arm_gpr(line, reg, width, false)
+}
+
+fn arm_access(line: ArmLine, p: List<Text>) -> Int {
+    op = p[0]
+    pair = op == "stp" or op == "ldp"
+    var at = 2
+    if pair {
+        set at = 3
+    }
+    if len(p) <= at or len(p) > at + 3 or not gs_starts(p[at], "[") or p[1] == "" {
+        fail(arm_error(line, "Invalid memory operands"))
+    }
+    width = slice(p[1], 0, 1)
+    var rt2 = -1
+    var scale = 8
+    var shift = 3
+    var base = arm_hex("F8000000")
+    if width == "q" {
+        set scale = 16
+        set shift = 4
+        set base = arm_hex("3C800000")
+    } else if width == "w" {
+        set scale = 4
+        set shift = 2
+        set base = arm_hex("B8000000")
+    } else if width != "x" {
+        fail(arm_error(line, "Expected an X, W or Q register"))
+    }
+    if op == "ldrb" or op == "strb" or op == "ldrh" or op == "strh" or op == "ldrsb" or op == "ldrsh" or op == "ldrsw" {
+        signed = gs_starts(op, "ldrs")
+        if signed and width != "x" or not signed and width != "w" {
+            fail(arm_error(line, "Invalid narrowing memory operand"))
+        }
+        if gs_ends(op, "b") {
+            set scale = 1
+            set shift = 0
+            set base = arm_hex("38000000")
+        } else if gs_ends(op, "h") {
+            set scale = 2
+            set shift = 1
+            set base = arm_hex("78000000")
+        } else {
+            set scale = 4
+            set shift = 2
+            set base = arm_hex("B8000000")
+        }
+        if signed {
+            set base = base + 4194304
+        }
+    } else if pair {
+        set base = arm_hex("A9000000")
+        if width == "q" {
+            set base = arm_hex("AD000000")
+        } else if width == "w" {
+            set base = arm_hex("29000000")
+        }
+        set rt2 = arm_access_register(line, p[2], width)
+        set base = base + rt2 * 1024
+    } else if op != "ldr" and op != "str" and op != "ldur" and op != "stur" {
+        fail(arm_error(line, "Unsupported memory operation"))
+    }
+    if gs_starts(op, "ld") {
+        set base = base + 4194304
+    }
+    closed = gs_ends(p[at], "]")
+    var end = byte_count(p[at])
+    if closed {
+        set end = end - 1
+    }
+    if end <= 1 {
+        fail(arm_error(line, "Missing base register"))
+    }
+    rn = arm_reg(line, slice(p[at], 1, end), true)
+    rt = arm_access_register(line, p[1], width)
+    if op == "ldp" and rt == rt2 {
+        fail(arm_error(line, "Pair load requires distinct destinations"))
+    }
+    set base = base + rn * 32 + rt
+    var displacement = "#0"
+    var mode = 0
+    if closed {
+        if len(p) == at + 2 {
+            set mode = 1
+            set displacement = p[at + 1]
+        } else if len(p) != at + 1 {
+            fail(arm_error(line, "Invalid post-indexed address"))
+        }
+    } else if len(p) == at + 2 or len(p) == at + 3 {
+        part = p[at + 1]
+        if gs_starts(part, "x") and not pair and op != "ldur" and op != "stur" {
+            var index = part
+            if len(p) == at + 3 {
+                if p[at + 2] != "lsl #" + text(shift) + "]" {
+                    fail(arm_error(line, "Invalid memory index shift"))
+                }
+                set base = base + 4096
+            } else if gs_ends(part, "]") {
+                set index = slice(part, 0, byte_count(part) - 1)
+            } else {
+                fail(arm_error(line, "Missing closing bracket"))
+            }
+            return base + arm_hex("206800") + arm_gpr(line, index, "x", false) * 65536
+        }
+        if len(p) != at + 2 {
+            fail(arm_error(line, "Unexpected memory operand"))
+        }
+        if gs_ends(part, "]!") {
+            set mode = 3
+            set displacement = slice(part, 0, byte_count(part) - 2)
+        } else if gs_ends(part, "]") {
+            set displacement = slice(part, 0, byte_count(part) - 1)
+        } else {
+            fail(arm_error(line, "Missing closing bracket"))
+        }
+    } else {
+        fail(arm_error(line, "Invalid indexed address"))
+    }
+    if mode != 0 and width != "q" and rn != 31 and (rn == rt or rn == rt2) {
+        fail(arm_error(line, "Writeback overlaps a data register"))
+    }
+    if pair {
+        offset = arm_imm(line, displacement, -64 * scale, 63 * scale)
+        if offset % scale != 0 {
+            fail(arm_error(line, "Misaligned pair offset"))
+        }
+        if mode != 0 {
+            set base = base + (mode - 2) * 8388608
+        }
+        return base + arm_signed(line, offset / scale, 128) * 32768
+    }
+    offset = arm_imm(line, displacement, -256, 4095 * scale)
+    if mode == 0 and op != "ldur" and op != "stur" and offset >= 0 and offset % scale == 0 {
+        return base + 16777216 + offset / scale * 1024
+    }
+    if mode != 0 and (op == "ldur" or op == "stur") {
+        fail(arm_error(line, "Unscaled access cannot write back"))
+    }
+    return base + arm_signed(line, offset, 512) * 4096 + mode * 1024
+}
+
+fn arm_mask(line: ArmLine, value: Int, width: Int) -> Int {
+    if value > 0 {
+        var test = value
+        var n = 0
+        while test % 2 == 1 {
+            set n = n + 1
+            set test = test / 2
+        }
+        if test == 0 and n < width {
+            return width / 64 * 4194304 + (n - 1) * 1024
+        }
+    }
+    var bits: List<Int> = []
+    var current = value
+    while len(bits) < width {
+        bit = (current % 2 + 2) % 2
+        set bits = append(bits, bit)
+        set current = (current - bit) / 2
+    }
+    var period = width
+    var i = 0
+    while period > 2 and i < period / 2 {
+        if bits[i] != bits[period / 2 + i] {
+            set i = period
+        } else {
+            set i = i + 1
+            if i == period / 2 {
+                set period = period / 2
+                set i = 0
+            }
+        }
+    }
+    var first = -1
+    var ones = 0
+    set i = 0
+    while i < period {
+        if bits[i] == 1 {
+            set ones = ones + 1
+            if bits[(i + period - 1) % period] == 0 {
+                if first >= 0 {
+                    fail(arm_error(line, "Noncontiguous logical immediate"))
+                }
+                set first = i
+            }
+        }
+        set i = i + 1
+    }
+    if first < 0 {
+        fail(arm_error(line, "Logical immediate cannot be empty or full"))
+    }
+    size = (127 - 2 * period + ones) % 64
+    rotation = (period - first) % period
+    return period / 64 * 4194304 + rotation * 65536 + size * 1024
+}
+
+fn arm_move_value(line: ArmLine, rd: Int, value: Int, width: Int, sf: Int) -> Int {
+    if value >= 0 and value <= 65535 {
+        return sf + arm_hex("52800000") + value * 32 + rd
+    }
+    if value < 0 and value > -65536 {
+        return sf + arm_hex("12800000") + (-1 - value) * 32 + rd
+    }
+    var zero = 0
+    var inverse = 0
+    var zfields = 0
+    var ifields = 0
+    var part = value
+    var i = 0
+    while i < width / 16 {
+        half = (part % 65536 + 65536) % 65536
+        if half != 0 {
+            set zero = zero + 1
+            set zfields = half * 32 + i * 2097152
+        }
+        if half != 65535 {
+            set inverse = inverse + 1
+            set ifields = (65535 - half) * 32 + i * 2097152
+        }
+        set part = (part - half) / 65536
+        set i = i + 1
+    }
+    if zero <= 1 {
+        return sf + arm_hex("52800000") + zfields + rd
+    }
+    if inverse <= 1 {
+        return sf + arm_hex("12800000") + ifields + rd
+    }
+    if rd == 31 {
+        fail(arm_error(line, "A logical immediate cannot be moved to the zero register"))
+    }
+    return sf + arm_hex("320003E0") + arm_mask(line, value, width) + rd
+}
+
+fn arm_width_immediate(line: ArmLine, s: Text, width: Int) -> Int {
+    if width == 32 {
+        return arm_imm(line, s, -2147483648, 4294967295)
+    }
+    return arm_imm(line, s, -9223372036854775807 - 1, 9223372036854775807)
+}
+
+fn arm_shift_fields(line: ArmLine, s: Text, width: Int) -> Int {
+    if gs_starts(s, "lsl #") or gs_starts(s, "lsr #") or gs_starts(s, "asr #") {
+        amount = arm_imm(line, slice(s, 4, byte_count(s)), 0, width - 1)
+        if gs_starts(s, "lsr ") {
+            return 4194304 + amount * 1024
+        }
+        if gs_starts(s, "asr ") {
+            return 8388608 + amount * 1024
+        }
+        return amount * 1024
+    }
+    fail(arm_error(line, "Invalid register shift"))
+}
+
+fn arm_arithmetic(line: ArmLine, args: List<Text>, reg: Text, width: Int, sf: Int) -> Int {
+    var p = args
+    op = p[0]
+    var bits = 0
+    if op == "cmp" or op == "cmn" or op == "tst" {
+        var name = "subs"
+        if op == "cmn" {
+            set name = "adds"
+        } else if op == "tst" {
+            set name = "ands"
+        }
+        set p = [name, reg + "zr", args[1], args[2]]
+        if len(args) == 4 {
+            set p = append(p, args[3])
+        }
+    } else if op == "neg" or op == "negs" or op == "mvn" {
+        var name = "sub"
+        if op == "mvn" {
+            set name = "orn"
+        } else if op == "negs" {
+            set name = "subs"
+        }
+        set p = [name, args[1], reg + "zr", args[2]]
+        if len(args) == 4 {
+            set p = append(p, args[3])
+        }
+    }
+    target = p[0]
+    literal = gs_starts(p[3], "#")
+    if target == "add" or target == "adds" or target == "sub" or target == "subs" {
+        flags = gs_ends(target, "s")
+        extended = p[1] == "sp" or p[2] == "sp"
+        set bits = sf + arm_gpr(line, p[1], reg, (extended or literal) and not flags) + arm_gpr(line, p[2], reg, literal or extended) * 32
+        if gs_starts(target, "sub") {
+            set bits = bits + 1073741824
+        }
+        if flags {
+            set bits = bits + 536870912
+        }
+        if literal {
+            var value = arm_imm(line, p[3], 0, 16773120)
+            if len(p) == 5 {
+                if p[4] != "lsl #12" {
+                    fail(arm_error(line, "Expected lsl #12"))
+                }
+                set bits = bits + 4194304
+            } else if value >= 4096 and value % 4096 == 0 {
+                set bits = bits + 4194304
+                set value = value / 4096
+            }
+            if value > 4095 {
+                fail(arm_error(line, "Immediate exceeds 12 bits"))
+            }
+            return arm_hex("11000000") + bits + value * 1024
+        }
+        if extended {
+            if len(p) != 4 {
+                fail(arm_error(line, "Unsupported stack index"))
+            }
+            set bits = bits + arm_hex("206000")
+        }
+        set bits = bits + arm_hex("0B000000")
+    } else {
+        rd = arm_gpr(line, p[1], reg, false)
+        set bits = sf + rd + arm_gpr(line, p[2], reg, false) * 32
+        if target == "orr" or target == "orn" {
+            set bits = bits + 536870912
+        } else if target == "eor" {
+            set bits = bits + 1073741824
+        } else if target == "ands" {
+            set bits = bits + 1610612736
+        } else if target != "and" and target != "bic" {
+            fail(arm_error(line, "Unsupported logical operation"))
+        }
+        negate = target == "bic" or target == "orn"
+        if literal {
+            if rd == 31 and target != "ands" {
+                fail(arm_error(line, "A logical immediate cannot target the zero register"))
+            }
+            if len(p) != 4 {
+                fail(arm_error(line, "Unexpected operand following mask"))
+            }
+            var value = arm_width_immediate(line, p[3], width)
+            if negate {
+                set value = -1 - value
+            }
+            return arm_hex("12000000") + bits + arm_mask(line, value, width)
+        }
+        if negate {
+            set bits = bits + 2097152
+        }
+        set bits = bits + arm_hex("0A000000")
+    }
+    if len(p) == 5 {
+        set bits = bits + arm_shift_fields(line, p[4], width)
+    }
+    return bits + arm_gpr(line, p[3], reg, false) * 65536
+}
+
+fn arm_integer(line: ArmLine, p: List<Text>, reg: Text, width: Int, sf: Int) -> Int {
+    op = p[0]
+    n = len(p) - 1
+    if n >= 2 and n <= 3 and (op == "neg" or op == "negs" or op == "mvn" or op == "cmp" or op == "cmn" or op == "tst") {
+        return arm_arithmetic(line, p, reg, width, sf)
+    }
+    if n >= 3 and n <= 4 and (op == "add" or op == "sub" or op == "adds" or op == "subs" or op == "and" or op == "bic" or op == "ands" or op == "orr" or op == "eor") {
+        return arm_arithmetic(line, p, reg, width, sf)
+    }
+    if op == "mov" and n == 2 and (p[1] == "sp" or p[2] == "sp") {
+        return arm_hex("91000000") + arm_reg(line, p[2], true) * 32 + arm_reg(line, p[1], true)
+    }
+    rd = arm_gpr(line, p[1], reg, false)
+    if op == "mov" and n == 2 {
+        if gs_starts(p[2], "#") {
+            return arm_move_value(line, rd, arm_width_immediate(line, p[2], width), width, sf)
+        }
+        return sf + arm_hex("2A0003E0") + arm_gpr(line, p[2], reg, false) * 65536 + rd
+    }
+    if (op == "movk" or op == "movz" or op == "movn") and (n == 2 or n == 3) {
+        var shift = 0
+        if n == 3 {
+            if not gs_starts(p[3], "lsl #") {
+                fail(arm_error(line, "Expected lsl #shift"))
+            }
+            set shift = arm_imm(line, slice(p[3], 4, byte_count(p[3])), 0, width - 16)
+            if shift % 16 != 0 {
+                fail(arm_error(line, "Expected a halfword shift"))
+            }
+        }
+        var base = arm_hex("52800000")
+        if op == "movk" {
+            set base = arm_hex("72800000")
+        } else if op == "movn" {
+            set base = arm_hex("12800000")
+        }
+        return sf + base + rd + arm_imm(line, p[2], 0, 65535) * 32 + shift / 16 * 2097152
+    }
+    if op == "cset" and n == 2 or (op == "cneg" or op == "cinc") and n == 3 {
+        cond = arm_condition(line, p[n])
+        var base = arm_hex("1A800400")
+        var rn = 31
+        if n == 3 {
+            set rn = arm_gpr(line, p[2], reg, false)
+        }
+        if op == "cneg" {
+            set base = base + 1073741824
+        }
+        return sf + base + rn * 65568 + (cond + 1 - 2 * (cond % 2)) * 4096 + rd
+    }
+    if op == "ccmp" and n == 4 {
+        var bits = sf + arm_hex("7A400000") + rd * 32 + arm_imm(line, p[3], 0, 15) + arm_condition(line, p[4]) * 4096
+        if gs_starts(p[2], "#") {
+            return bits + 2048 + arm_imm(line, p[2], 0, 31) * 65536
+        }
+        return bits + arm_gpr(line, p[2], reg, false) * 65536
+    }
+    if op == "uxtw" and n == 2 and reg == "x" {
+        return arm_hex("D3407C00") + arm_gpr(line, p[2], "w", false) * 32 + rd
+    }
+    if n >= 2 {
+        fields = sf + arm_gpr(line, p[2], reg, false) * 32 + rd
+        if n == 2 and op == "clz" {
+            return arm_hex("5AC01000") + fields
+        }
+        if n == 2 and op == "rbit" {
+            return arm_hex("5AC00000") + fields
+        }
+        if n == 3 and (op == "lsl" or op == "lsr" or op == "asr") {
+            if gs_starts(p[3], "#") {
+                shift = arm_imm(line, p[3], 0, width - 1)
+                var base = arm_hex("53000000") + fields + sf / 512
+                if op == "lsl" {
+                    return base + (width - shift) % width * 65536 + (width - shift - 1) * 1024
+                }
+                if op == "asr" {
+                    set base = base - 1073741824
+                }
+                return base + shift * 65536 + (width - 1) * 1024
+            }
+            base = arm_hex("1AC02000") + fields + arm_gpr(line, p[3], reg, false) * 65536
+            if op == "asr" {
+                return base + 2048
+            }
+            if op == "lsr" {
+                return base + 1024
+            }
+            return base
+        }
+        if n == 4 and (op == "ubfx" or op == "bfi") {
+            low = arm_imm(line, p[3], 0, width - 1)
+            count = arm_imm(line, p[4], 1, width - low)
+            if op == "ubfx" {
+                return arm_hex("53000000") + fields + sf / 512 + low * 65536 + (low + count - 1) * 1024
+            }
+            return arm_hex("33000000") + fields + sf / 512 + (width - low) % width * 65536 + (count - 1) * 1024
+        }
+        if n >= 3 {
+            bits = fields + arm_gpr(line, p[3], reg, false) * 65536
+            if n == 4 and (op == "csel" or op == "csinv" or op == "csinc") {
+                var base = arm_hex("1A800000")
+                if op == "csinv" {
+                    set base = base + 1073741824
+                } else if op == "csinc" {
+                    set base = base + 1024
+                }
+                return base + bits + arm_condition(line, p[4]) * 4096
+            }
+            if op == "mul" and n == 3 {
+                return arm_hex("1B007C00") + bits
+            }
+            if (op == "madd" or op == "msub") and n == 4 {
+                var base = arm_hex("1B000000") + arm_gpr(line, p[4], reg, false) * 1024
+                if op == "msub" {
+                    set base = base + 32768
+                }
+                return base + bits
+            }
+            if op == "umulh" and n == 3 and width == 64 {
+                return arm_hex("1BC07C00") + bits
+            }
+            if op == "smulh" and n == 3 and width == 64 {
+                return arm_hex("1B407C00") + bits
+            }
+            if op == "udiv" and n == 3 {
+                return arm_hex("1AC00800") + bits
+            }
+            if op == "sdiv" and n == 3 {
+                return arm_hex("1AC00C00") + bits
+            }
+        }
+    }
+    fail(arm_error(line, "Unsupported integer instruction"))
+}
+
+fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
+    line = code.lines[pc]
+    op = p[0]
+    if op == "ret" and len(p) == 1 {
+        return arm_hex("D65F03C0")
+    }
+    if len(p) == 2 and (op == "b" or op == "bl" or gs_starts(op, "b.")) {
+        delta = arm_target(code, pc, p[1]) - pc
+        if op == "b" {
+            return arm_hex("14000000") + arm_signed(line, delta, 67108864)
+        }
+        if op == "bl" {
+            return arm_hex("94000000") + arm_signed(line, delta, 67108864)
+        }
+        cond = arm_condition(line, slice(op, 2, byte_count(op)))
+        return arm_hex("54000000") + arm_signed(line, delta, 524288) * 32 + cond
+    }
+    if op == "brk" and len(p) == 2 {
+        return arm_hex("D4200000") + arm_imm(line, p[1], 0, 65535) * 32
+    }
+    if gs_starts(op, "ld") or gs_starts(op, "st") {
+        return arm_access(line, p)
+    }
+    if len(p) < 2 or p[1] == "" {
+        fail(arm_error(line, "Missing register"))
+    }
+    if op == "fmov" or op == "umov" or gs_starts(p[1], "v") or gs_starts(p[1], "b") {
+        return arm_vector(line, p)
+    }
+    var reg = "x"
+    var width = 64
+    var sf = 2147483648
+    if gs_starts(p[1], "w") {
+        set reg = "w"
+        set width = 32
+        set sf = 0
+    }
+    if (op == "tbz" or op == "tbnz") and len(p) == 4 {
+        bit = arm_imm(line, p[2], 0, width - 1)
+        delta = arm_target(code, pc, p[3]) - pc
+        var base = arm_hex("36000000") + bit / 32 * 2147483648 + bit % 32 * 524288
+        if op == "tbnz" {
+            set base = base + 16777216
+        }
+        return base + arm_signed(line, delta, 16384) * 32 + arm_gpr(line, p[1], reg, false)
+    }
+    if (op == "cbz" or op == "cbnz") and len(p) == 3 {
+        delta = arm_target(code, pc, p[2]) - pc
+        var base = arm_hex("34000000") + sf
+        if op == "cbnz" {
+            set base = base + 16777216
+        }
+        return base + arm_signed(line, delta, 524288) * 32 + arm_gpr(line, p[1], reg, false)
+    }
+    return arm_integer(line, p, reg, width, sf)
+}

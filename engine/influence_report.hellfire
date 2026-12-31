@@ -8,10 +8,14 @@ fn inf_lint_json(file: File, item: InfLint) -> Text {
     var evidence = "advisory"
     if item.proven {
         set evidence = "proven"
-    } else if item.issue.code == "AllocationPossible" {
+    } else if item.issue.code == "AllocationPossible" or item.issue.code == "UnknownEffect" {
         set evidence = "unverified"
     }
-    return gs_extend(gs_issue(file, item.issue), "\"evidence\":" + j_quote(evidence) + ",\"symbol\":" + j_quote(item.symbol))
+    var fields = "\"evidence\":" + j_quote(evidence) + ",\"symbol\":" + j_quote(item.symbol)
+    if len(item.path) > 0 {
+        set fields = fields + ",\"path\":" + gs_strings(item.path)
+    }
+    return gs_extend(gs_issue(file, item.issue), fields)
 }
 
 fn inf_binding_key(file: File, fields: List<Binding>, target: Int) -> Text {
@@ -153,9 +157,6 @@ fn inf_baseline(audit: InfAudit, args: GsArgs) -> InfAudit {
     if path == "" {
         return audit
     }
-    if path == "-" and args.file == "-" or gs_has(gs_many(args, "with"), "-") {
-        fail("Arguments  --against needs independent sources. Use a file for each shared library and at most one standard input.")
-    }
     var libraries = args.values
     if gs_flag(args, "@baseline-file") {
         var index = 0
@@ -170,7 +171,7 @@ fn inf_baseline(audit: InfAudit, args: GsArgs) -> InfAudit {
     }
     old_args = GsArgs("check", path, [], args.flags, libraries, args.json, args.bytecode)
     current = os_current()
-    source = app_source(old_args)
+    source = app_baseline_source(old_args, args.file, audit.program.file.source)
     file = syn_scan(source, true)
     parts = app_parts(file)
     if parts.model {
@@ -178,7 +179,7 @@ fn inf_baseline(audit: InfAudit, args: GsArgs) -> InfAudit {
     }
     library = gs_flag(args, "library")
     program = app_validate(file, parts, analyze_file(parts.file, library)).program
-    result = inf_analyze(program, gs_opt(args, "entry"), inf_cutoff(file, old_args), true, library, true)
+    result = inf_analyze(program, gs_opt(args, "entry"), inf_cutoff(file, old_args), true, library, true, audit.platform)
     restored = os_context(current)
     return result
 }
@@ -278,10 +279,10 @@ fn inf_report(audit: InfAudit, args: GsArgs) -> InfReport {
         }
         if item.proven {
             set proven = proven + 1
-        } else if item.issue.code == "AllocationPossible" {
+        } else if item.issue.code == "AllocationPossible" or item.issue.code == "UnknownEffect" {
             set unverified = unverified + 1
         }
-        reject = item.issue.code == "AllocationPossible" or item.proven and fresh and (strict or against)
+        reject = effect_blocking(item) or item.issue.code == "AllocationPossible" or item.proven and fresh and (strict or against)
         if reject {
             set blocking = blocking + 1
         }
@@ -308,6 +309,9 @@ fn inf_report(audit: InfAudit, args: GsArgs) -> InfReport {
     if args.json {
         var details = ",\"analysis\":{\"kind\":\"static\",\"entry\":" + gs_optional(audit.entry) + ",\"strict\":" + text(strict)
         set details = details + ",\"proven\":" + text(proven) + ",\"advisory\":" + text(len(items) - proven - unverified) + ",\"unverified\":" + text(unverified) + ",\"blocking\":" + text(blocking)
+        if against or len(requested) > 0 {
+            set details = details + ",\"allocation_target\":" + j_quote(audit.platform)
+        }
         if against {
             set details = details + ",\"baseline\":" + j_quote(gs_opt(args, "against")) + ",\"introduced\":" + text(introduced) + changes
         }

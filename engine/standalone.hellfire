@@ -1,0 +1,596 @@
+fn standalone_help() -> Int {
+    var usage = "Hellfire " + gs_version() + "\n\n"
+    set usage = usage + "  hellfire build FILE [--entry NAME] [--target TARGET] [--library] [-o PATH]\n"
+    set usage = usage + "  hellfire run FILE [ARG ...]\n"
+    set usage = usage + "  hellfire call FILE FUNCTION [VALUE ...]\n"
+    set usage = usage + "  hellfire check FILE [--entry NAME] [--target TARGET] [--library] [--strict]\n"
+    set usage = usage + "  hellfire docs [FILE] [--json]\n"
+    set usage = usage + "  hellfire emit FILE [--entry NAME] [--target TARGET] [--library]\n"
+    set usage = usage + "  hellfire size FILE [--target TARGET] [--against FILE] [--json]\n"
+    set usage = usage + "  hellfire rebuild [--root DIR] [--target TARGET] [-o PATH]\n\n"
+    set usage = usage + "The host is the default target. Choose macos-arm64, linux-x64 or windows-x64.\n"
+    set usage = usage + "Use a .hellfire file or - for stdin. Add --std or repeat --with FILE for shared\n"
+    set usage = usage + "definitions. Use -- before literal arguments. Add --json for structured reports.\n"
+    set usage = usage + "For docs, supply a primary source file when using --std or --with FILE.\n\n"
+    set usage = usage + "Build and check\n"
+    set usage = usage + "  -o PATH                Choose a separate output path for each target.\n"
+    set usage = usage + "  --profile native       Build an application. The default entry is main.\n"
+    set usage = usage + "  --profile simulate     Package a model with its simulation tools.\n"
+    set usage = usage + "  --profile bare         Emit a freestanding ARM64 object or use --format flat.\n"
+    set usage = usage + "  --library              Emit an object for the target ABI.\n"
+    set usage = usage + "  --against FILE         Compare with another source using the same definitions.\n"
+    set usage = usage + "  --no-new-hosts         Reject new host dependencies relative to --against.\n"
+    set usage = usage + "  --no-alloc NAME        Check ordinary code for the selected target.\n"
+    set usage = usage + "  --report-size          Report linked size when building.\n"
+    set usage = usage + "  --max-bytes N          Limit output size. Use --max-code-bytes N for code.\n"
+    set usage = usage + "  --max-growth N         Limit growth in bytes relative to --against.\n\n"
+    set usage = usage + "Effects and testing\n"
+    set usage = usage + "  Add pure or uses(...) fails(...) after a function's return type.\n"
+    set usage = usage + "  Use fail(Name, message) to give a failure a type. See docs FILE for paths.\n"
+    set usage = usage + "  For run and call, repeat --provide HOST=FUNCTION for every reachable host.\n\n"
+    set usage = usage + "Experiments\n"
+    set usage = usage + "  hellfire optimize FILE [--entry NAME] [--inputs VALUES] [--workloads FILE]\n"
+    set usage = usage + "  hellfire compare FILE OTHER [--entry NAME] [--inputs VALUES]\n"
+    set usage = usage + "  Use --variant NAME to select a transformation. Inspect it with emit --show-source.\n"
+    set usage = usage + "  Source variants include series, stream, memo, adaptive, lookup, unpack, indexed,\n"
+    set usage = usage + "  postings, fused, specialize, capacity, compact and snapshots.\n"
+    set usage = usage + "  ARM64 also supports register, inline, reuse, chunks64 and chunks512.\n\n"
+    set usage = usage + "Models and tools\n"
+    set usage = usage + "  simulate  verify  explore  solve  replay  shrink  explain  probe\n"
+    set usage = usage + "  trace     report  bench    fmt    lsp\n"
+    return os_print(1, usage)
+}
+
+fn standalone_args(args: GsArgs, action: Text, file: Text) -> GsArgs {
+    var flags: List<Text> = []
+    var values: List<Text> = []
+    var i = 0
+    while i < len(args.flags) {
+        key = args.flags[i]
+        if key != "profile" and key != "std" {
+            set flags = append(flags, key)
+            set values = append(values, args.values[i])
+        }
+        set i = i + 1
+    }
+    if action == "docs" {
+        return GsArgs("trace", file, args.extra, append(flags, "outline"), append(values, "true"), args.json, args.bytecode)
+    }
+    return GsArgs(action, file, args.extra, flags, values, args.json, args.bytecode)
+}
+
+fn standalone_options(args: GsArgs, allowed: List<Text>) -> Bool {
+    var i = 0
+    while i < len(args.flags) {
+        key = args.flags[i]
+        if key != "json" and not gs_has(allowed, key) {
+            fail("Arguments  Unknown option --" + key + " for " + args.action + ".")
+        }
+        value = args.values[i]
+        if value == "" or gs_starts(value, "--") {
+            fail("Arguments  Expected a value after --" + key + ".")
+        }
+        set i = i + 1
+    }
+    return true
+}
+
+fn standalone_source(args: GsArgs, bundle: Bundle) -> Text {
+    if args.action == "docs" and args.file == "" {
+        source = bundle_text(bundle, "std")
+        ctx = gs_filename("std/core.hellfire", source)
+        return source
+    }
+    source = app_source(args)
+    if not gs_flag(args, "std") {
+        return source
+    }
+    var parts = gs_context_parts(os_current())
+    if len(parts) == 0 {
+        set parts = append(parts, gs_source_part(args.file, 0, byte_count(source)))
+    }
+    combined = source + "\n" + bundle_text(bundle, "std")
+    names = append(parts, gs_source_part("std/core.hellfire", byte_count(source) + 1, byte_count(combined)))
+    ctx = gs_source_context(j_join(names), combined)
+    return combined
+}
+
+fn standalone_profile(args: GsArgs) -> Text {
+    name = gs_option(args, "profile", "auto")
+    if name == "auto" or name == "simulate" {
+        return ""
+    }
+    if name != "native" and name != "bare" {
+        fail("Arguments  Choose bare, native or simulate.")
+    }
+    return name
+}
+
+fn standalone_service(args: GsArgs, source: Text) -> Int {
+    var file = args.file
+    if args.action == "docs" and file == "" {
+        set file = "std/core.hellfire"
+    }
+    parsed = gs_validate_args(standalone_args(args, args.action, file))
+    profile = standalone_profile(args)
+    if profile != "" and (not gs_has(["check", "call", "run", "explain"], parsed.action) or gs_flag(parsed, "backend")) {
+        fail("UnsupportedProfile  Use the simulate profile for this command.")
+    }
+    if parsed.action == "trace" and gs_flag(parsed, "outline") and inf_is_native(source) {
+        return gs_deliver(gs_native_trace(source, parsed), args.json)
+    }
+    return gs_deliver(gs_source_command(parsed, profile, source), args.json)
+}
+
+fn standalone_model_options(args: GsArgs) -> List<Text> {
+    var defaults: List<Text> = []
+    var i = 0
+    while i < len(args.flags) {
+        key = args.flags[i]
+        if gs_has(["plan", "depth", "futures", "algorithm", "max-steps", "prove"], key) {
+            set defaults = append(defaults, "--" + key)
+            if key != "prove" {
+                set defaults = append(defaults, args.values[i])
+            }
+        }
+        set i = i + 1
+    }
+    return defaults
+}
+
+fn standalone_entry(args: GsArgs) -> Text {
+    var fallback = "main"
+    if args.action == "emit" or gs_flag(args, "library") or gs_opt(args, "profile") == "bare" {
+        set fallback = ""
+    }
+    if args.action == "call" {
+        if len(args.extra) == 0 {
+            fail("Arguments  Expected a function name.")
+        }
+        set fallback = args.extra[0]
+    } else if args.action == "emit" and len(args.extra) == 1 and not gs_flag(args, "entry") {
+        set fallback = args.extra[0]
+    } else if args.action != "run" and len(args.extra) != 0 {
+        fail("Arguments  Unexpected argument '" + args.extra[0] + "'.")
+    }
+    entry = gs_option(args, "entry", fallback)
+    if gs_starts(entry, "!") or gs_starts(entry, "@") or gs_starts(entry, "#") {
+        fail("Arguments  Choose a single entry function.")
+    }
+    return entry
+}
+
+fn standalone_output(args: GsArgs, target: Text) -> Text {
+    if gs_flag(args, "out") {
+        return gs_opt(args, "out")
+    }
+    if args.file == "-" {
+        fail("Arguments  Use -o PATH for a source on standard input.")
+    }
+    stem = slice(args.file, 0, byte_count(args.file) - byte_count(".hellfire"))
+    if gs_flag(args, "library") or gs_opt(args, "profile") == "bare" {
+        if gs_opt(args, "format") == "flat" {
+            return stem + ".bin"
+        }
+        if target == "windows-x64" {
+            return stem + ".obj"
+        }
+        return stem + ".o"
+    }
+    if target == "windows-x64" {
+        return stem + ".exe"
+    }
+    return stem
+}
+
+fn standalone_save(args: GsArgs, target: Text, bytes: List<Int>, executable: Bool, report: Bool) -> Int {
+    path = standalone_output(args, target)
+    checked = standalone_protect(path, args.file)
+    libraries = gs_many(args, "with")
+    var i = 0
+    while i < len(libraries) {
+        verified = standalone_protect(path, libraries[i])
+        set i = i + 1
+    }
+    if gs_flag(args, "against") {
+        protected = standalone_protect(path, gs_opt(args, "against"))
+    }
+    if not executable {
+        limit = standalone_limit(args, "max-bytes")
+        if limit >= 0 and len(bytes) > limit {
+            return gs_deliver(gs_problem(args.file, "", gs_issue(File("", [], []), Issue("Contract", "SizeLimit", "Object exceeds --max-bytes by " + text(len(bytes) - limit) + " bytes.", -1, -1, [])), args.json), args.json)
+        }
+    }
+    saved = standalone_write(path, bytes, executable, target)
+    if report {
+        return standalone_report(path, bytes, target, args.json)
+    }
+    return 0
+}
+
+fn standalone_application(args: GsArgs, file: File, parts: AppParts, entry: Text) -> Program {
+    allow = gs_flag(args, "library") or gs_flag(args, "provide")
+    parsed = analyze_file(parts.file, allow)
+    var program = app_validate(file, parts, parsed).program
+    if args.json and effect_contracts(program) {
+        checked = effects_checked(program)
+    }
+    variant = gs_opt(args, "variant")
+    if app_source_variant(variant) {
+        var export = "!"
+        if gs_flag(args, "library") {
+            set export = entry
+        }
+        valid = native_validate(program)
+        candidate = app_requested_rewrite(program, variant, export)
+        set program = app_rewritten(candidate, export)
+    } else if variant != "" and not gs_has(["register", "inline", "reuse", "chunks64", "chunks512"], variant) {
+        fail("UnsupportedVariant  Choose a source transformation or an ARM64 implementation variant.")
+    }
+    return providers_bind(program, entry, gs_many(args, "provide"))
+}
+
+fn standalone_arm_assembly(program: Program, entry: Text, variant: Text, library: Bool) -> Text {
+    if variant == "register" or variant == "inline" {
+        return reg_assembly(program, entry, variant)
+    }
+    var assembly = ""
+    if library {
+        set assembly = native_library(program, entry)
+    } else {
+        set assembly = compile_native(program, entry)
+    }
+    if variant == "reuse" {
+        reused = app_record_reuse(program, entry, assembly)
+        if reused == "" {
+            fail("NoTransformation  No eligible record loop for --variant reuse.")
+        }
+        return reused
+    }
+    return assembly
+}
+
+fn standalone_codegen(args: GsArgs, program: Program, entry: Text, target: Text) -> LinkUnit {
+    if target == "macos-arm64" {
+        return arm_unit(standalone_arm_assembly(program, entry, gs_opt(args, "variant"), false))
+    }
+    return standalone_unit(program, entry, target)
+}
+
+fn standalone_emit(args: GsArgs, program: Program, entry: Text, target: Text) -> Int {
+    if gs_flag(args, "show-source") {
+        if not app_source_variant(gs_opt(args, "variant")) {
+            fail("Arguments  Use --show-source with a source transformation.")
+        }
+        return gs_deliver(GsOutput(0, program.file.source), false)
+    }
+    library = gs_flag(args, "library")
+    if target == "macos-arm64" {
+        assembly = standalone_arm_assembly(program, entry, gs_opt(args, "variant"), library)
+        return gs_deliver(GsOutput(0, assembly), false)
+    }
+    windows = target == "windows-x64"
+    return gs_deliver(GsOutput(0, x64_listing(x64_unit(program, entry, library or entry == "", windows), windows)), false)
+}
+
+fn standalone_bare(args: GsArgs, source: Text, entry: Text, target: Text) -> Int {
+    if target != "macos-arm64" {
+        fail("UnsupportedTarget  Bare programs require ARM64.")
+    }
+    valid = standalone_options(args, ["entry", "profile", "target", "std", "with", "format", "out", "max-bytes"])
+    assembly = bare_assembly(bare_program(source), entry)
+    if args.action == "emit" {
+        return gs_deliver(GsOutput(0, assembly), false)
+    }
+    if args.action != "build" {
+        fail("Arguments  Bare code can be built or emitted.")
+    }
+    format = gs_option(args, "format", "object")
+    if format == "flat" {
+        return standalone_save(args, target, arm_encode(assembly), false, true)
+    }
+    if format != "object" {
+        fail("Arguments  Choose object or flat for a bare build.")
+    }
+    return standalone_save(args, target, arm_object(assembly), false, true)
+}
+
+record StandaloneBuild {
+    app: LinkUnit,
+    image: LinkUnit,
+    bytes: List<Int>,
+    program: Program,
+    model: Bool,
+    standard: Int
+}
+
+fn standalone_compile(args: GsArgs, source: Text, program: Program, entry: Text, target: Text, bundle: Bundle, model: Bool) -> StandaloneBuild {
+    var standard = -1
+    if gs_flag(args, "std") {
+        set standard = byte_count(source) - byte_count(bundle_text(bundle, "std"))
+    }
+    var app = LinkUnit([], [], [], 0, [], [])
+    if model {
+        set app = model_compile(bundle_bytes(bundle, "models"), source, args.file, standalone_model_options(args), target)
+    } else {
+        set app = standalone_codegen(args, program, entry, target)
+    }
+    variant = gs_opt(args, "variant")
+    var image = LinkUnit([], [], [], 0, [], [])
+    if variant == "chunks64" or variant == "chunks512" {
+        runtime = standalone_arm_runtime(bundle, false, variant, "")
+        set image = link_merge([app, macho_prune(runtime, app)])
+    } else {
+        set image = standalone_merge(app, bundle, target, model, [])
+    }
+    return StandaloneBuild(app, image, standalone_link(image, target), program, model, standard)
+}
+
+fn standalone_size_of(build: StandaloneBuild, target: Text) -> StandaloneSize {
+    return standalone_measure(build.app, build.image, build.bytes, target, build.program, build.standard, build.model)
+}
+
+fn standalone_compare(args: GsArgs, current_source: Text, build: StandaloneBuild, entry: Text, target: Text, bundle: Bundle) -> GsOutput {
+    current = standalone_size_of(build, target)
+    var prior = current
+    if gs_flag(args, "against") {
+        baseline = GsArgs(args.action, gs_opt(args, "against"), args.extra, args.flags, args.values, args.json, args.bytecode)
+        saved = os_current()
+        source = app_baseline_source(baseline, args.file, current_source)
+        file = syn_scan(source, true)
+        parts = app_parts(file)
+        var program = native_unit(file, [], [])
+        if not build.model {
+            set program = standalone_application(baseline, file, parts, entry)
+        }
+        original = standalone_compile(baseline, source, program, entry, target, bundle, build.model)
+        set prior = standalone_size_of(original, target)
+        restored = os_context(saved)
+    }
+    return standalone_sizes(current, prior, args)
+}
+
+fn standalone_accepts(args: GsArgs, model: Bool) -> Bool {
+    var allowed = ["std", "with", "profile"]
+    if gs_flag(args, "library") and (args.action == "size" or gs_flag(args, "report-size") or gs_flag(args, "max-code-bytes") or gs_flag(args, "max-growth")) {
+        fail("Arguments  Size reporting requires a linked executable. Use --max-bytes for an object.")
+    }
+    if args.action == "run" or args.action == "call" {
+        return standalone_options(args, ["std", "with", "profile", "provide", "variant"])
+    }
+    if model {
+        set allowed = ["std", "with", "profile", "plan", "depth", "futures", "algorithm", "max-steps", "prove"]
+    } else {
+        set allowed = ["std", "with", "profile", "variant", "entry"]
+    }
+    set allowed = append(allowed, "target")
+    if args.action == "emit" {
+        if args.json {
+            fail("Arguments  Emit writes source or assembly. Remove --json.")
+        }
+        return standalone_options(args, append(append(allowed, "library"), "show-source"))
+    }
+    if args.action == "build" {
+        if gs_flag(args, "no-new-hosts") and not gs_flag(args, "against") {
+            fail("Arguments  --no-new-hosts requires --against FILE.")
+        }
+        if gs_flag(args, "no-alloc") and gs_flag(args, "variant") {
+            fail("Arguments  --no-alloc checks ordinary builds. Remove --variant or check the transformed source separately.")
+        }
+        set allowed = append(append(allowed, "out"), "strict")
+        if not model {
+            set allowed = append(append(allowed, "no-alloc"), "no-new-hosts")
+        }
+        if gs_flag(args, "library") {
+            if model {
+                fail("Arguments  Library builds require native functions.")
+            }
+            if gs_flag(args, "no-new-hosts") or gs_flag(args, "strict") or gs_flag(args, "no-alloc") {
+                set allowed = append(allowed, "against")
+            }
+            return standalone_options(args, append(append(allowed, "library"), "max-bytes"))
+        }
+        set allowed = append(allowed, "report-size")
+    }
+    limits = ["max-bytes", "max-code-bytes", "against", "max-growth"]
+    var i = 0
+    while i < len(limits) {
+        set allowed = append(allowed, limits[i])
+        set i = i + 1
+    }
+    return standalone_options(args, allowed)
+}
+
+fn standalone_build(args: GsArgs, source: Text, file: File, parts: AppParts, bundle: Bundle) -> Int {
+    target = standalone_target(gs_option(args, "target", os_target()))
+    var entry = standalone_entry(args)
+    variant = gs_opt(args, "variant")
+    if variant == "chunks64" or variant == "chunks512" {
+        if target != "macos-arm64" or gs_flag(args, "library") or args.action == "emit" {
+            fail("UnsupportedVariant  This layout must be linked into an ARM64 executable.")
+        }
+    } else if variant == "reuse" {
+        if target != "macos-arm64" {
+            fail("UnsupportedVariant  Record reuse requires ARM64.")
+        }
+        if entry == "" and gs_flag(args, "library") {
+            fail("Arguments  Use --variant reuse with a single --library --entry NAME.")
+        }
+        if entry == "" {
+            set entry = "main"
+        }
+    } else if variant == "register" or variant == "inline" {
+        if target != "macos-arm64" or gs_flag(args, "library") {
+            fail("UnsupportedVariant  Register variants require a native ARM64 program.")
+        }
+    }
+    profile = standalone_profile(args)
+    if profile == "bare" {
+        return standalone_bare(args, source, entry, target)
+    }
+    model = gs_opt(args, "profile") == "simulate" or gs_flag(args, "plan") or parts.model and profile == ""
+    valid = standalone_accepts(args, model)
+    if gs_flag(args, "strict") or gs_flag(args, "no-alloc") or gs_flag(args, "no-new-hosts") {
+        check_request = GsArgs("check", args.file, [], args.flags, args.values, args.json, false)
+        checked = gs_source_command(check_request, profile, source)
+        if checked.status != 0 {
+            return gs_deliver(checked, args.json)
+        }
+    }
+    var program = native_unit(file, [], [])
+    if not model {
+        set program = standalone_application(args, file, parts, entry)
+    }
+    if args.action == "emit" {
+        if model {
+            simulated = model_program(bundle_bytes(bundle, "models"), source, args.file, standalone_model_options(args))
+            return standalone_emit(args, simulated, "!gs_tool,gs_error", target)
+        }
+        return standalone_emit(args, program, entry, target)
+    }
+    if gs_flag(args, "library") {
+        if variant == "reuse" {
+            assembly = standalone_arm_assembly(program, entry, variant, true)
+            return standalone_save(args, target, arm_native_object(assembly), false, true)
+        }
+        return standalone_save(args, target, standalone_object(program, entry, target), false, true)
+    }
+    build = standalone_compile(args, source, program, entry, target, bundle, model)
+    if args.action == "run" or args.action == "call" {
+        var forwarded = args.extra
+        if args.action == "call" {
+            set forwarded = []
+            var i = 1
+            while i < len(args.extra) {
+                set forwarded = append(forwarded, args.extra[i])
+                set i = i + 1
+            }
+        }
+        return standalone_run(program, entry, forwarded, build.bytes, args.json)
+    }
+    if args.action == "size" or gs_flag(args, "report-size") or gs_flag(args, "against") or gs_flag(args, "max-bytes") or gs_flag(args, "max-growth") or gs_flag(args, "max-code-bytes") {
+        result = standalone_compare(args, source, build, entry, target, bundle)
+        if result.status != 0 or args.action == "size" {
+            return gs_deliver(result, args.json)
+        }
+        if gs_flag(args, "report-size") {
+            saved = standalone_save(args, target, build.bytes, true, false)
+            return gs_deliver(result, args.json)
+        }
+    }
+    return standalone_save(args, target, build.bytes, true, true)
+}
+
+fn standalone_dispatch(args: GsArgs) -> Int {
+    if args.action == "help" or gs_flag(args, "help") or args.action == "-h" {
+        return standalone_help()
+    }
+    if args.action == "rebuild" {
+        valid = standalone_options(args, ["target", "root", "out"])
+        if args.file != "" {
+            fail("Arguments  Pass the source tree with --root DIR.")
+        }
+        return standalone_rebuild(args)
+    }
+    if args.action == "lsp" {
+        parsed = gs_validate_args(args)
+        return index_server()
+    }
+    if args.action == "replay" {
+        return standalone_replay(args)
+    }
+    if args.action == "shrink" or args.action == "trace" and gs_ends(args.file, ".gtrace") {
+        return gs_deliver(gs_dispatch(gs_validate_args(args), ""), args.json)
+    }
+    if args.action == "docs" {
+        valid = standalone_options(args, ["with", "std", "backend", "profile", "outline"])
+        if args.file == "" and (gs_flag(args, "std") or gs_flag(args, "with")) {
+            fail("Arguments  For docs, supply a primary source file when using --std or --with FILE.")
+        }
+    } else if args.file == "" {
+        fail("Arguments  Expected a source file. Run hellfire --help.")
+    }
+    if gs_flag(args, "std") and args.action == "fmt" {
+        fail("Arguments  Choose a source file to combine with --std.")
+    }
+    if args.action == "compare" and gs_flag(args, "against") {
+        return standalone_dispatch(trial_against(args))
+    }
+    experiment = args.action == "optimize" or args.action == "compare" or args.action == "explain" and (gs_flag(args, "challenge") or gs_flag(args, "inputs") or gs_flag(args, "arg") or gs_flag(args, "workloads"))
+    var bundle = Bundle([], [])
+    if gs_flag(args, "std") or args.action == "docs" and args.file == "" or gs_has(["build", "size", "emit", "run", "call", "implicit"], args.action) {
+        set bundle = bundle_open(os_bundle())
+    }
+    source = standalone_source(args, bundle)
+    if experiment {
+        file = syn_scan(source, true)
+        parts = app_parts(file)
+        if not parts.model {
+            if len(bundle.entries) == 0 {
+                set bundle = bundle_open(os_bundle())
+            }
+            return standalone_experiment(args, source, file, parts, bundle)
+        }
+        if gs_flag(args, "specialize") {
+            if len(bundle.entries) == 0 {
+                set bundle = bundle_open(os_bundle())
+            }
+            return standalone_specialize(args, source, bundle)
+        }
+        if args.action == "compare" {
+            valid = app_model_compare_options(standalone_args(args, args.action, args.file))
+        }
+    }
+    if args.action == "probe" and (standalone_profile(args) == "native" or gs_opt(args, "profile") != "simulate" and gs_native(source)) {
+        valid = gs_validate_args(standalone_args(args, "probe", args.file))
+        if gs_opt(args, "profile") == "bare" {
+            fail("UnsupportedProfile  Native probes require a hosted program.")
+        }
+        return standalone_observe(args, source, args.extra[0], "")
+    }
+    if gs_has(["build", "size", "emit", "run", "call", "implicit"], args.action) {
+        file = syn_scan(source, true)
+        parts = app_parts(file)
+        var parsed = args
+        if args.action == "implicit" {
+            var action = "run"
+            if parts.model {
+                set action = "report"
+            }
+            set parsed = GsArgs(action, args.file, args.extra, args.flags, args.values, args.json, args.bytecode)
+        }
+        if parsed.action == "run" or parsed.action == "call" or parsed.action == "report" {
+            if parts.model or gs_opt(args, "profile") == "simulate" or gs_flag(args, "call") or gs_flag(args, "driver") or gs_flag(args, "scenario") or gs_flag(args, "inputs") or gs_flag(args, "backend") {
+                return standalone_service(parsed, source)
+            }
+        }
+        return standalone_build(parsed, source, file, parts, bundle)
+    }
+    return standalone_service(args, source)
+}
+
+fn gs_tool() -> Int {
+    raw = os_args()
+    if len(raw) == 1 and gs_starts(raw[0], "@") and os_worker_image() != "" {
+        if raw[0] == "@measure" {
+            return tu_receive(false, "")
+        }
+        if raw[0] == "@editor" {
+            return index_receive()
+        }
+        if raw[0] == "@json" {
+            return index_parse(os_read("-"))
+        }
+    }
+    if len(raw) == 0 {
+        return standalone_help()
+    }
+    if len(raw) == 1 and gs_has(["version", "-V", "--version"], raw[0]) {
+        return os_print(1, "hellfire " + gs_version() + "  " + os_target() + "\n")
+    }
+    parsed = gs_parse_arguments(raw)
+    if parsed.action == "report" and gs_source_path(raw[0]) {
+        return standalone_dispatch(GsArgs("implicit", parsed.file, parsed.extra, parsed.flags, parsed.values, parsed.json, parsed.bytecode))
+    }
+    return standalone_dispatch(parsed)
+}

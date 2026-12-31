@@ -179,7 +179,7 @@ fn exp_suite_text(d: Decl, trials: List<Experiment>, results: List<ExpResult>, f
     return out + "\nThe comparison covers only these inputs. Universal equivalence and optimality remain unproven."
 }
 
-fn exp_suite(unit: Unit, args: GsArgs, d: Decl, trials: List<Experiment>, schedule: AppSchedule, workspace: Text) -> GsOutput {
+fn exp_suite(unit: Unit, args: GsArgs, d: Decl, trials: List<Experiment>, schedule: AppSchedule, workspace: List<AppProduct>) -> GsOutput {
     var results: List<ExpResult> = []
     var floors: List<ExpFloor> = []
     var i = 0

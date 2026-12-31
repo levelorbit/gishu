@@ -51,7 +51,9 @@ fn app_prepare_compare(folder: Text, program: Program, entry: Definition, args: 
     var candidate = ""
     var path = args.file
     if args.action == "explain" {
-        set candidate = impact_trial(folder, program, entry, gs_opt(args, "why"))
+        change = impact_change(program, entry, gs_opt(args, "why"))
+        saved_mutation = app_save(folder + "/mutation", change.mutation)
+        set candidate = change.source
     } else if gs_flag(args, "without") {
         helper = app_entry(program, gs_opt(args, "without"))
         forwarded = app_forwarded(helper)
@@ -68,15 +70,15 @@ fn app_prepare_compare(folder: Text, program: Program, entry: Definition, args: 
     return 0
 }
 
-fn app_compare_traces(work: Text, folder: Text, entry: Definition, difference: AppDifference) -> Text {
+fn app_compare_traces(work: AppWorkspace, folder: Text, entry: Definition, difference: AppDifference) -> Text {
     if folder == "" or difference.inputs == "" {
         return "null"
     }
     if not os_mkdir(folder) {
         fail("FileError  Choose a new directory for the comparison. " + folder)
     }
-    original = app_call_record(os_read(work + "/original.hellfire"), entry.name, entry.result, difference.inputs, difference.expected)
-    candidate = app_call_record(os_read(work + "/1.hellfire"), os_read(work + "/1.entry"), entry.result, difference.inputs, difference.actual)
+    original = app_call_record(work.products[0].source, entry.name, entry.result, difference.inputs, difference.expected)
+    candidate = app_call_record(work.products[1].source, work.products[1].entry, entry.result, difference.inputs, difference.actual)
     a = gs_save(cp_filename(folder, "original.gtrace"), original)
     b = gs_save(cp_filename(folder, "candidate.gtrace"), candidate)
     return "{\"original\":" + a + ",\"candidate\":" + b + "}"
@@ -86,12 +88,12 @@ fn app_cost_delta(name: Text, original: Int, candidate: Int) -> Text {
     return j_quote(name) + ":{\"original\":" + text(original) + ",\"candidate\":" + text(candidate) + ",\"delta\":" + text(candidate - original) + "}"
 }
 
-fn app_compare_cost(folder: Text, domain: AppInputs, sample: AppInvocation, limits: Limits) -> Text {
+fn app_compare_cost(work: AppWorkspace, domain: AppInputs, sample: AppInvocation, limits: Limits) -> Text {
     if sample.expected.status != 0 {
         return "null"
     }
-    left = app_execute(folder, 0, "counted", sample.values, limits)
-    right = app_execute(folder, 1, "counted", sample.values, limits)
+    left = app_execute(work, 0, "counted", sample.values, limits)
+    right = app_execute(work, 1, "counted", sample.values, limits)
     a = app_counts(left, sample.expected)
     b = app_counts(right, sample.expected)
     if len(a) != 4 or len(b) != 4 {
@@ -107,14 +109,14 @@ fn app_compare_cost(folder: Text, domain: AppInputs, sample: AppInvocation, limi
     return raw + "}"
 }
 
-fn app_compare(folder: Text, entry: Definition, args: GsArgs, schedule: AppSchedule) -> GsOutput {
+fn app_compare(work: AppWorkspace, entry: Definition, args: GsArgs, schedule: AppSchedule) -> GsOutput {
     generated = gs_flag(args, "challenge")
     var limits = gs_limits(args)
     if (generated or args.action == "explain") and limits.timeout < 0 {
         set limits = Limits(-1, -1, -1, 5000000000, limits.memory_bytes, limits.started)
     }
     timed = app_timing_count(args, schedule)
-    checks = app_check_cases(folder, schedule, limits, ["", ""], true, timed)
+    checks = app_check_cases(work, schedule, limits, ["", ""], true, timed)
     difference = checks.differences[1]
     changed = difference.inputs != ""
     expected = gs_flag(args, "expect-difference")
@@ -155,8 +157,8 @@ fn app_compare(folder: Text, entry: Definition, args: GsArgs, schedule: AppSched
     }
     var timing = AppTiming("", 0, "null", "")
     if timed > 0 {
-        tolerance = j_num(os_read(folder + "/compare-clock"))
-        set timing = app_compare_timing(folder, schedule.domain, checks.workloads, timed, tolerance, limits, skip)
+        tolerance = gs_number(args, "max-slowdown-percent", 0)
+        set timing = app_compare_timing(work, schedule.domain, checks.workloads, timed, tolerance, limits, skip)
         if not changed and timing.stopped != "" {
             set status = "INCOMPLETE"
             set complete = false
@@ -167,24 +169,24 @@ fn app_compare(folder: Text, entry: Definition, args: GsArgs, schedule: AppSched
             set code = 1
         }
     }
-    size_a = j_num(gs_trim(os_read(folder + "/0.size")))
-    size_b = j_num(gs_trim(os_read(folder + "/1.size")))
+    size_a = work.products[0].size
+    size_b = work.products[1].size
     var costs = "null"
     if not changed and checks.success.expected.status == 0 and checks.stopped == "" and timing.stopped == "" {
-        set costs = app_compare_cost(folder, schedule.domain, checks.success, limits)
+        set costs = app_compare_cost(work, schedule.domain, checks.success, limits)
     }
     destination = gs_opt(args, "save-witnesses")
-    traces = app_compare_traces(folder, destination, entry, difference)
+    traces = app_compare_traces(work, destination, entry, difference)
     helper = gs_opt(args, "without")
     var forwarded = ""
     if helper != "" {
-        set forwarded = os_read(folder + "/forwarded")
+        set forwarded = work.forwarded
     }
     var data = "{\"status\":" + j_quote(status) + ",\"mode\":\"native_compare\",\"function\":" + j_quote(entry.name) + ",\"identity_bypass\":" + gs_optional(helper)
     set data = data + ",\"forwarded_parameter\":" + gs_optional(forwarded)
     other = gs_option(args, "candidate-entry", entry.name)
     set data = data + ",\"candidate_function\":" + j_quote(other)
-    set data = data + ",\"original_id\":" + j_quote(os_read(folder + "/0.identity")) + ",\"candidate_id\":" + j_quote(os_read(folder + "/1.identity"))
+    set data = data + ",\"original_id\":" + j_quote(work.products[0].id) + ",\"candidate_id\":" + j_quote(work.products[1].id)
     var total = vr_count(schedule.total)
     var sampling = "declared"
     if generated {
@@ -204,7 +206,7 @@ fn app_compare(folder: Text, entry: Definition, args: GsArgs, schedule: AppSched
     set data = data + ",\"traces\":" + traces + "," + app_cost_delta("executable_bytes", size_a, size_b) + ",\"allocation_sample\":" + costs + "}"
     if traces != "null" {
         if args.action == "explain" {
-            set data = "{\"mutation\":" + os_read(folder + "/mutation") + "," + slice(data, 1, byte_count(data))
+            set data = "{\"mutation\":" + work.mutation + "," + slice(data, 1, byte_count(data))
         }
         manifest = gs_save(cp_filename(destination, "report.json"), data)
     }

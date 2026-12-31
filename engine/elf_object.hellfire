@@ -1,0 +1,261 @@
+record ElfSection {
+    name: Text,
+    kind: Int,
+    flags: Int,
+    alignment: Int,
+    stride: Int,
+    link: Int,
+    info: Int,
+    bias: Int,
+    size: Int,
+    bytes: List<Int>
+}
+
+fn elf_part(name: Text, kind: Int, flags: Int, alignment: Int, stride: Int, link: Int, info: Int, bias: Int, bytes: List<Int>) -> ElfSection {
+    return ElfSection(name, kind, flags, alignment, stride, link, info, bias, len(bytes), bytes)
+}
+
+fn elf_bss(size: Int, bias: Int) -> ElfSection {
+    return ElfSection(".bss", 8, 3, 16, 0, 0, 0, bias, size, [])
+}
+
+fn elf_words(values: List<Int>) -> List<Int> {
+    var bytes: List<Int> = []
+    var i = 0
+    while i < len(values) {
+        set bytes = link_u64(bytes, values[i])
+        set i = i + 1
+    }
+    return bytes
+}
+
+fn elf_offsets(sections: List<ElfSection>, segment_count: Int) -> List<Int> {
+    var offsets = [0]
+    var cursor = 64 + 56 * segment_count
+    var i = 0
+    while i < len(sections) {
+        part = sections[i]
+        set cursor = link_align(cursor, part.alignment)
+        set offsets = append(offsets, cursor)
+        if part.kind != 8 {
+            set cursor = cursor + part.size
+        }
+        set i = i + 1
+    }
+    return append(offsets, cursor)
+}
+
+fn elf_header(entry: Int, segment_count: Int, table: Int, names: Int) -> List<Int> {
+    var kind = 1
+    var first = 0
+    var width = 0
+    if segment_count > 0 {
+        set kind = 3
+        set first = 64
+        set width = 56
+    }
+    var out = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set out = link_u16(out, kind)
+    set out = link_u16(out, 62)
+    set out = link_u32(out, 1)
+    set out = link_u64(out, entry)
+    set out = link_u64(out, first)
+    set out = link_u64(out, table)
+    set out = link_u32(out, 0)
+    set out = link_u16(out, 64)
+    set out = link_u16(out, width)
+    set out = link_u16(out, segment_count)
+    set out = link_u16(out, 64)
+    set out = link_u16(out, names + 1)
+    return link_u16(out, names)
+}
+
+fn elf_file(parts: List<ElfSection>, offsets: List<Int>, entry: Int, segments: List<Int>) -> List<Int> {
+    var names = [0]
+    var positions: List<Int> = []
+    var i = 0
+    while i < len(parts) {
+        set positions = append(positions, len(names))
+        set names = append(link_text(names, parts[i].name), 0)
+        set i = i + 1
+    }
+    set positions = append(positions, len(names))
+    set names = append(link_text(names, ".shstrtab"), 0)
+    sections = append(parts, elf_part(".shstrtab", 3, 0, 1, 0, 0, 0, 0, names))
+    table = link_align(offsets[len(sections)] + len(names), 8)
+    head = elf_header(entry, len(segments) / 56, table, len(sections))
+    var bytes = reserve(link_append(head, segments), table + 64 * (len(sections) + 1))
+    var entries = check_fill(64, 0)
+    set i = 0
+    while i < len(sections) {
+        part = sections[i]
+        offset = offsets[i + 1]
+        var address = 0
+        if len(segments) > 0 and part.flags / 2 % 2 == 1 {
+            set address = offset + part.bias
+        }
+        row = [positions[i] + part.kind * 4294967296, part.flags, address, offset, part.size, part.link + part.info * 4294967296, part.alignment, part.stride]
+        set entries = link_append(entries, elf_words(row))
+        if offset < len(bytes) or part.kind != 8 and part.size != len(part.bytes) {
+            fail("InvalidObject  Inconsistent ELF layout for " + part.name)
+        }
+        while len(bytes) < offset {
+            set bytes = append(bytes, 0)
+        }
+        var k = 0
+        while k < len(part.bytes) {
+            set bytes = append(bytes, part.bytes[k])
+            set k = k + 1
+        }
+        set i = i + 1
+    }
+    while len(bytes) < table {
+        set bytes = append(bytes, 0)
+    }
+    set i = 0
+    while i < len(entries) {
+        set bytes = append(bytes, entries[i])
+        set i = i + 1
+    }
+    return bytes
+}
+
+record ElfSymbols {
+    names: List<Int>,
+    table: List<Int>,
+    first_global: Int,
+    slots: List<Int>
+}
+
+fn elf_symbol(name: Int, info: Int, section: Int, value: Int) -> List<Int> {
+    var out = link_u32([], name)
+    set out = link_u16(out, info)
+    set out = link_u16(out, section)
+    set out = link_u64(out, value)
+    return link_u64(out, 0)
+}
+
+fn elf_object_symbols(symbols: List<LinkSymbol>) -> ElfSymbols {
+    var names = [0]
+    var table = check_fill(24, 0)
+    var slots = check_fill(len(symbols), 0)
+    var first_global = 1
+    var pass = 0
+    while pass < 2 {
+        var i = 0
+        while i < len(symbols) {
+            sym = symbols[i]
+            if (sym.public or sym.section == 0) == (pass == 1) {
+                var info = pass * 16
+                if sym.section == 1 {
+                    set info = info + 2
+                } else if sym.section > 1 {
+                    set info = info + 1
+                }
+                set slots = put(slots, i, len(table) / 24)
+                data = elf_symbol(len(names), info, sym.section, sym.offset)
+                var j = 0
+                while j < len(data) {
+                    set table = append(table, data[j])
+                    set j = j + 1
+                }
+                set j = 0
+                while j < byte_count(sym.name) {
+                    set names = append(names, byte_at(sym.name, j))
+                    set j = j + 1
+                }
+                set names = append(names, 0)
+            }
+            set i = i + 1
+        }
+        if pass == 0 {
+            set first_global = len(table) / 24
+        }
+        set pass = pass + 1
+    }
+    return ElfSymbols(names, table, first_global, slots)
+}
+
+fn elf_fixes(unit: LinkUnit, index: LinkIndex) -> List<Int> {
+    if unit.bss < 0 or unit.bss > 2147483647 {
+        fail("InvalidObject  Invalid ELF zero-fill size")
+    }
+    sizes = [0, len(unit.code), len(unit.rodata), len(unit.data), unit.bss]
+    var i = 0
+    while i < len(unit.symbols) {
+        sym = unit.symbols[i]
+        if sym.name == "" or sym.section < 0 or sym.section > 4 or sym.offset < 0 or sym.offset > sizes[sym.section] {
+            fail("InvalidObject  Invalid ELF symbol " + sym.name)
+        }
+        set i = i + 1
+    }
+    var targets: List<Int> = []
+    set i = 0
+    while i < len(unit.fixups) {
+        fix = unit.fixups[i]
+        if fix.kind != "abs64" and fix.kind != "rel32" and fix.kind != "got32" {
+            fail("UnsupportedRelocation  ELF cannot encode " + fix.kind + " for " + fix.name)
+        }
+        if fix.section < 1 or fix.section > 3 or fix.offset < 0 or fix.offset > sizes[fix.section] - link_width(fix.kind) {
+            fail("InvalidRelocation  ELF relocation outside its section for " + fix.name)
+        }
+        target = link_lookup(index, fix.name)
+        if target < 0 {
+            fail("UndefinedSymbol  Missing ELF symbol " + fix.name)
+        }
+        set targets = append(targets, target)
+        set i = i + 1
+    }
+    return targets
+}
+
+fn elf_object_rela(unit: LinkUnit, targets: List<Int>, slots: List<Int>, section: Int) -> List<Int> {
+    var records: List<Int> = []
+    var i = 0
+    while i < len(unit.fixups) {
+        fix = unit.fixups[i]
+        if fix.section == section {
+            slot = targets[i]
+            sym = unit.symbols[slot]
+            var kind = 2
+            if fix.kind == "abs64" {
+                set kind = 1
+            } else if fix.kind == "got32" {
+                set kind = 9
+            } else if section == 1 and sym.public and sym.section <= 1 {
+                set kind = 4
+            }
+            row = elf_words([fix.offset, slots[slot] * 4294967296 + kind, fix.addend])
+            var j = 0
+            while j < len(row) {
+                set records = append(records, row[j])
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    return records
+}
+
+fn elf_object(unit: LinkUnit) -> List<Int> {
+    targets = elf_fixes(unit, link_index(unit.symbols))
+    symbols = elf_object_symbols(unit.symbols)
+    var sections = [
+        elf_part(".text", 1, 6, 16, 0, 0, 0, 0, unit.code),
+        elf_part(".rodata", 1, 2, 16, 0, 0, 0, 0, unit.rodata),
+        elf_part(".data", 1, 3, 16, 0, 0, 0, 0, unit.data),
+        elf_bss(unit.bss, 0),
+        elf_part(".symtab", 2, 0, 8, 24, 6, symbols.first_global, 0, symbols.table),
+        elf_part(".strtab", 3, 0, 1, 0, 0, 0, 0, symbols.names)
+    ]
+    var i = 1
+    while i <= 3 {
+        bytes = elf_object_rela(unit, targets, symbols.slots, i)
+        if len(bytes) > 0 {
+            set sections = append(sections, elf_part(".rela" + sections[i - 1].name, 4, 64, 8, 24, 5, i, 0, bytes))
+        }
+        set i = i + 1
+    }
+    set sections = append(sections, elf_part(".note.GNU-stack", 1, 0, 1, 0, 0, 0, 0, []))
+    return elf_file(sections, elf_offsets(sections, 0), 0, [])
+}

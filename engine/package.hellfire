@@ -39,23 +39,31 @@ fn gs_pack(raw: List<Text>) -> Int {
     if len(raw) < 3 {
         fail("Arguments  Expected the model and its name.")
     }
-    source = os_read(raw[1])
-    ctx = gs_filename(raw[2], source)
+    var defaults: List<Text> = []
+    var i = 3
+    while i < len(raw) {
+        set defaults = append(defaults, raw[i])
+        set i = i + 1
+    }
+    return os_print(1, gs_model_driver(os_read(raw[1]), raw[2], defaults, "gs_embedded"))
+}
+
+fn gs_model_driver(source: Text, file: Text, defaults: List<Text>, entry: Text) -> Text {
+    ctx = gs_filename(file, source)
     unit = syn_compile(source)
     var command = "report"
     if gs_has(gs_names(unit, "fn"), "main") {
         set command = "run"
     }
-    var defaults: List<Text> = []
-    var i = 3
-    while i < len(raw) {
-        if raw[i] == "--plan" {
-            if i + 1 >= len(raw) {
+    var i = 0
+    while i < len(defaults) {
+        if defaults[i] == "--plan" {
+            if i + 1 >= len(defaults) {
                 fail("Arguments  Expected a plan name.")
             }
-            plan = gs_plan_slot(unit, raw[i + 1])
+            plan = gs_plan_slot(unit, defaults[i + 1])
             if plan < 0 or unit.decls[plan].tag != "plan" {
-                fail("UnknownPlan  No simulation plan named '" + raw[i + 1] + "'.")
+                fail("UnknownPlan  No simulation plan named '" + defaults[i + 1] + "'.")
             }
             if unit.decls[plan].plan.mode == "measure" {
                 set command = "optimize"
@@ -65,10 +73,9 @@ fn gs_pack(raw: List<Text>) -> Int {
                 set command = "explore"
             }
         }
-        set defaults = append(defaults, raw[i])
         set i = i + 1
     }
-    var configuration = [command, raw[2]]
+    var configuration = [command, file]
     var names: List<Text> = []
     set i = 0
     while i < len(defaults) {
@@ -85,9 +92,9 @@ fn gs_pack(raw: List<Text>) -> Int {
     } else if command == "optimize" and len(defaults) > 2 {
         fail("Arguments  Search limits and proof options do not apply to a measurement plan.")
     }
-    var code = "\nfn gs_embedded() -> Int {\n    source = " + gs_quoted_source(source)
-    set code = code + "\n    return gs_launch(source, " + gs_quoted_source(raw[2]) + ", " + j_quote(command) + ", [" + text_join(names, ", ") + "])\n}\n"
-    return os_print(1, code)
+    var code = "\nfn " + entry + "() -> Int {\n    source = " + gs_quoted_source(source)
+    set code = code + "\n    return gs_launch(source, " + gs_quoted_source(file) + ", " + j_quote(command) + ", [" + text_join(names, ", ") + "])\n}\n"
+    return code
 }
 
 fn gs_embedded_trace(source: Text, file: Text, raw: List<Text>) -> Int {
@@ -118,6 +125,9 @@ fn gs_embedded_overridden(raw: List<Text>, flag: Text) -> Bool {
 
 fn gs_launch(source: Text, file: Text, command: Text, defaults: List<Text>) -> Int {
     raw = os_args()
+    if len(raw) == 1 and raw[0] == "@measure" and os_worker_image() != "" {
+        return tu_receive(true, source)
+    }
     if len(raw) > 0 and (raw[0] == "replay" or raw[0] == "shrink" or raw[0] == "trace" and len(raw) > 1 and gs_ends(raw[1], ".gtrace")) {
         return gs_embedded_trace(source, file, raw)
     }

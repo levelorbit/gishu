@@ -75,6 +75,12 @@ fn index_styles(unit: Unit, symbols: SynIndex, native: Bool) -> List<IndexStyle>
     var i = 0
     while i + 1 < len(file.tokens) {
         set styles = append(styles, index_lexical(word(file, i), native))
+        if native and word(file, i) == "host" and word(file, i + 1) == "fn" {
+            set styles = put(styles, i, IndexStyle(8, 0))
+        }
+        if native and i >= 2 and word(file, i - 2) == "fail" and word(file, i - 1) == "(" and word(file, i + 1) == "," {
+            set styles = put(styles, i, IndexStyle(1, 0))
+        }
         set i = i + 1
     }
     set i = 0
@@ -82,6 +88,37 @@ fn index_styles(unit: Unit, symbols: SynIndex, native: Bool) -> List<IndexStyle>
         d = unit.decls[i]
         if d.tag == "type" {
             set styles = put(styles, d.start, IndexStyle(8, 0))
+        }
+        if d.tag == "fn" {
+            var arrow = d.position + 1
+            while arrow < d.after and word(file, arrow) != "->" {
+                set arrow = arrow + 1
+            }
+            if arrow < d.after {
+                var start = arrow + 1
+                if native {
+                    set start = type_at(file, start).after
+                } else {
+                    set start = syn_type(file, start).after
+                }
+                contract = effect_contract(file, start)
+                while start < contract.after {
+                    if start == contract.start or word(file, start - 1) == ")" {
+                        set styles = put(styles, start, IndexStyle(8, 0))
+                    }
+                    set start = start + 1
+                }
+                var slot = 0
+                while slot < len(contract.allows) {
+                    permission = contract.allows[slot]
+                    var kind = 1
+                    if permission.tag == "service" {
+                        set kind = 0
+                    }
+                    set styles = put(styles, permission.site, IndexStyle(kind, 0))
+                    set slot = slot + 1
+                }
+            }
         }
         if d.tag == "plan" {
             set styles = put(styles, d.start, IndexStyle(8, 0))

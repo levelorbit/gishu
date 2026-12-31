@@ -1,0 +1,35 @@
+fn qa_arm_runtime(input: Text, output: Text, generated: Bool) -> Text {
+    source = os_read(input)
+    var unit = LinkUnit([], [], [], 0, [], [])
+    if generated {
+        set unit = arm_unit(source)
+        if not os_save_bytes(output + ".native.o", arm_native_object(source)) {
+            fail("FileError  Cannot save ARM64 object")
+        }
+    } else {
+        set unit = arm_runtime(source, input)
+    }
+    if len(unit.data) != 0 {
+        fail("InvalidObject  Unexpected writable ARM64 section")
+    }
+    if not os_save_bytes(output + ".code", unit.code) or not os_save_bytes(output + ".data", unit.rodata) {
+        fail("FileError  Cannot save ARM64 sections")
+    }
+    var lines = ["bss " + text(unit.bss)]
+    var i = 0
+    while i < len(unit.symbols) {
+        sym = unit.symbols[i]
+        set lines = append(lines, "symbol " + sym.name + " " + text(sym.section) + " " + text(sym.offset) + " " + text(sym.public))
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(unit.fixups) {
+        fix = unit.fixups[i]
+        if fix.section != 1 {
+            fail("InvalidRelocation  Expected a code relocation")
+        }
+        set lines = append(lines, "fix " + text(fix.offset) + " " + fix.kind + " " + fix.name + " " + text(fix.addend))
+        set i = i + 1
+    }
+    return text_join(lines, "\n")
+}

@@ -123,7 +123,11 @@ fn syn_callable(file: File, start: Int, tag: Text, name: Text) -> Decl {
         return Decl(tag, name, start + 1, "", signature.params, actions.lines, gs_none(), [], gs_empty_plan(), start, actions.after)
     }
     result = syn_type(file, syn_need(file, signature.after, "->"))
-    var i = syn_need(file, result.after, "{")
+    var open = result.after
+    if word(file, open) == "pure" {
+        set open = open + 1
+    }
+    var i = syn_need(file, open, "{")
     var lines: List<Statement> = []
     while word(file, i) != "return" {
         if word(file, i) == "}" or word(file, i) == "" {

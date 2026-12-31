@@ -1,8 +1,7 @@
 record AppInterval {
     low: Int,
     high: Int,
-    code: Text,
-    message: Text
+    diagnostic_text: Text
 }
 
 fn app_status(message: Text) -> Text {
@@ -30,9 +29,9 @@ fn app_trace_tuple(entry: Definition, trace: Text) -> List<Text> {
     return app_json_tuple(entry, j_get(trace, "arguments"), "InvalidTrace")
 }
 
-fn app_replay(folder: Text, entry: Definition, trace: Text, args: GsArgs) -> GsOutput {
+fn app_replay(files: AppTrial, program: Program, entry: Definition, trace: Text, args: GsArgs) -> GsOutput {
     values = app_trace_tuple(entry, trace)
-    observed = app_execute(folder, 0, "application", values, gs_unlimited())
+    observed = app_observe(files, values, gs_unlimited())
     if observed.status < 0 {
         fail("Interrupted  Could not complete the native replay.")
     }
@@ -40,11 +39,18 @@ fn app_replay(folder: Text, entry: Definition, trace: Text, args: GsArgs) -> GsO
     if not j_equal(actual, j_get(trace, "observed")) {
         fail("ReplayMismatch  The result or failure from " + entry.name + " differs from the saved call.")
     }
+    var path: List<Text> = []
+    if observed.status != 0 {
+        summaries = effects_infer(program)
+        id = native_lookup(program, entry.name)
+        set path = effect_runtime_path(program, summaries, id, observed.diagnostic_text)
+    }
     if args.json {
         data = "{\"match\":true,\"kind\":\"native_call\",\"program_id\":" + j_get(trace, "program_id") + ",\"function\":" + j_quote(entry.name)
-        return GsOutput(0, data + ",\"arguments\":" + j_get(trace, "arguments") + ",\"observed\":" + actual + "}")
+        result = data + ",\"arguments\":" + j_get(trace, "arguments") + ",\"observed\":" + actual + "}"
+        return GsOutput(0, gs_extend(result, effect_runtime_fields(path)))
     }
-    return GsOutput(0, "MATCH   " + entry.name + " " + j_get(trace, "arguments") + "\nReproduced " + app_display(observed, entry.result))
+    return GsOutput(0, "MATCH   " + entry.name + " " + j_get(trace, "arguments") + "\nReproduced " + app_display(observed, entry.result) + effect_runtime_note(path))
 }
 
 fn app_evidence(raw: List<Text>, execute: Bool) -> Int {
@@ -117,9 +123,9 @@ fn app_evidence(raw: List<Text>, execute: Bool) -> Int {
         return 0
     }
     if replay {
-        return gs_deliver(app_replay(folder, entry, saved, args), args.json)
+        return gs_deliver(app_replay(app_trial_files(folder, 0, "application"), program, entry, saved, args), args.json)
     }
-    return gs_deliver(app_probe(folder, source, entry, args), args.json)
+    return gs_deliver(app_probe(app_trial_files(folder, 0, "application"), source, program, entry, args), args.json)
 }
 
 fn app_range_slot(domain: AppInputs) -> Int {
@@ -138,7 +144,11 @@ fn app_range_slot(domain: AppInputs) -> Int {
     return slot
 }
 
-fn app_probe(folder: Text, source: Text, entry: Definition, args: GsArgs) -> GsOutput {
+fn app_probe(files: AppTrial, source: Text, program: Program, entry: Definition, args: GsArgs) -> GsOutput {
+    summaries = effects_infer(program)
+    id = native_lookup(program, entry.name)
+    codes = effect_runtime_codes(summaries[id])
+    var first_path: List<Text> = []
     domain = app_inputs(entry, args)
     limits = gs_limits(args)
     var maximum = vr_min(domain.total, "9223372036854775807")
@@ -161,23 +171,24 @@ fn app_probe(folder: Text, source: Text, entry: Definition, args: GsArgs) -> GsO
                 set tuple = vr_pick(domain.ranges, domain.total, visited, count)
             }
             values = app_values(domain, tuple)
-            observed = app_execute(folder, 0, "application", values, limits)
+            observed = app_observe(files, values, limits)
             if observed.status < 0 {
                 set stopped = observed.diagnostic_text
             } else {
                 if observed.status != 0 {
                     set failures = failures + 1
                     if failures == 1 {
+                        set first_path = effect_runtime_path(program, summaries, id, observed.diagnostic_text)
                         set record_call = app_call_record(source, entry.name, entry.result, app_input_json(domain, values), observed)
                     }
                     if slot >= 0 {
                         n = tuple[slot]
-                        message = gs_trim(observed.diagnostic_text)
+                        raw = observed.diagnostic_text
                         last = len(ranges) - 1
-                        if last >= 0 and ranges[last].high < n and ranges[last].high + 1 == n and ranges[last].message == message {
-                            set ranges = put(ranges, last, AppInterval(ranges[last].low, n, ranges[last].code, message))
+                        if last >= 0 and ranges[last].high < n and ranges[last].high + 1 == n and ranges[last].diagnostic_text == raw {
+                            set ranges = put(ranges, last, AppInterval(ranges[last].low, n, raw))
                         } else if len(ranges) < 128 {
-                            set ranges = append(ranges, AppInterval(n, n, app_status(message), message))
+                            set ranges = append(ranges, AppInterval(n, n, raw))
                         } else {
                             set truncated = true
                         }
@@ -213,18 +224,23 @@ fn app_probe(folder: Text, source: Text, entry: Definition, args: GsArgs) -> GsO
         group = ranges[i]
         parameter = entry.fields[slot].name
         item = "{\"parameter\":" + j_quote(parameter) + ",\"low\":" + text(group.low) + ",\"high\":" + text(group.high)
-        set intervals = append(intervals, item + ",\"code\":" + j_quote(group.code) + ",\"message\":" + j_quote(group.message) + ",\"site\":null}")
+        code = effect_status(codes, group.diagnostic_text)
+        message = gs_trim(group.diagnostic_text)
+        range = item + ",\"code\":" + j_quote(code) + ",\"message\":" + j_quote(message) + ",\"site\":null}"
+        path = effect_runtime_path(program, summaries, id, group.diagnostic_text)
+        set intervals = append(intervals, gs_extend(range, effect_runtime_fields(path)))
         set explanation = explanation + "\n  " + parameter + "=" + text(group.low)
         if group.high != group.low {
             set explanation = explanation + ".." + text(group.high)
         }
-        set explanation = explanation + "   " + group.message
+        set explanation = explanation + "   " + message + effect_runtime_note(path)
         set i = i + 1
     }
     if args.json {
         var witness = "null"
         if record_call != "" {
             set witness = "{\"inputs\":" + j_get(record_call, "arguments") + ",\"observed\":" + j_get(record_call, "observed") + "}"
+            set witness = gs_extend(witness, effect_runtime_fields(first_path))
         }
         var data = "{\"status\":" + j_quote(status) + ",\"function\":" + j_quote(entry.name) + ",\"arguments\":" + gs_strings(gs_many(args, "arg"))
         set data = data + ",\"source_id\":" + j_quote(gs_id(source)) + ",\"failures_by_range\":" + j_join(intervals) + ",\"ranges_truncated\":" + text(truncated)
@@ -238,7 +254,7 @@ fn app_probe(folder: Text, source: Text, entry: Definition, args: GsArgs) -> GsO
         set out = out + "\nShowing the first 128 failure intervals."
     }
     if record_call != "" {
-        set out = out + "\nFirst failure   " + entry.name + " " + j_get(record_call, "arguments") + "   " + gs_trim(j_str(j_get(j_get(record_call, "observed"), "diagnostic")))
+        set out = out + "\nFirst failure   " + entry.name + " " + j_get(record_call, "arguments") + "   " + gs_trim(j_str(j_get(j_get(record_call, "observed"), "diagnostic"))) + effect_runtime_note(first_path)
     }
     if stopped != "" {
         set out = out + "\nStopped by " + stopped + "."

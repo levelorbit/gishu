@@ -1,7 +1,8 @@
 record InfLint {
     issue: Issue,
     symbol: Text,
-    proven: Bool
+    proven: Bool,
+    path: List<Text>
 }
 
 record InfSummary {
@@ -49,11 +50,13 @@ record InfScope {
 record InfAudit {
     program: Program,
     entry: Text,
+    platform: Text,
     cutoff: Int,
     roots: List<Int>,
     parents: List<Int>,
     effective: List<Int>,
     summaries: List<InfSummary>,
+    effects: List<EffectSummary>,
     observed: List<Int>,
     allocation: List<InfAllocation>,
     footprint: InfFootprint,
@@ -65,7 +68,7 @@ fn inf_is_native(source: Text) -> Bool {
 }
 
 fn inf_issue(code: Text, message: Text, symbol: Text, site: Int, proven: Bool) -> InfLint {
-    return InfLint(Issue("Static", code, message, site, site + 1, []), symbol, proven)
+    return InfLint(Issue("Static", code, message, site, site + 1, []), symbol, proven, [])
 }
 
 fn inf_concat(first: List<InfLint>, second: List<InfLint>) -> List<InfLint> {
@@ -132,14 +135,17 @@ fn inf_edges(program: Program, d: Definition) -> List<Int> {
     var edges: List<Int> = []
     var i = d.start + 2
     while i < d.end {
-        token = word(program.file, i)
-        if word(program.file, i + 1) == "(" or word(program.file, i - 1) == ":" or word(program.file, i - 1) == "->" or word(program.file, i - 1) == "<" {
-            id = native_lookup(program, token)
-            if id >= 0 and (program.definitions[id].shape or word(program.file, i + 1) == "(") {
-                set edges = inf_add(edges, id)
+        if i == d.contract.start {
+            set i = d.contract.after
+        } else {
+            if word(program.file, i + 1) == "(" or word(program.file, i - 1) == ":" or word(program.file, i - 1) == "->" or word(program.file, i - 1) == "<" {
+                id = native_lookup(program, word(program.file, i))
+                if id >= 0 and (program.definitions[id].shape or word(program.file, i + 1) == "(") {
+                    set edges = inf_add(edges, id)
+                }
             }
+            set i = i + 1
         }
-        set i = i + 1
     }
     return edges
 }

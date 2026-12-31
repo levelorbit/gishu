@@ -1,0 +1,94 @@
+fn provider_error(program: Program, id: Int, code: Text, message: Text, path: List<Text>) -> Text {
+    site = program.definitions[id].start + 1
+    issue = Issue("Static", code, message + "  " + text_join(path, " -> "), site, site + 1, [])
+    details = inf_lint_json(program.file, InfLint(issue, program.definitions[id].name, code != "UnknownEffect", path))
+    return gs_message(program.file, issue) + "\n@hellfire " + details
+}
+
+fn provider_target(program: Program, summaries: List<EffectSummary>, service: Int, name: Text) -> Int {
+    replacement = native_lookup(program, name)
+    if replacement < 0 {
+        fail("InvalidProvider  No function named '" + name + "'.")
+    }
+    target = program.definitions[service]
+    d = program.definitions[replacement]
+    if d.shape or d.body == d.end or not app_compatible(target, d) {
+        fail(syn_error(program.file, d.start + 1, d.start + 2, "ProviderSignature", "Provide a Hellfire function matching '" + target.name + "' in argument types, order and result."))
+    }
+    effects = summaries[replacement].inferred
+    var i = 0
+    while i < len(effects) {
+        item = effects[i]
+        if item.tag != "failure" or effect_index(summaries[service].inferred, item.tag, item.name) < 0 {
+            path = effect_path(program, summaries, replacement, item)
+            if item.tag == "unknown" {
+                fail(provider_error(program, replacement, "UnknownEffect", "Cannot verify '" + item.name + "' in a test provider for '" + target.name + "'.", path))
+            }
+            fail(provider_error(program, replacement, "ProviderEffect", "A test provider for '" + target.name + "' cannot introduce " + item.tag + " '" + item.name + "'.", path))
+        }
+        set i = i + 1
+    }
+    return replacement
+}
+
+fn providers_bind(program: Program, entry: Text, bindings: List<Text>) -> Program {
+    if len(bindings) == 0 {
+        return program
+    }
+    summaries = effects_checked(program)
+    root = inf_function(program, entry)
+    if program.definitions[root].body == program.definitions[root].end {
+        fail("MissingEntry  Choose a Hellfire function to test.")
+    }
+    var replacements = check_fill(len(program.definitions), -1)
+    var i = 0
+    while i < len(bindings) {
+        pair = gs_split(bindings[i], 61)
+        if len(pair) != 2 or pair[0] == "" or pair[1] == "" {
+            fail("InvalidProvider  Use --provide HOST=FUNCTION, e.g. --provide os_now=fixed_clock.")
+        }
+        service = native_lookup(program, pair[0])
+        if service < 0 or program.definitions[service].shape or program.definitions[service].body != program.definitions[service].end {
+            fail("InvalidProvider  Expected a host declaration named '" + pair[0] + "'.")
+        }
+        if replacements[service] >= 0 {
+            fail("DuplicateProvider  Multiple providers for '" + pair[0] + "'.")
+        }
+        replacement = provider_target(program, summaries, service, pair[1])
+        set replacements = put(replacements, service, replacement)
+        set i = i + 1
+    }
+    file = program.file
+    var tokens = file.tokens
+    var graph: List<List<Int>> = []
+    set i = 0
+    while i < len(program.definitions) {
+        d = program.definitions[i]
+        var edges: List<Int> = []
+        var k = d.body + 1
+        while k < d.end - 1 {
+            var id = native_call_id(program, k)
+            if id >= 0 {
+                if replacements[id] >= 0 {
+                    set id = replacements[id]
+                    set tokens = put(tokens, k, program.definitions[id].name)
+                }
+                set edges = inf_add(edges, id)
+            }
+            set k = k + 1
+        }
+        set graph = append(graph, edges)
+        set i = i + 1
+    }
+    bound = native_unit(File(file.source, tokens, file.offsets), program.definitions, program.slots)
+    parents = inf_reach(bound, [root], graph, [])
+    set i = 0
+    while i < len(bound.definitions) {
+        d = bound.definitions[i]
+        if parents[i] >= 0 and not d.shape and d.body == d.end {
+            fail(provider_error(bound, i, "MissingProvider", "Test runs require --provide for every reachable host.", inf_path(bound, parents, i)))
+        }
+        set i = i + 1
+    }
+    return bound
+}

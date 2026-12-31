@@ -205,29 +205,31 @@ fn arm_native_literal(line: ArmLine, labels: ArmCode, prefix: Text, suffix: Text
     fail(arm_error(line, "Unknown literal address"))
 }
 
-fn arm_native_instruction(code: ArmCode, pc: Int) -> Int {
-    line = code.lines[pc]
-    s = line.source
-    if s == "sub x28, sp, #1536, lsl #12" {
-        return arm_hex("D15803FC")
-    }
-    return arm_instruction(code, pc, arm_operands(line))
+record ArmEncoding {
+    words: List<Int>,
+    pending: List<Int>,
+    imports: List<Text>
 }
 
-fn arm_native_contents(image: ArmNative) -> ArmObjectParts {
+fn arm_native_encode(image: ArmNative, slots: List<Int>, count: Int, direct: Bool) -> ArmEncoding {
     code = image.code
     if len(code.lines) > 536870911 {
         fail("ObjectTooLarge  ARM64 relocation addresses exceed 31 bits")
     }
-    base = arm_symbols(code)
     literal_count = len(image.constants.labels.labels)
-    imported = literal_count + len(base.entries) / 4
+    imported = literal_count + count
+    if imported > 16777216 {
+        fail("ObjectTooLarge  ARM64 relocation indices require at most 16777216 symbols")
+    }
     var names: List<Text> = []
     var pending: List<Int> = []
     var words: List<Int> = []
+    set words = reserve(words, len(code.lines))
+    limit = ir_min(len(code.lines), 8192)
     var cache: List<ArmCached> = []
+    set cache = reserve(cache, limit)
     empty = ArmCached("", 0)
-    while len(cache) < 4096 {
+    while len(cache) < limit {
         set cache = append(cache, empty)
     }
     branch26 = arm_hex("2D000000")
@@ -237,8 +239,8 @@ fn arm_native_contents(image: ArmNative) -> ArmObjectParts {
     var current = -1
     var pc = 0
     while pc < len(code.lines) {
-        while cursor < len(code.labels) and code.labels[cursor].pc <= pc {
-            if base.slots[cursor] >= 0 {
+        while not direct and cursor < len(code.labels) and code.labels[cursor].pc <= pc {
+            if slots[cursor] >= 0 {
                 set current = cursor
             }
             set cursor = cursor + 1
@@ -265,13 +267,16 @@ fn arm_native_contents(image: ArmNative) -> ArmObjectParts {
                     set symbol = symbol + 1
                 }
                 if symbol == len(names) {
+                    if imported + symbol >= 16777216 {
+                        fail(arm_error(line, "Too many symbols for an ARM64 relocation"))
+                    }
                     set names = append(names, name)
                 }
                 set relocation = branch26 + imported + symbol
-            } else if target == current {
+            } else if direct or target == current {
                 set value = value + arm_signed(line, code.labels[target].pc - pc, 67108864)
             } else {
-                set relocation = branch26 + literal_count + base.slots[target]
+                set relocation = branch26 + literal_count + slots[target]
             }
         } else if gs_starts(s, "adrp ") {
             reg = slice(s, 5, native_character(s, 5, 44))
@@ -281,14 +286,14 @@ fn arm_native_contents(image: ArmNative) -> ArmObjectParts {
             reg = slice(s, 4, native_character(s, 4, 44))
             set value = arm_hex("91000000") + 33 * arm_reg(line, reg, false)
             set relocation = pageoff12 + arm_native_literal(line, image.constants.labels, "add " + reg + ", " + reg + ", ", "@PAGEOFF")
-        } else if byte_at(s, 0) == 98 or gs_starts(s, "cb") {
+        } else if byte_at(s, 0) == 98 or gs_starts(s, "cb") or gs_starts(s, "tb") {
             set value = arm_instruction(code, pc, arm_operands(line))
         } else {
             slot = check_hash(s, len(cache))
             if cache[slot].spelling == s {
                 set value = cache[slot].value
             } else {
-                set value = arm_native_instruction(code, pc)
+                set value = arm_instruction(code, pc, arm_operands(line))
                 set cache = put(cache, slot, ArmCached(s, value))
             }
         }
@@ -299,8 +304,16 @@ fn arm_native_contents(image: ArmNative) -> ArmObjectParts {
         set words = append(words, value)
         set pc = pc + 1
     }
-    symbols = arm_native_symbols(image, base, names)
-    header = arm_object_header(len(words) * 4, image.constants.size, len(pending) / 2, symbols, len(names))
+    return ArmEncoding(words, pending, names)
+}
+
+fn arm_native_contents(image: ArmNative) -> ArmObjectParts {
+    base = arm_symbols(image.code)
+    encoded = arm_native_encode(image, base.slots, len(base.entries) / 4, false)
+    var words = encoded.words
+    pending = encoded.pending
+    symbols = arm_native_symbols(image, base, encoded.imports)
+    header = arm_object_header(len(words) * 4, image.constants.size, len(pending) / 2, symbols, len(encoded.imports))
     if len(words) % 2 == 1 {
         set words = append(words, 0)
     }
@@ -316,4 +329,47 @@ fn arm_native_contents(image: ArmNative) -> ArmObjectParts {
 fn arm_native_object(assembly: Text) -> List<Int> {
     body = arm_native_contents(arm_native_layout(assembly))
     return arm_object_bytes(body.parts, body.strings)
+}
+
+fn arm_unit(assembly: Text) -> LinkUnit {
+    image = arm_native_layout(assembly)
+    visible = arm_visibility(image.code)
+    encoded = arm_native_encode(image, [], 0, true)
+    var symbols: List<LinkSymbol> = []
+    var i = 0
+    while i < len(image.constants.labels.labels) {
+        label = image.constants.labels.labels[i]
+        set symbols = append(symbols, LinkSymbol(label.name, 2, label.pc * 4, false))
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(encoded.imports) {
+        set symbols = append(symbols, LinkSymbol(encoded.imports[i], 0, 0, true))
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(visible) {
+        label = image.code.labels[i]
+        if visible[i] == 1 or gs_starts(label.name, "_g_") or gs_starts(label.name, "_go_") or gs_starts(label.name, "_gb_") {
+            set symbols = append(symbols, LinkSymbol(label.name, 1, label.pc * 4, visible[i] == 1))
+        }
+        set i = i + 1
+    }
+    var fixups: List<LinkFix> = []
+    set i = 0
+    while i < len(encoded.pending) {
+        item = encoded.pending[i]
+        tag = item / 16777216
+        var kind = "call26"
+        if tag == 61 {
+            set kind = "page21"
+        } else if tag == 76 {
+            set kind = "pageoff12"
+        } else if tag != 45 {
+            fail("InvalidRelocation  Unknown generated ARM64 relocation")
+        }
+        set fixups = append(fixups, LinkFix(1, encoded.pending[i + 1], kind, symbols[item % 16777216].name, 0))
+        set i = i + 2
+    }
+    return LinkUnit(arm_object_bytes([encoded.words], []), arm_object_bytes([image.constants.words], []), [], 0, symbols, fixups)
 }

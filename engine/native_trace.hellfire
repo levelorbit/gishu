@@ -88,16 +88,19 @@ fn gs_native_trace(source: Text, args: GsArgs) -> GsOutput {
     document = index_native_document(syn_scan(source, true), true)
     unit = document.unit
     if outline {
-        if args.json {
-            return GsOutput(0, tr_json_document(unit))
-        }
-        return GsOutput(0, tr_outline(unit, args.file, tr_lines(source)))
+        return effect_document(document, args)
     }
+    summaries = effects_verified(document.program)
     view = nt_view(unit, index_native_symbols(document), args.extra[0])
     if args.json {
-        return GsOutput(0, tr_json(unit, view, [], -1))
+        return GsOutput(0, tr_json_rows(unit, view, [], -1, effect_rows(document, summaries, true)))
     }
-    return GsOutput(0, tr_text(unit, args.file, view, [], -1))
+    var output = tr_text(unit, args.file, view, [], -1)
+    if view.symbol.tag == "fn" {
+        id = native_lookup(document.program, view.symbol.name)
+        set output = output + effect_text(document.program, summaries, id)
+    }
+    return GsOutput(0, output)
 }
 
 record InfReason {
@@ -198,7 +201,7 @@ fn inf_explain(source: Text, args: GsArgs, entry: Text) -> GsOutput {
     }
     library = gs_flag(args, "library")
     program = app_validate(file, parts, analyze_file(parts.file, library)).program
-    audit = inf_analyze(program, entry, inf_cutoff(file, args), true, library, false)
+    audit = inf_analyze(program, entry, inf_cutoff(file, args), true, library, false, os_target())
     name = gs_opt(args, "why")
     target = inf_target(program, name)
     id = target.owner
@@ -219,7 +222,7 @@ fn inf_explain(source: Text, args: GsArgs, entry: Text) -> GsOutput {
         set data = data + ",\"influence\":" + j_quote(why.influence) + ",\"path\":" + gs_strings(why.path) + ",\"explanation\":" + j_quote(why.message)
         set data = data + ",\"span\":" + gs_span_json(program.file, symbol.position, symbol.position + 1) + ",\"lints\":" + j_join(related)
         if not owner.shape {
-            set data = data + ",\"resources\":" + inf_resource(audit, id)
+            set data = data + ",\"resources\":" + inf_resource(audit, id) + ",\"effects\":" + effect_json(program, audit.effects, id)
         }
         return GsOutput(0, data + "}")
     }
@@ -229,6 +232,7 @@ fn inf_explain(source: Text, args: GsArgs, entry: Text) -> GsOutput {
     }
     set out = out + "\n  " + why.message
     if not owner.shape {
+        set out = out + effect_text(program, audit.effects, id)
         if audit.allocation[id].helper == "" {
             set out = out + "\n  No allocation in the emitted body of '" + owner.name + "' or its callees."
         } else {

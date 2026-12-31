@@ -1,0 +1,194 @@
+fn standalone_limit(args: GsArgs, key: Text) -> Int {
+    if not gs_flag(args, key) {
+        return -1
+    }
+    value = gs_opt(args, key)
+    if not j_int(value) or j_char(value, 0) == 45 {
+        fail("InvalidLimit  Expected a nonnegative integer byte count for --" + key + ".")
+    }
+    return j_num(value)
+}
+
+fn standalone_sizes(current: StandaloneSize, previous: StandaloneSize, args: GsArgs) -> GsOutput {
+    total = standalone_limit(args, "max-bytes")
+    code = standalone_limit(args, "max-code-bytes")
+    growth = standalone_limit(args, "max-growth")
+    var baseline = SizeBaseline("", -1, 0, [])
+    if gs_flag(args, "against") {
+        set baseline = SizeBaseline(gs_opt(args, "against"), previous.bytes, previous.linked.code, previous.origins.totals)
+    } else if growth >= 0 {
+        fail("Arguments  Use --max-growth with --against.")
+    }
+    return size_output(current, args.file, gs_opt(args, "variant"), total, code, growth, baseline, args.json)
+}
+
+fn standalone_sections(bytes: List<Int>, target: Text) -> List<SizeSymbol> {
+    var sections: List<SizeSymbol> = []
+    if target == "windows-x64" {
+        pe = link_read32(bytes, 60)
+        count = link_read16(bytes, pe + 6)
+        var at = pe + 24 + link_read16(bytes, pe + 20)
+        while len(sections) < count {
+            name = coff_ascii(bytes, at, at + 8, false)
+            set sections = append(sections, SizeSymbol(name, "PE", link_read32(bytes, at + 8)))
+            set at = at + 40
+        }
+    } else if target == "linux-x64" {
+        table = link_read64(bytes, 40)
+        count = link_read16(bytes, 60)
+        names = link_read64(bytes, table + link_read16(bytes, 62) * 64 + 24)
+        var i = 1
+        while i < count {
+            at = table + i * 64
+            name = coff_ascii(bytes, names + link_read32(bytes, at), len(bytes), true)
+            set sections = append(sections, SizeSymbol(name, "ELF", link_read64(bytes, at + 32)))
+            set i = i + 1
+        }
+    } else {
+        count = link_read32(bytes, 16)
+        var command = 32
+        var i = 0
+        while i < count {
+            if link_read32(bytes, command) == 25 {
+                parts = link_read32(bytes, command + 64)
+                var k = 0
+                while k < parts {
+                    at = command + 72 + k * 80
+                    name = coff_ascii(bytes, at, at + 16, false)
+                    segment = coff_ascii(bytes, at + 16, at + 32, false)
+                    set sections = append(sections, SizeSymbol(name, segment, link_read64(bytes, at + 40)))
+                    set k = k + 1
+                }
+            }
+            set command = command + link_read32(bytes, command + 4)
+            set i = i + 1
+        }
+    }
+    return sections
+}
+
+fn standalone_symbols(unit: LinkUnit, category: Text, start: Int, prior: List<SizeSymbol>) -> List<SizeSymbol> {
+    var section = 1
+    var end = len(unit.code)
+    if category == "literal" {
+        set section = 2
+        set end = len(unit.rodata)
+    }
+    var order: List<Int> = []
+    var i = 0
+    while i < len(unit.symbols) {
+        sym = unit.symbols[i]
+        if sym.section == section and sym.offset >= start and sym.offset < end {
+            name = sym.name
+            if section == 2 and gs_starts(name, ".unwind.") {
+                set end = sym.offset
+            } else if section == 2 or not gs_starts(name, "L") and (not gs_starts(name, ".") or gs_starts(name, ".atom.")) {
+                var j = len(order)
+                set order = append(order, i)
+                while j > 0 and unit.symbols[order[j - 1]].offset > sym.offset {
+                    set order = put(order, j, order[j - 1])
+                    set j = j - 1
+                }
+                set order = put(order, j, i)
+            }
+        }
+        set i = i + 1
+    }
+    var out = prior
+    set i = 0
+    while i < len(order) {
+        var sym = unit.symbols[order[i]]
+        set i = i + 1
+        while i < len(order) and unit.symbols[order[i]].offset == sym.offset {
+            if unit.symbols[order[i]].public {
+                set sym = unit.symbols[order[i]]
+            }
+            set i = i + 1
+        }
+        var after = end
+        if i < len(order) {
+            set after = unit.symbols[order[i]].offset
+        }
+        var kind = category
+        if sym.name == "main" or sym.name == "_main" {
+            set kind = "function"
+        }
+        set out = append(out, SizeSymbol(sym.name, kind, after - sym.offset))
+    }
+    return out
+}
+
+fn standalone_map(app: LinkUnit, image: LinkUnit, bytes: List<Int>, target: Text) -> SizeMap {
+    sections = standalone_sections(bytes, target)
+    var code = 0
+    var constants = 0
+    var i = 0
+    while i < len(sections) {
+        part = sections[i]
+        if part.name == "__text" or part.name == ".text" {
+            set code = part.bytes
+        } else if part.name == "__const" or part.name == ".rdata" or part.name == ".rodata" {
+            set constants = part.bytes
+        }
+        set i = i + 1
+    }
+    var symbols = standalone_symbols(app, "function", 0, [])
+    set symbols = standalone_symbols(image, "runtime", link_align(len(app.code), 16), symbols)
+    set symbols = standalone_symbols(app, "literal", 0, symbols)
+    var functions = 0
+    var runtime = 0
+    var literals = 0
+    set i = 0
+    while i < len(symbols) {
+        item = symbols[i]
+        if item.category == "function" {
+            set functions = functions + item.bytes
+        } else if item.category == "runtime" {
+            set runtime = runtime + item.bytes
+        } else {
+            set literals = literals + item.bytes
+        }
+        set i = i + 1
+    }
+    if code == 0 or code < len(image.code) or constants < len(image.rodata) or functions + runtime > code or literals > constants {
+        fail("InvalidLinkMap  The linked sections and symbols do not agree.")
+    }
+    return SizeMap(code, functions, runtime, constants, literals, sections, symbols)
+}
+
+fn standalone_measure(app: LinkUnit, image: LinkUnit, bytes: List<Int>, target: Text, program: Program, standard: Int, model: Bool) -> StandaloneSize {
+    linked = standalone_map(app, image, bytes, target)
+    var names: List<Text> = []
+    var codes: List<Int> = []
+    context = os_current()
+    parts = gs_context_parts(context)
+    var declared = program
+    if not model {
+        original = gs_context_source(context)
+        if original != "" and original != program.file.source {
+            set declared = analyze_file(app_parts(syn_scan(original, true)).file, true)
+        }
+    }
+    var primary_end = byte_count(declared.file.source)
+    if len(parts) > 0 {
+        set primary_end = j_num(j_array(parts[0])[2])
+    }
+    var i = 0
+    while not model and i < len(declared.definitions) {
+        d = declared.definitions[i]
+        if not d.shape and d.body != d.end {
+            offset = token_start(declared.file, d.start)
+            var group = 0
+            if standard >= 0 and offset >= standard {
+                set group = 1
+            } else if offset >= primary_end {
+                set group = 2
+            }
+            set names = append(names, d.name)
+            set codes = append(codes, group)
+        }
+        set i = i + 1
+    }
+    origins = size_classify(linked, names, codes, model, true)
+    return StandaloneSize(linked, origins, len(bytes), target)
+}

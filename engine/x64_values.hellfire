@@ -1,0 +1,415 @@
+record X64Arg {
+    slot: Int,
+    number: Int
+}
+
+record X64Op {
+    op: Text,
+    dst: Int,
+    args: List<X64Arg>,
+    extra: Int,
+    name: Text
+}
+
+record X64Local {
+    site: Int,
+    owned: Bool,
+    stable: Bool
+}
+
+record X64Scope {
+    program: Program,
+    literals: List<Int>,
+    takes: List<Int>,
+    locals: List<X64Local>,
+    guarded: Bool
+}
+
+record X64Value {
+    code: List<X64Op>,
+    arg: X64Arg,
+    owned: Bool,
+    stable: Bool,
+    moved: Bool
+}
+
+fn x64_slot(n: Int) -> X64Arg {
+    return X64Arg(n, 0)
+}
+
+fn x64_imm(n: Int) -> X64Arg {
+    return X64Arg(-1, n)
+}
+
+fn x64_local(scope: X64Scope, site: Int) -> Int {
+    var i = len(scope.locals)
+    while i > 0 {
+        set i = i - 1
+        if scope.locals[i].site == site {
+            return i
+        }
+    }
+    fail("InternalError  Missing x64 binding.")
+}
+
+fn x64_call(dst: Int, name: Text, args: List<X64Arg>) -> X64Op {
+    return X64Op("call", dst, args, 0, name)
+}
+
+fn x64_copy(dst: Int, arg: X64Arg) -> X64Op {
+    return X64Op("copy", dst, [arg], 0, "")
+}
+
+fn x64_keep(arg: X64Arg) -> X64Op {
+    return x64_call(-1, "gi_retain", [arg])
+}
+
+fn x64_drop(arg: X64Arg) -> X64Op {
+    return x64_call(-1, "gi_drop", [arg])
+}
+
+fn x64_jump(steps: Int) -> X64Op {
+    return X64Op("jump", -1, [], steps, "")
+}
+
+fn x64_test(arg: X64Arg, positive: Bool, steps: Int) -> X64Op {
+    if positive {
+        return X64Op("true", -1, [arg], steps, "")
+    }
+    return X64Op("false", -1, [arg], steps, "")
+}
+
+fn x64_merge(first: List<X64Op>, second: List<X64Op>) -> List<X64Op> {
+    var out = first
+    var i = 0
+    while i < len(second) {
+        set out = append(out, second[i])
+        set i = i + 1
+    }
+    return out
+}
+
+fn x64_record_type(d: Definition) -> Int {
+    if not d.compact {
+        return 1
+    }
+    mask = native_record_mask(d.fields)
+    if mask == 0 {
+        return 2
+    }
+    return -mask - 1
+}
+
+fn x64_aggregate(scope: X64Scope, term: IrTerm, top: Int) -> X64Value {
+    var layout = 3
+    if term.op == "record" {
+        id = native_lookup(scope.program, term.kind)
+        set layout = x64_record_type(scope.program.definitions[id])
+    } else if scalar(element(term.kind)) {
+        set layout = 2
+    }
+    result = x64_slot(top)
+    var code = [x64_call(top, "gi_sequence", [x64_imm(layout), x64_imm(len(term.args))])]
+    var i = 0
+    while i < len(term.args) {
+        field = term.args[i]
+        value = x64_expression(scope, field, top + 1, -1)
+        var j = 0
+        while j < len(value.code) {
+            set code = append(code, value.code[j])
+            set j = j + 1
+        }
+        var reference = 0
+        if not scalar(field.kind) {
+            set reference = 1
+            if not value.owned and value.arg.slot >= 0 {
+                set code = append(code, x64_keep(value.arg))
+            }
+        }
+        if layout == 1 {
+            set code = append(code, X64Op("store", -1, [result, value.arg], 32 + i * 16, ""))
+            set code = append(code, X64Op("store", -1, [result, x64_imm(reference)], 40 + i * 16, ""))
+        } else {
+            set code = append(code, X64Op("store", -1, [result, value.arg], 32 + i * 8, ""))
+        }
+        set i = i + 1
+    }
+    return X64Value(code, result, true, false, false)
+}
+
+fn x64_logical(scope: X64Scope, term: IrTerm, top: Int) -> X64Value {
+    var tests: List<IrTerm> = []
+    var head = term
+    while head.op == "and" or head.op == "or" {
+        set tests = append(tests, head)
+        set head = head.args[0]
+    }
+    first = x64_expression(scope, head, top, -1)
+    var code = first.code
+    if first.arg.slot != top {
+        set code = append(code, x64_copy(top, first.arg))
+    }
+    var i = len(tests)
+    while i > 0 {
+        set i = i - 1
+        right = x64_expression(scope, tests[i].args[1], top, -1)
+        var suffix = right.code
+        if right.arg.slot != top {
+            set suffix = append(suffix, x64_copy(top, right.arg))
+        }
+        set code = append(code, x64_test(x64_slot(top), tests[i].op == "or", len(suffix)))
+        var j = 0
+        while j < len(suffix) {
+            set code = append(code, suffix[j])
+            set j = j + 1
+        }
+    }
+    return X64Value(code, x64_slot(top), false, false, false)
+}
+
+fn x64_builtin(term: IrTerm, name: Text, top: Int, args: List<X64Arg>) -> X64Op {
+    if name == "byte_at" {
+        return X64Op("index", top, args, 1, "")
+    }
+    if name == "byte_count" or name == "len" and list_type(term.args[0].kind) {
+        return X64Op("load", top, args, 16, "")
+    }
+    if name == "text" {
+        if term.args[0].kind == "Bool" {
+            return x64_call(top, "gi_text_bool", args)
+        }
+        return x64_call(top, "gi_text_int", args)
+    }
+    if name == "text_find" {
+        return x64_call(top, "gi_text_find_from", append(args, x64_imm(0)))
+    }
+    if name == "append" or name == "put" {
+        var reference = 1
+        if scalar(term.args[len(args) - 1].kind) {
+            set reference = 0
+        }
+        return x64_call(top, "gi_" + name, append(args, x64_imm(reference)))
+    }
+    return x64_call(top, "gi_" + name, args)
+}
+
+fn x64_operation(program: Program, term: IrTerm, top: Int, args: List<X64Arg>) -> X64Op {
+    op = term.op
+    name = word(program.file, term.start)
+    if op == "fill" {
+        return x64_call(top, "gi_fill", args)
+    }
+    if op == "call" {
+        return x64_call(top, "g_" + name, args)
+    }
+    if op == "builtin" {
+        return x64_builtin(term, name, top, args)
+    }
+    if op == "field" {
+        layout = program.definitions[native_lookup(program, term.args[0].kind)]
+        return X64Op("load", top, args, native_field_offset(layout, term.number), "")
+    }
+    if op == "index" {
+        return X64Op("index", top, args, 8, "")
+    }
+    if op == "+" and term.kind == "Text" {
+        return x64_call(top, "gi_concat", args)
+    }
+    if (op == "/" or op == "%") and args[1].slot == -1 and args[1].number > 0 and args[1].number <= 2147483647 {
+        return X64Op(op, top, [args[0]], args[1].number, "")
+    }
+    if op == "/" {
+        return x64_call(top, "gi_div", args)
+    }
+    if op == "%" {
+        return x64_call(top, "gi_mod", args)
+    }
+    if (op == "==" or op == "!=") and not scalar(term.args[0].kind) {
+        if term.args[0].kind == "Text" {
+            return x64_call(top, "gi_text_equal", args)
+        }
+        return x64_call(top, "gi_equal", args)
+    }
+    return X64Op(op, top, args, 0, "")
+}
+
+fn x64_nested_move(term: IrTerm, move: Int) -> Int {
+    if move < 0 {
+        return -1
+    }
+    var i = 1
+    while i < len(term.args) {
+        if native_reads(term.args[i], move) {
+            return -1
+        }
+        set i = i + 1
+    }
+    return move
+}
+
+fn x64_expression(scope: X64Scope, term: IrTerm, top: Int, move: Int) -> X64Value {
+    op = term.op
+    if op == "int" or op == "bool" {
+        return X64Value([], x64_imm(term.number), false, true, false)
+    }
+    if op == "text" {
+        return X64Value([], X64Arg(-2, scope.literals[term.start]), false, true, false)
+    }
+    if op == "local" {
+        index = x64_local(scope, term.target)
+        return X64Value([], x64_slot(index), false, scope.locals[index].stable, false)
+    }
+    if op == "record" or op == "list" {
+        return x64_aggregate(scope, term, top)
+    }
+    if op == "and" or op == "or" {
+        return x64_logical(scope, term, top)
+    }
+    if precedence(op) < 5 or precedence(term.args[0].op) < 5 {
+        return x64_apply(scope, term, top, move, [], false)
+    }
+    var terms: List<IrTerm> = []
+    var head = term
+    var receiver = move
+    while precedence(head.args[0].op) >= 5 {
+        set terms = append(terms, head)
+        if head.kind == "Text" {
+            set receiver = x64_nested_move(head, receiver)
+        }
+        set head = head.args[0]
+    }
+    var i = len(terms)
+    first = x64_chain_head(scope, head, top + i, receiver)
+    var code = first.code
+    var acc = first.arg
+    var moved = first.moved
+    while i > 0 {
+        set i = i - 1
+        part = x64_apply(scope, terms[i], top + i, -1, [acc], moved)
+        var j = 0
+        while j < len(part.code) {
+            set code = append(code, part.code[j])
+            set j = j + 1
+        }
+        set acc = part.arg
+        set moved = part.moved
+    }
+    return X64Value(code, acc, term.kind == "Text", acc.slot < 0, moved)
+}
+
+fn x64_chain_head(scope: X64Scope, head: IrTerm, top: Int, move: Int) -> X64Value {
+    if head.op == "+" and head.kind == "Text" and head.args[0].op == "text" {
+        site = head.args[0].start
+        bytes = byte_count(syn_decode(word(scope.program.file, site)))
+        if bytes > 0 and bytes < 16 {
+            prefix = X64Arg(-2, scope.literals[site])
+            space = x64_call(top + 1, "gi_reserve", [prefix, x64_imm(32)])
+            first = x64_apply(scope, head, top, move, [x64_slot(top + 1)], false)
+            return X64Value(x64_merge([space], first.code), first.arg, first.owned, first.stable, first.moved)
+        }
+    }
+    return x64_apply(scope, head, top, move, [], false)
+}
+
+fn x64_apply(scope: X64Scope, term: IrTerm, top: Int, move: Int, initial: List<X64Arg>, transferred: Bool) -> X64Value {
+    op = term.op
+    program = scope.program
+    name = word(program.file, term.start)
+    var host = false
+    var takes = op == "+" and term.kind == "Text" or op == "builtin" and (name == "append" or name == "put" or name == "reserve")
+    if op == "call" {
+        id = native_lookup(program, name)
+        d = program.definitions[id]
+        set host = d.body == d.end
+        set takes = scope.takes[id] != 0
+    }
+    var terms = term.args
+    var combine = ""
+    if op == "+" and term.kind == "Text" and terms[1].op == "builtin" {
+        right = terms[1]
+        if cache_builtin(program.file, right, "text") and right.args[0].kind == "Int" {
+            set terms = [terms[0], right.args[0]]
+            set combine = "gi_add_int"
+        } else if cache_builtin(program.file, right, "slice") {
+            set terms = [terms[0], right.args[0], right.args[1], right.args[2]]
+            set combine = "gi_add_slice"
+        }
+    }
+    var code: List<X64Op> = []
+    var args = initial
+    var releases: List<X64Op> = []
+    var owned = not scalar(term.kind)
+    var stable = false
+    var moved = transferred
+    var i = len(args)
+    while i < len(terms) {
+        arg = terms[i]
+        var receiver = -1
+        if takes and i == 0 {
+            set receiver = x64_nested_move(term, move)
+        }
+        part = x64_expression(scope, arg, top + 1 + i, receiver)
+        var j = 0
+        while j < len(part.code) {
+            set code = append(code, part.code[j])
+            set j = j + 1
+        }
+        if i == 0 {
+            set moved = part.moved or takes and move >= 0 and cache_named(arg, move)
+            if (op == "index" or op == "field") and not part.owned {
+                set owned = false
+                set stable = part.stable
+            }
+        }
+        if not scalar(arg.kind) {
+            transfer = host or takes and i == 0 or op == "builtin" and (name == "append" or name == "put") and i + 1 == len(terms)
+            if transfer {
+                if not part.owned and part.arg.slot >= 0 and (i != 0 or not moved) {
+                    set code = append(code, x64_keep(part.arg))
+                }
+            } else if part.owned {
+                set releases = append(releases, x64_drop(part.arg))
+            } else if moved and op == "call" and native_reads(arg, move) {
+                set code = append(code, x64_keep(part.arg))
+                set releases = append(releases, x64_drop(part.arg))
+            }
+        }
+        set args = append(args, part.arg)
+        set i = i + 1
+    }
+    if len(code) == 0 and len(args) > 0 and args[0].slot == -1 {
+        a = args[0].number
+        if op == "neg" and a != -9223372036854775807 - 1 {
+            return X64Value([], x64_imm(-a), false, true, false)
+        }
+        if op == "not" {
+            return X64Value([], x64_imm(1 - a), false, true, false)
+        }
+        if len(args) == 2 and args[1].slot == -1 {
+            b = args[1].number
+            if comparison_operator(op) {
+                if fold_compare(op, a, b) {
+                    return X64Value([], x64_imm(1), false, true, false)
+                }
+                return X64Value([], x64_imm(0), false, true, false)
+            }
+            if integer_defined(op, a, b) {
+                return X64Value([], x64_imm(integer_result(op, a, b)), false, true, false)
+            }
+        }
+    }
+    if combine != "" {
+        set code = append(code, x64_call(top, combine, args))
+        return X64Value(x64_merge(code, releases), x64_slot(top), true, false, moved)
+    }
+    operation = x64_operation(program, term, top, args)
+    set code = append(code, operation)
+    result = x64_slot(top)
+    if op == "!=" and operation.op == "call" {
+        set code = append(code, X64Op("not", top, [result], 0, ""))
+    }
+    if (op == "index" or op == "field") and owned {
+        set code = append(code, x64_keep(result))
+    }
+    return X64Value(x64_merge(code, releases), result, owned, stable, moved)
+}

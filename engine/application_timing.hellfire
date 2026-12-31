@@ -68,7 +68,7 @@ fn app_percent(pair: AppPair) -> Text {
     return exp_fraction(vr_diff(pair.candidate, pair.original) + "00", pair.original)
 }
 
-fn app_time_call(folder: Text, sample: AppInvocation, shared: Bool, first: Int, inputs: Text, preview: Text, tolerance: Int, limits: Limits) -> AppTiming {
+fn app_time_call(work: AppWorkspace, sample: AppInvocation, shared: Bool, first: Int, inputs: Text, preview: Text, tolerance: Int, limits: Limits) -> AppTiming {
     if sample.expected.status != 0 {
         return AppTiming("both programs failed on timed input " + preview, 0, "", "")
     }
@@ -76,13 +76,13 @@ fn app_time_call(folder: Text, sample: AppInvocation, shared: Bool, first: Int, 
     var details: List<Text> = []
     while len(pairs) < 3 {
         side = (first + len(pairs)) % 2
-        a = app_clock_result(app_timed(folder, side, sample.values, limits))
+        a = app_clock_result(app_timed(work, side, sample.values, limits))
         if a.reason != "" {
             return AppTiming(a.reason, 0, "", "")
         }
         var b = a
         if not shared {
-            set b = app_clock_result(app_timed(folder, 1 - side, sample.values, limits))
+            set b = app_clock_result(app_timed(work, 1 - side, sample.values, limits))
             if b.reason != "" {
                 return AppTiming(b.reason, 0, "", "")
             }
@@ -112,9 +112,9 @@ fn app_time_call(folder: Text, sample: AppInvocation, shared: Bool, first: Int, 
     return AppTiming("", 0, data, shown)
 }
 
-fn app_compare_timing(folder: Text, domain: AppInputs, calls: List<AppInvocation>, count: Int, tolerance: Int, limits: Limits, skip: Text) -> AppTiming {
-    digest = gs_trim(os_read(folder + "/0.digest"))
-    shared = byte_count(digest) == 64 and digest == gs_trim(os_read(folder + "/1.digest"))
+fn app_compare_timing(work: AppWorkspace, domain: AppInputs, calls: List<AppInvocation>, count: Int, tolerance: Int, limits: Limits, skip: Text) -> AppTiming {
+    digest = work.products[0].digest
+    shared = byte_count(digest) == 64 and digest == work.products[1].digest
     var stop = skip
     var rows: List<Text> = []
     var violations = 0
@@ -126,7 +126,7 @@ fn app_compare_timing(folder: Text, domain: AppInputs, calls: List<AppInvocation
     while i < count and stop == "" {
         inputs = app_input_json(domain, calls[i].values)
         preview = exp_input_preview(inputs, domain.ranges)
-        result = app_time_call(folder, calls[i], shared, i % 2, inputs, preview, tolerance, limits)
+        result = app_time_call(work, calls[i], shared, i % 2, inputs, preview, tolerance, limits)
         set stop = result.stopped
         if stop == "" {
             set rows = append(rows, result.data)

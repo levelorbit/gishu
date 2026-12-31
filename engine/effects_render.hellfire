@@ -1,0 +1,209 @@
+fn effect_names(items: List<Effect>, tag: Text) -> List<Text> {
+    var names: List<Text> = []
+    var i = 0
+    while i < len(items) {
+        if items[i].tag == tag {
+            set names = append(names, items[i].name)
+        }
+        set i = i + 1
+    }
+    return names
+}
+
+fn effect_permissions(items: List<Effect>) -> Text {
+    return "\"services\":" + gs_strings(effect_names(items, "service")) + ",\"failures\":" + gs_strings(effect_names(items, "failure"))
+}
+
+fn effect_contract_text(contract: EffectContract) -> Text {
+    if contract.start < 0 {
+        return ""
+    }
+    if len(contract.allows) == 0 {
+        return " pure"
+    }
+    services = effect_names(contract.allows, "service")
+    failures = effect_names(contract.allows, "failure")
+    var label = ""
+    if len(services) > 0 {
+        set label = " uses(" + text_join(services, ", ") + ")"
+    }
+    if len(failures) > 0 {
+        set label = label + " fails(" + text_join(failures, ", ") + ")"
+    }
+    return label
+}
+
+fn effect_basis(d: Definition) -> Text {
+    if d.body != d.end {
+        return "inferred"
+    }
+    if effect_builtin(d.name) {
+        return "builtin"
+    }
+    if d.contract.start < 0 {
+        return "unknown"
+    }
+    return "host_contract"
+}
+
+fn effect_json(program: Program, summaries: List<EffectSummary>, id: Int) -> Text {
+    summary = summaries[id]
+    var contract = "null"
+    if summary.contract.start >= 0 {
+        set contract = "{" + effect_permissions(summary.contract.allows) + "}"
+    }
+    var paths: List<Text> = []
+    var unknown = false
+    var i = 0
+    while i < len(summary.inferred) {
+        item = summary.inferred[i]
+        if item.tag == "unknown" {
+            set unknown = true
+        }
+        var spans: List<Text> = []
+        links = effect_chain(summaries, item)
+        var j = 0
+        while j < len(links) {
+            site = links[j].site
+            set spans = append(spans, gs_span_json(program.file, site, site + 1))
+            set j = j + 1
+        }
+        path = effect_path(program, summaries, id, item)
+        set paths = append(paths, "{\"kind\":" + j_quote(item.tag) + ",\"name\":" + j_quote(item.name) + ",\"path\":" + gs_strings(path) + ",\"spans\":" + j_join(spans) + "}")
+        set i = i + 1
+    }
+    head = "{\"basis\":" + j_quote(effect_basis(program.definitions[id])) + ",\"contract\":" + contract
+    return head + "," + effect_permissions(summary.inferred) + ",\"unknown\":" + text(unknown) + ",\"paths\":" + j_join(paths) + "}"
+}
+
+fn effect_text(program: Program, summaries: List<EffectSummary>, id: Int) -> Text {
+    items = summaries[id].inferred
+    var rows = ""
+    var i = 0
+    while i < len(items) {
+        item = items[i]
+        var label = item.tag + " " + item.name
+        if item.tag == "unknown" {
+            set label = "unknown host effects"
+            if item.name == "fail" {
+                set label = "untyped failure"
+            }
+        }
+        path = effect_path(program, summaries, id, item)
+        set rows = rows + "\n        " + label + " via " + text_join(path, " -> ")
+        set i = i + 1
+    }
+    return rows
+}
+
+fn effect_report(audit: InfAudit, json: Bool) -> Text {
+    if json {
+        var entries: List<Text> = []
+        var i = 0
+        while i < len(audit.program.definitions) {
+            d = audit.program.definitions[i]
+            if not d.shape {
+                set entries = append(entries, j_quote(d.name) + ":" + effect_json(audit.program, audit.effects, i))
+            }
+            set i = i + 1
+        }
+        return ",\"effects\":{" + text_join(entries, ",") + "}"
+    }
+    var rows = ""
+    var i = 0
+    while i < len(audit.roots) {
+        id = audit.roots[i]
+        set rows = rows + effect_text(audit.program, audit.effects, id)
+        set i = i + 1
+    }
+    while len(audit.roots) == 0 and i < len(audit.program.definitions) {
+        set rows = rows + effect_text(audit.program, audit.effects, i)
+        set i = i + 1
+    }
+    return rows
+}
+
+fn effect_document(document: IndexNative, args: GsArgs) -> GsOutput {
+    program = document.program
+    unit = document.unit
+    summaries = effects_infer(program)
+    findings = effect_findings(program, summaries, byte_count(program.file.source))
+    var status = "PASS"
+    var issues: List<Text> = []
+    var i = 0
+    while i < len(findings) {
+        item = findings[i]
+        var severity = "Warning"
+        if effect_blocking(item) {
+            set status = "FAIL"
+            set severity = "Error"
+        }
+        finding = inf_lint_json(program.file, item)
+        if args.json {
+            set issues = append(issues, gs_extend(finding, "\"blocking\":" + text(effect_blocking(item))))
+        } else {
+            set issues = append(issues, "\n" + severity + "  " + gs_explain(args.file, program.file.source, finding))
+        }
+        set i = i + 1
+    }
+    rows = effect_rows(document, summaries, args.json)
+    if args.json {
+        data = tr_json_document(unit, rows, status)
+        return GsOutput(gs_exit(status), gs_extend(data, "\"lints\":" + j_join(issues)))
+    }
+    listing = tr_outline(unit, args.file, tr_lines(program.file.source), rows)
+    return GsOutput(gs_exit(status), listing + text_join(issues, ""))
+}
+
+fn effect_rows(document: IndexNative, summaries: List<EffectSummary>, json: Bool) -> List<Text> {
+    program = document.program
+    unit = document.unit
+    var rows: List<Text> = []
+    var i = 0
+    while i < len(unit.decls) {
+        d = unit.decls[i]
+        var detail = ""
+        if d.tag == "fn" {
+            id = native_lookup(program, d.name)
+            if json {
+                set detail = ",\"effects\":" + effect_json(program, summaries, id)
+            } else {
+                set detail = effect_contract_text(summaries[id].contract)
+                if effect_basis(program.definitions[id]) == "host_contract" {
+                    set detail = detail + "   (host contract)"
+                }
+                set detail = detail + effect_text(program, summaries, id)
+            }
+        }
+        set rows = append(rows, detail)
+        set i = i + 1
+    }
+    return rows
+}
+
+fn effect_empty_json(model: Bool) -> Text {
+    var head = "{\"basis\":\"inferred\",\"contract\":null"
+    if model {
+        set head = "{\"basis\":\"model\",\"contract\":{\"services\":[],\"failures\":[]}"
+    }
+    return head + ",\"services\":[],\"failures\":[],\"unknown\":false,\"paths\":[]}"
+}
+
+fn effect_model_rows(unit: Unit, json: Bool) -> List<Text> {
+    var rows: List<Text> = []
+    model = len(gs_names(unit, "fn")) < len(unit.decls)
+    var i = 0
+    while i < len(unit.decls) {
+        var detail = ""
+        if unit.decls[i].tag == "fn" {
+            if json {
+                set detail = ",\"effects\":" + effect_empty_json(model)
+            } else if model {
+                set detail = " pure"
+            }
+        }
+        set rows = append(rows, detail)
+        set i = i + 1
+    }
+    return rows
+}

@@ -1,0 +1,135 @@
+fn qa_pe_offset(image: List<Int>, rva: Int) -> Int {
+    file = link_read32(image, 60) + 4
+    table = file + 20 + link_read16(image, file + 16)
+    var i = 0
+    while i < link_read16(image, file + 2) {
+        row = table + 40 * i
+        start = link_read32(image, row + 12)
+        if rva >= start and rva < start + link_read32(image, row + 16) {
+            return link_read32(image, row + 20) + rva - start
+        }
+        set i = i + 1
+    }
+    fail("PeTest  Non-file-backed address " + text(rva))
+}
+
+fn qa_pe_fixture() -> LinkUnit {
+    code = [72, 131, 236, 40, 232, 0, 0, 0, 0, 255, 21, 0, 0, 0, 0, 72, 131, 196, 40, 195]
+    symbols = [
+        LinkSymbol("gi_start", 1, 0, true),
+        LinkSymbol(".pdata.start", 1, 0, false),
+        LinkSymbol(".pend.start", 1, len(code), false),
+        LinkSymbol(".unwind.start", 2, 0, false),
+        LinkSymbol("GetLastError", 0, 0, true),
+        LinkSymbol("__imp_GetLastError", 0, 0, true),
+        LinkSymbol("long_static_name", 3, 0, true),
+        LinkSymbol("zeroed", 4, 8, true)
+    ]
+    refs = [
+        LinkFix(1, 5, "rel32", "GetLastError", -4),
+        LinkFix(1, 11, "rel32", "__imp_GetLastError", -4),
+        LinkFix(3, 4096, "abs64", "zeroed", -8),
+        LinkFix(3, 0, "abs64", "gi_start", 4),
+        LinkFix(3, 8, "rva32", "long_static_name", 12)
+    ]
+    return LinkUnit(code, [1, 4, 1, 0, 4, 66, 0, 0], check_fill(4112, 0), 16, symbols, refs)
+}
+
+fn qa_pe_extended() -> Bool {
+    var fixes: List<LinkFix> = []
+    while len(fixes) < 65536 {
+        set fixes = append(fixes, LinkFix(1, 4 * len(fixes), "rel32", "gi_start", -4))
+    }
+    unit = LinkUnit(check_fill(len(fixes) * 4, 0), [], [], 0, [LinkSymbol("gi_start", 1, 0, true)], fixes)
+    object = pe_object(unit)
+    table = link_read32(object, 20 + 24)
+    if link_read16(object, 20 + 32) != 65535 or link_read32(object, 20 + 36) / 16777216 % 2 != 1 or link_read32(object, table) != 65537 {
+        fail("PeTest  Missing extended COFF relocation count.")
+    }
+    decoded = coff_read(object)
+    if len(decoded.fixups) != 65536 or decoded.fixups[65535].offset != 65535 * 4 {
+        fail("PeTest  COFF relocation count lost on read.")
+    }
+    return true
+}
+
+fn qa_pe_relative_bias(object: List<Int>, image: List<Int>) -> Bool {
+    code = link_read32(object, 20 + 20)
+    reloc = link_read32(object, 20 + 24)
+    var extra = 1
+    while extra <= 5 {
+        biased = link_set32(link_set16(object, reloc + 8, 4 + extra), code + 5, extra)
+        if pe_executable(coff_read(biased)) != image {
+            fail("PeTest  Incorrect displacement for IMAGE_REL_AMD64_REL32_" + text(extra))
+        }
+        set extra = extra + 1
+    }
+    return true
+}
+
+fn qa_pe_function(name: Text) -> LinkUnit {
+    code = [72, 131, 236, 40, 144, 144, 144, 144, 144, 144, 144, 72, 131, 196, 40, 195]
+    symbols = [
+        LinkSymbol(name, 1, 0, true),
+        LinkSymbol(".pdata.fn", 1, 0, false),
+        LinkSymbol(".pend.fn", 1, len(code), false),
+        LinkSymbol(".unwind.fn", 2, 0, false)
+    ]
+    unit = LinkUnit(code, link_pad([1, 4, 1, 0, 4, 66, 0, 0], 16), [], 0, symbols, [])
+    return coff_read(pe_object(unit))
+}
+
+fn qa_pe_prune() -> Bool {
+    entry = qa_pe_function("gi_start")
+    unused = qa_pe_function("unused")
+    app = LinkUnit([], [], [], 0, [], [])
+    first = link_x64_runtime(link_merge([entry, unused]), app)
+    second = link_x64_runtime(link_merge([unused, entry]), app)
+    if pe_executable(first) != pe_executable(entry) or pe_executable(second) != pe_executable(entry) {
+        fail("PeTest  Pruning must keep only the live function's unwind record and exclusive end.")
+    }
+    return true
+}
+
+fn gs_pe_tests() -> Text {
+    unit = qa_pe_fixture()
+    object = pe_object(unit)
+    decoded = coff_read(object)
+    image = pe_executable(unit)
+    if pe_executable(decoded) != image or pe_object(unit) != object {
+        fail("PeTest  COFF round trip or deterministic output failed.")
+    }
+    signature = link_read32(image, 60)
+    optional = signature + 24
+    if link_read16(image, 0) != 23117 or link_read32(image, signature) != 17744 or link_read16(image, signature + 4) != 34404 or link_read16(image, optional) != 523 {
+        fail("PeTest  Expected an AMD64 PE32+ image.")
+    }
+    entry = link_read32(image, optional + 16)
+    start = qa_pe_offset(image, entry)
+    directories = optional + 112
+    iat = link_read32(image, directories + 12 * 8)
+    if link_read32(image, directories + 12 * 8 + 4) != 16 or entry + 15 + link_read32(image, start + 11) != iat {
+        fail("PeTest  Direct and indirect calls must share one import address slot.")
+    }
+    thunk = entry + 9 + link_read32(image, start + 5)
+    stub = qa_pe_offset(image, thunk)
+    if image[stub] != 255 or image[stub + 1] != 37 or thunk + 6 + link_read32(image, stub + 2) != iat {
+        fail("PeTest  Invalid imported function thunk.")
+    }
+    ranges = qa_pe_offset(image, link_read32(image, directories + 3 * 8))
+    if link_read32(image, ranges) != entry or link_read32(image, ranges + 4) != entry + 20 or image[qa_pe_offset(image, link_read32(image, ranges + 8))] != 1 {
+        fail("PeTest  Missing x64 unwind metadata.")
+    }
+    blocks = qa_pe_offset(image, link_read32(image, directories + 5 * 8))
+    page = link_read32(image, blocks)
+    if link_read32(image, blocks + 4) != 12 or link_read16(image, blocks + 8) != 40960 or link_read16(image, blocks + 10) != 0 or link_read32(image, blocks + 12) != page + 4096 {
+        fail("PeTest  Base relocations must be grouped by page and padded to four bytes.")
+    }
+    data = qa_pe_offset(image, page)
+    base = link_read64(image, optional + 24)
+    if link_read64(image, data) != base + entry + 4 or link_read32(image, data + 8) != page + 12 or link_read64(image, data + 4096) != base + page + 4112 {
+        fail("PeTest  Invalid absolute address, image-relative address or .bss placement.")
+    }
+    checked = qa_pe_extended() and qa_pe_prune() and qa_pe_relative_bias(object, image)
+    return "PASS     PE32+ imports, relocation pages, x64 unwind data and AMD64 COFF round trips"
+}

@@ -119,6 +119,17 @@ _gi_arg_bool:
 Lbad_bool:
     diagnostic msg_bool, "Expected Bool"
 
+// A freshly packed, owned binary buffer already has a Text header.
+// Validate it in place. Other callers pass 0 to borrow raw bytes, 1
+// to consume an allocation, or a file descriptor + 1 in _gi_read_text.
+// Bit 32 distinguishes service input (including stdin) from CLI arguments.
+.globl _gi_checked_buffer
+_gi_checked_buffer:
+    ldr x1, [x0, #16]
+    add x0, x0, #32
+    mov x2, #-1
+    b _gi_checked_string
+
 .globl _gi_checked_string
 _gi_checked_string:
     stp x29, x30, [sp, #-48]!
@@ -138,6 +149,7 @@ _gi_read_text:
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
     add x22, x0, #1
+    orr x22, x22, #0x100000000
     mov x8, #1
     b host_text
 
@@ -237,6 +249,10 @@ Lutf8:
     b.ne 5b
     b Lutf8
 Lvalid:
+    tbz x22, #63, Lcopy_valid
+    sub x0, x19, #32
+    b 1f
+Lcopy_valid:
     mov x0, x19
     mov x1, x20
     bl _gi_string
@@ -255,6 +271,10 @@ Lallocation_failed:
 Linvalid_utf8:
 .ifdef GS_ENGINE
     cbz x22, Lbad_argument_utf8
+.else
+    tbnz x22, #63, Lbad_argument_utf8
+    tbz x22, #32, Lbad_argument_utf8
+.endif
     adrp x0, Lfile_encoding@PAGE
     add x0, x0, Lfile_encoding@PAGEOFF
     mov x1, #Lencoding_end-Lfile_encoding
@@ -265,14 +285,15 @@ Lfile_encoding: .ascii "FileError  stream did not contain valid UTF-8"
 Lencoding_end:
 .text
 Lbad_argument_utf8:
-.endif
     diagnostic msg_utf8, "InvalidUtf8"
 Lread_error:
     bl ___error
     ldr w8, [x0]
     cmp w8, #4
     b.eq Lread
-.ifdef GS_ENGINE
+.ifndef GS_ENGINE
+    tbz x22, #32, Lbad_argument_read
+.endif
     adrp x0, Lfile_read@PAGE
     add x0, x0, Lfile_read@PAGEOFF
     mov x1, #Lread_end-Lfile_read
@@ -282,7 +303,8 @@ Lread_error:
 Lfile_read: .ascii "FileError  Cannot read input."
 Lread_end:
 .text
-.else
+.ifndef GS_ENGINE
+Lbad_argument_read:
     diagnostic msg_read, "ReadError"
 .endif
 

@@ -1,0 +1,280 @@
+record X64Block {
+    code: List<X64Op>,
+    terminal: Bool
+}
+
+fn x64_release(locals: List<X64Local>, floor: Int, moved: Int) -> List<X64Op> {
+    var code: List<X64Op> = []
+    var i = len(locals)
+    while i > floor {
+        set i = i - 1
+        if locals[i].owned and locals[i].site != moved {
+            set code = append(code, x64_drop(x64_slot(i)))
+        }
+    }
+    return code
+}
+
+fn x64_branch(scope: X64Scope, line: IrStatement) -> X64Block {
+    test = x64_expression(scope, line.value, len(scope.locals), -1)
+    yes = x64_block(scope, line.yes, false)
+    no = x64_block(scope, line.no, false)
+    var checked = test.code
+    last = len(checked) - 1
+    fuse = last >= 0 and comparison_operator(line.value.op) and checked[last].op == line.value.op
+    var body = yes.code
+    if not yes.terminal {
+        if line.op == "while" {
+            var back = -len(checked) - len(body) - 1
+            if not fuse {
+                set back = back - 1
+            }
+            set body = append(body, x64_jump(back))
+        } else if len(no.code) > 0 {
+            set body = append(body, x64_jump(len(no.code)))
+        }
+    }
+    if fuse {
+        set checked = put(checked, last, X64Op("branch", -1, checked[last].args, len(body), line.value.op))
+    } else {
+        set checked = append(checked, x64_test(test.arg, false, len(body)))
+    }
+    return X64Block(x64_merge(x64_merge(checked, body), no.code), yes.terminal and no.terminal)
+}
+
+fn x64_return(scope: X64Scope, term: IrTerm) -> List<X64Op> {
+    var owner = term
+    while len(owner.args) > 0 and not scalar(owner.kind) {
+        set owner = owner.args[0]
+    }
+    var move = -1
+    if owner.op == "local" and scope.locals[x64_local(scope, owner.target)].owned {
+        set move = owner.target
+    }
+    value = x64_expression(scope, term, len(scope.locals), move)
+    var code = value.code
+    var moved = -1
+    if value.moved or move >= 0 and cache_named(term, move) {
+        set moved = move
+    } else if not scalar(term.kind) and not value.owned and value.arg.slot >= 0 {
+        set code = append(code, x64_keep(value.arg))
+    }
+    set code = x64_merge(code, x64_release(scope.locals, 0, moved))
+    if scope.guarded {
+        set code = append(code, x64_call(-1, "gi_leave", []))
+    }
+    return append(code, X64Op("return", -1, [value.arg], 0, ""))
+}
+
+fn x64_assign(scope: X64Scope, line: IrStatement) -> List<X64Op> {
+    if cache_named(line.value, line.target) {
+        return []
+    }
+    dst = x64_local(scope, line.target)
+    value = x64_expression(scope, line.value, len(scope.locals), line.target)
+    var code = value.code
+    if not scalar(line.value.kind) and not value.moved {
+        if not value.owned and value.arg.slot >= 0 {
+            set code = append(code, x64_keep(value.arg))
+        }
+        set code = append(code, x64_drop(x64_slot(dst)))
+    }
+    last = len(code) - 1
+    if last >= 0 and value.arg.slot >= len(scope.locals) and code[last].dst == value.arg.slot and line.value.op != "and" and line.value.op != "or" {
+        item = code[last]
+        return put(code, last, X64Op(item.op, dst, item.args, item.extra, item.name))
+    }
+    return append(code, x64_copy(dst, value.arg))
+}
+
+fn x64_move_input(lines: List<IrStatement>, at: Int, locals: List<X64Local>) -> Int {
+    if len(locals) == 0 or not locals[0].owned {
+        return -1
+    }
+    site = locals[0].site
+    var head = lines[at].value
+    while len(head.args) > 0 and not scalar(head.kind) {
+        set head = head.args[0]
+    }
+    if head.op == "local" and head.target == site and not native_uses_after(lines, at + 1, site) {
+        return site
+    }
+    return -1
+}
+
+fn x64_progression(scope: X64Scope, lines: List<IrStatement>, at: Int) -> List<X64Op> {
+    if at < 2 or lines[at].op != "while" or len(lines[at].yes) != 2 or lines[at - 1].op != "var" or lines[at - 2].op != "var" {
+        return []
+    }
+    terms = native_progression(scope.program, lines[at])
+    if len(terms) == 0 {
+        return []
+    }
+    var i = at - 2
+    while i < at {
+        line = lines[i]
+        if line.target == terms[0] {
+            if line.value.op != "list" or len(line.value.args) != 0 {
+                return []
+            }
+        } else if line.target != terms[1] or not cache_integer(line.value, 0) {
+            return []
+        }
+        set i = i + 1
+    }
+    target = x64_local(scope, terms[0])
+    index = x64_local(scope, terms[1])
+    var upper = x64_slot(x64_local(scope, terms[2]))
+    var code = [x64_drop(x64_slot(target))]
+    if terms[3] == 1 {
+        set code = append(code, X64Op("load", index, [upper], 16, ""))
+        set upper = x64_slot(index)
+    }
+    set code = append(code, x64_call(target, "gi_range", [upper]))
+    return append(code, X64Op("load", index, [x64_slot(target)], 16, ""))
+}
+
+fn x64_block(outer: X64Scope, lines: List<IrStatement>, root: Bool) -> X64Block {
+    var locals = outer.locals
+    var code: List<X64Op> = []
+    var terminal = false
+    var i = 0
+    while i < len(lines) and not terminal {
+        line = native_line(outer.program, lines, i, false)
+        scope = X64Scope(outer.program, outer.literals, outer.takes, locals, outer.guarded)
+        var part: List<X64Op> = []
+        if line.op == "while" or line.op == "if" {
+            set part = x64_progression(scope, lines, i)
+            if len(part) == 0 {
+                branch = x64_branch(scope, line)
+                set part = branch.code
+                set terminal = branch.terminal
+            }
+        } else if line.op == "edits" {
+            set part = x64_block(scope, line.yes, false).code
+        } else if line.op == "return" {
+            set part = x64_return(scope, line.value)
+            set terminal = true
+        } else if line.op == "set" {
+            set part = x64_assign(scope, line)
+        } else {
+            var move = -1
+            if root and len(outer.locals) > 0 and not scalar(line.value.kind) {
+                set move = x64_move_input(lines, i, locals)
+            }
+            value = x64_expression(scope, line.value, len(locals), move)
+            set part = value.code
+            if line.op == "fail" {
+                set part = append(part, x64_call(-1, "gi_fail", [value.arg]))
+                set terminal = true
+            } else {
+                var owned = not scalar(line.value.kind) and (line.op == "var" or not value.stable)
+                if value.moved or move >= 0 and cache_named(line.value, move) {
+                    set locals = put(locals, 0, X64Local(move, false, false))
+                    set owned = true
+                } else if owned and not value.owned and value.arg.slot >= 0 {
+                    set part = append(part, x64_keep(value.arg))
+                }
+                if value.arg.slot != len(locals) {
+                    set part = append(part, x64_copy(len(locals), value.arg))
+                }
+                set locals = append(locals, X64Local(line.target, owned, line.op != "var" and not owned))
+            }
+        }
+        var j = 0
+        while j < len(part) {
+            set code = append(code, part[j])
+            set j = j + 1
+        }
+        if line.value.op == "fill" {
+            set i = i + 1
+        }
+        set i = i + 1
+    }
+    if not terminal {
+        set code = x64_merge(code, x64_release(locals, len(outer.locals), -1))
+    }
+    return X64Block(code, terminal)
+}
+
+fn x64_kernel(program: Program, d: Definition) -> List<X64Op> {
+    end = X64Op("return", -1, [x64_slot(0)], 0, "")
+    if native_range(program, d) {
+        return [x64_call(0, "gi_range", [x64_slot(0)]), end]
+    }
+    search = native_substring(program, d)
+    if len(search) > 0 {
+        pair = [x64_slot(search[0]), x64_slot(search[1])]
+        if d.result == "Int" {
+            return [x64_call(0, "gi_text_find_from", append(pair, x64_imm(0))), end]
+        }
+        return [x64_call(0, "gi_contains", pair), end]
+    }
+    order = native_byte_scan(program, d)
+    if len(order) > 0 {
+        return [x64_call(0, "gi_scan", [x64_slot(order[0]), x64_slot(order[1]), x64_slot(order[2])]), end]
+    }
+    return []
+}
+
+fn x64_body(program: Program, id: Int, literals: List<Int>, takes: List<Int>, guarded: Bool) -> List<X64Op> {
+    d = program.definitions[id]
+    kernel = x64_kernel(program, d)
+    if len(kernel) > 0 {
+        return kernel
+    }
+    var parsed = native_return_body(program, d)
+    if not guarded and ir_body_fits(program.file, d) {
+        if len(parsed.lines) == 7 and d.result == "Int" {
+            set parsed = reduction_body(program.file, d, parsed)
+        }
+        set parsed = scalar_records(program, d, native_columns(program, parsed))
+    }
+    if parsed.after != d.end {
+        fail(diagnostic(program.file, d.body, "InternalError  Incomplete x64 function body."))
+    }
+    var locals: List<X64Local> = []
+    var i = 0
+    while i < len(d.fields) {
+        owned = i == 0 and takes[id] != 0
+        set locals = append(locals, X64Local(d.fields[i].position, owned, not owned))
+        set i = i + 1
+    }
+    scope = X64Scope(program, literals, takes, locals, guarded)
+    lowered = x64_block(scope, parsed.lines, true)
+    if not lowered.terminal {
+        fail(diagnostic(program.file, d.body, "InternalError  Missing x64 return."))
+    }
+    if guarded {
+        return x64_merge([x64_call(-1, "gi_enter", []), X64Op("guard", -1, [], 0, "")], lowered.code)
+    }
+    return lowered.code
+}
+
+fn x64_driver(program: Program, entry: Text) -> List<X64Op> {
+    d = program.definitions[native_lookup(program, entry)]
+    count = len(d.fields)
+    var code = [X64Op("arity", -1, [x64_slot(0)], count + 1, "")]
+    var args: List<X64Arg> = []
+    var i = 0
+    while i < count {
+        param = d.fields[i]
+        reader = wire_type(program.file, param.position, param.kind)
+        slot = i + 2
+        set code = append(code, X64Op("load", slot, [x64_slot(1)], (i + 1) * 8, ""))
+        set code = append(code, x64_call(slot, "gi_arg_" + reader, [x64_slot(slot)]))
+        set args = append(args, x64_slot(slot))
+        set i = i + 1
+    }
+    set code = append(code, x64_call(0, "g_" + entry, args))
+    set i = 0
+    while i < count {
+        if d.fields[i].kind == "Text" {
+            set code = append(code, x64_drop(args[i]))
+        }
+        set i = i + 1
+    }
+    printer = wire_type(program.file, d.start + 1, d.result)
+    set code = append(code, x64_call(0, "gi_print_" + printer, [x64_slot(0)]))
+    return append(code, X64Op("return", -1, [x64_slot(0)], 0, ""))
+}

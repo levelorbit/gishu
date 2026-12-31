@@ -1,0 +1,204 @@
+record LinkRegion {
+    section: Int,
+    first: Int,
+    after: Int
+}
+
+fn link_regions(unit: LinkUnit) -> List<LinkRegion> {
+    sizes = [0, len(unit.code), len(unit.rodata), len(unit.data), unit.bss]
+    var regions: List<LinkRegion> = []
+    var section = 1
+    while section <= 4 {
+        var first = 0
+        var i = 0
+        while i < len(unit.symbols) {
+            sym = unit.symbols[i]
+            if sym.section == section and not sym.public and gs_starts(sym.name, ".atom.") {
+                if sym.offset < first or sym.offset % 16 != 0 or sym.offset >= sizes[section] {
+                    fail("InvalidObject  Unordered or unaligned runtime section.")
+                }
+                if sym.offset > first {
+                    set regions = append(regions, LinkRegion(section, first, sym.offset))
+                }
+                set first = sym.offset
+            }
+            set i = i + 1
+        }
+        if first < sizes[section] {
+            set regions = append(regions, LinkRegion(section, first, sizes[section]))
+        }
+        set section = section + 1
+    }
+    return regions
+}
+
+fn link_region(regions: List<LinkRegion>, section: Int, at: Int) -> Int {
+    var low = 0
+    var high = len(regions)
+    while low < high {
+        mid = (low + high) / 2
+        item = regions[mid]
+        if section < item.section or section == item.section and at < item.first {
+            set high = mid
+        } else {
+            set low = mid + 1
+        }
+    }
+    if low == 0 or regions[low - 1].section != section or at > regions[low - 1].after {
+        fail("InvalidObject  Reference outside its runtime section.")
+    }
+    return low - 1
+}
+
+fn link_live_regions(runtime: LinkUnit, app: LinkUnit, regions: List<LinkRegion>, entry: Text) -> List<Int> {
+    index = link_index(runtime.symbols)
+    var live = check_fill(len(regions), 0)
+    var todo: List<Int> = []
+    var i = -1
+    while i < len(app.symbols) {
+        var name = entry
+        if i >= 0 {
+            sym = app.symbols[i]
+            if sym.section == 0 {
+                set name = sym.name
+            } else {
+                set name = ""
+            }
+        }
+        if name != "" {
+            at = link_lookup(index, name)
+            if at >= 0 and runtime.symbols[at].section > 0 {
+                root = runtime.symbols[at]
+                id = link_region(regions, root.section, root.offset)
+                if live[id] == 0 {
+                    set live = put(live, id, 1)
+                    set todo = append(todo, id)
+                }
+            }
+        }
+        set i = i + 1
+    }
+    var heads = check_fill(len(regions), -1)
+    var older: List<Int> = []
+    set i = 0
+    while i < len(runtime.fixups) {
+        fix = runtime.fixups[i]
+        owner = link_region(regions, fix.section, fix.offset)
+        if fix.offset + link_width(fix.kind) > regions[owner].after {
+            fail("InvalidObject  Relocation crosses a runtime section boundary.")
+        }
+        set older = append(older, heads[owner])
+        set heads = put(heads, owner, i)
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(todo) {
+        var j = heads[todo[i]]
+        while j >= 0 {
+            fix = runtime.fixups[j]
+            slot = link_lookup(index, fix.name)
+            if slot < 0 {
+                fail("InvalidObject  Missing relocation symbol '" + fix.name + "'.")
+            }
+            target = runtime.symbols[slot]
+            if target.section > 0 {
+                id = link_region(regions, target.section, target.offset)
+                if live[id] == 0 {
+                    set live = put(live, id, 1)
+                    set todo = append(todo, id)
+                }
+            }
+            set j = older[j]
+        }
+        set i = i + 1
+    }
+    set i = 0
+    while i < len(runtime.symbols) {
+        sym = runtime.symbols[i]
+        if sym.section == 1 and gs_starts(sym.name, ".pdata.") and live[link_region(regions, 1, sym.offset)] != 0 {
+            slot = link_lookup(index, ".unwind." + slice(sym.name, 7, byte_count(sym.name)))
+            if slot < 0 or runtime.symbols[slot].section != 2 {
+                fail("InvalidUnwind  Missing Windows unwind record.")
+            }
+            set live = put(live, link_region(regions, 2, runtime.symbols[slot].offset), 1)
+        }
+        set i = i + 1
+    }
+    return live
+}
+
+fn link_copy_live(source: List<Int>, section: Int, regions: List<LinkRegion>, bases: List<Int>) -> List<Int> {
+    var out: List<Int> = []
+    var i = 0
+    while i < len(regions) {
+        region = regions[i]
+        if region.section == section and bases[i] >= 0 {
+            while len(out) < bases[i] {
+                set out = append(out, 0)
+            }
+            var j = region.first
+            while j < region.after {
+                set out = append(out, source[j])
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    return out
+}
+
+fn link_x64_runtime(runtime: LinkUnit, app: LinkUnit) -> LinkUnit {
+    return link_prune(runtime, app, link_regions(runtime), "gi_start", 16)
+}
+
+fn link_prune(runtime: LinkUnit, app: LinkUnit, regions: List<LinkRegion>, entry: Text, code_alignment: Int) -> LinkUnit {
+    live = link_live_regions(runtime, app, regions, entry)
+    var bases = check_fill(len(regions), -1)
+    var sizes = [0, 0, 0, 0, 0]
+    var i = 0
+    while i < len(regions) {
+        region = regions[i]
+        if live[i] != 0 {
+            var alignment = 16
+            if region.section == 1 {
+                set alignment = code_alignment
+            }
+            at = link_align(sizes[region.section], alignment)
+            set bases = put(bases, i, at)
+            set sizes = put(sizes, region.section, at + region.after - region.first)
+        }
+        set i = i + 1
+    }
+    var symbols: List<LinkSymbol> = []
+    set i = 0
+    while i < len(runtime.symbols) {
+        sym = runtime.symbols[i]
+        if sym.section > 0 {
+            var at = sym.offset
+            if sym.section == 1 and gs_starts(sym.name, ".pend.") {
+                set at = at - 1
+            }
+            id = link_region(regions, sym.section, at)
+            if live[id] != 0 {
+                offset = bases[id] + sym.offset - regions[id].first
+                set symbols = append(symbols, LinkSymbol(sym.name, sym.section, offset, sym.public))
+            }
+        }
+        set i = i + 1
+    }
+    var fixes: List<LinkFix> = []
+    set i = 0
+    while i < len(runtime.fixups) {
+        fix = runtime.fixups[i]
+        id = link_region(regions, fix.section, fix.offset)
+        if live[id] != 0 {
+            offset = bases[id] + fix.offset - regions[id].first
+            set fixes = append(fixes, LinkFix(fix.section, offset, fix.kind, fix.name, fix.addend))
+        }
+        set i = i + 1
+    }
+    code = link_copy_live(runtime.code, 1, regions, bases)
+    rodata = link_copy_live(runtime.rodata, 2, regions, bases)
+    data = link_copy_live(runtime.data, 3, regions, bases)
+    return LinkUnit(code, rodata, data, sizes[4], link_imports(symbols, fixes), fixes)
+}

@@ -129,9 +129,7 @@ fn tu_worker(unit: Unit, d: Decl, workload: TuWorkload, index: Int, limits: Limi
         }
         prepared = ev_engine(unit, index >= 2)
         result = tu_collect(prepared, d, workload, tu_arena(index), limits)
-        payload = "[" + j_quote(result.reason) + "," + text(result.pooled) + "," + text(result.peak) + "," + gs_ints(result.raw)
-        counts = "," + text(result.allocations) + "," + text(result.requested_bytes) + "," + text(result.heap_allocations) + "," + text(result.heap_requested_bytes) + "]"
-        quit = tu_send(index, payload + counts, tu_interrupted(result.reason))
+        quit = tu_send(index, tu_payload(result), tu_interrupted(result.reason))
     }
     status = os_child_status()
     if status == 3 * 256 {
@@ -146,8 +144,7 @@ fn tu_worker(unit: Unit, d: Decl, workload: TuWorkload, index: Int, limits: Limi
     return ""
 }
 
-fn tu_unpack(index: Int) -> TuSamples {
-    raw = os_measure_result(index)
+fn tu_unpack(raw: Text) -> TuSamples {
     if raw == "" {
         return tu_unmetered([], 0, 0, "The timing worker did not return a result")
     }
@@ -228,17 +225,29 @@ fn tu_measure_limited(unit: Unit, name: Text, inputs: List<Int>, max_cases: Int,
         set check = tu_check_worker(interpreted, d, inputs, total, count, budget)
         set stopped = check.stop
     }
-    ready = stopped == "" and os_measure_open()
-    if stopped == "" and not ready {
+    image = os_worker_image()
+    ready = image == "" and stopped == "" and os_measure_open()
+    if image == "" and stopped == "" and not ready {
         set stopped = "Could not reserve shared measurement memory"
     }
+    var isolated: List<TuSamples> = []
     var issues = check.reasons
     var i = 0
     while i < 4 and stopped == "" {
         set stopped = gs_limit(budget, -1, -1)
         if stopped == "" {
+            if image != "" {
+                set isolated = append(isolated, tu_unmetered([], 0, 0, issues[i]))
+            }
             if issues[i] == "" and check.counts[i] == count {
-                issue = tu_worker(interpreted, d, workload, i, budget)
+                var issue = ""
+                if image != "" {
+                    result = tu_spawn(image, interpreted, d, workload, i, budget)
+                    set isolated = put(isolated, i, result)
+                    set issue = result.reason
+                } else {
+                    set issue = tu_worker(interpreted, d, workload, i, budget)
+                }
                 if tu_interrupted(issue) {
                     set stopped = issue
                 } else if issue != "" {
@@ -256,8 +265,10 @@ fn tu_measure_limited(unit: Unit, name: Text, inputs: List<Int>, max_cases: Int,
         var sample = tu_unmetered([], 0, 0, stopped)
         if issues[i] != "" {
             set sample = tu_unmetered([], 0, 0, issues[i])
+        } else if i < measured and image != "" {
+            set sample = isolated[i]
         } else if i < measured {
-            set sample = tu_unpack(i)
+            set sample = tu_unpack(os_measure_result(i))
         }
         set candidates = append(candidates, tu_candidate(i, size, workload, equivalent, check.counts[i], sample))
         set i = i + 1

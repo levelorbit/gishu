@@ -1,0 +1,92 @@
+fn mach_displacement(instruction: Int, scale: Int, range: Int) -> Int {
+    value = instruction / scale % range
+    if value >= range / 2 {
+        return value - range
+    }
+    return value
+}
+
+fn mach_local_branch(instruction: Int, opcode: Int) -> Int {
+    if opcode / 4 % 32 == 5 {
+        return mach_displacement(instruction, 1, 67108864)
+    }
+    if opcode == 84 or opcode % 128 / 2 == 26 {
+        return mach_displacement(instruction, 32, 524288)
+    }
+    if opcode % 128 / 2 == 27 {
+        return mach_displacement(instruction, 32, 16384)
+    }
+    return 0
+}
+
+fn mach_regions(unit: LinkUnit) -> List<LinkRegion> {
+    count = len(unit.code) / 4
+    var through = check_fill(count, 0)
+    var stops = check_fill(count, 0)
+    ret = arm_hex("D65F03C0")
+    trap = arm_hex("D4200000")
+    var pc = 0
+    while pc < count {
+        instruction = link_read32(unit.code, pc * 4)
+        opcode = instruction / 16777216
+        indirect = opcode == 214 and instruction != ret
+        literal_load = opcode % 64 == 24 or opcode % 64 == 28
+        adr = opcode < 128 and opcode % 32 == 16
+        if indirect or literal_load or adr {
+            return []
+        }
+        target = pc + mach_local_branch(instruction, opcode)
+        if target < 0 or target >= count {
+            fail("InvalidObject  Local ARM64 branch leaves runtime code.")
+        }
+        if target != pc {
+            low = ir_min(pc, target)
+            high = ir_max(pc, target)
+            set through = put(through, low, ir_max(high, through[low]))
+        }
+        if opcode / 4 == 5 or instruction == ret or instruction == trap {
+            set stops = put(stops, pc, 1)
+        }
+        set pc = pc + 1
+    }
+    var regions: List<LinkRegion> = []
+    var first = 0
+    var last = 0
+    set pc = 0
+    while pc < count {
+        set last = ir_max(last, through[pc])
+        if pc + 1 == count or last <= pc and stops[pc] != 0 {
+            set regions = append(regions, LinkRegion(1, first * 4, (pc + 1) * 4))
+            set first = pc + 1
+        }
+        set pc = pc + 1
+    }
+    if len(unit.rodata) > 0 {
+        set regions = append(regions, LinkRegion(2, 0, len(unit.rodata)))
+    }
+    if len(unit.data) > 0 {
+        set regions = append(regions, LinkRegion(3, 0, len(unit.data)))
+    }
+    if unit.bss > 0 {
+        set regions = append(regions, LinkRegion(4, 0, unit.bss))
+    }
+    return regions
+}
+
+fn macho_prune(runtime: LinkUnit, app: LinkUnit) -> LinkUnit {
+    if len(runtime.code) % 4 != 0 {
+        fail("InvalidObject  Expected whole ARM64 instructions.")
+    }
+    var i = 0
+    while i < len(runtime.fixups) {
+        if runtime.fixups[i].addend != 0 {
+            return runtime
+        }
+        set i = i + 1
+    }
+    regions = mach_regions(runtime)
+    if len(regions) == 0 {
+        return runtime
+    }
+    return link_prune(runtime, app, regions, "_main", 4)
+}

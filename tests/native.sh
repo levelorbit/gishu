@@ -8,11 +8,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 suite="$sandbox/Hellfire Native"
 mkdir -p "$suite/build"
-cp -R "$root/hellfire" "$root/README.md" "$root/LICENSE" "$root/docs" "$root/editors" "$root/std" "$root/compiler" \
+cp "$root/tools/reference.sh" "$suite/hellfire"
+cp -R "$root/README.md" "$root/LICENSE" "$root/docs" "$root/editors" "$root/std" "$root/compiler" \
     "$root/runtime" "$root/engine" "$root/tools" "$root/examples" "$root/tests" "$suite"
-if [ ! -x "$root/build/hellfirec" ]; then "$root/hellfire" bootstrap; fi
-cp "$root/build/hellfirec" "$suite/build"
-cp -R "$root/bootstrap" "$sandbox/"
+(
+    cd "$root"
+    . ./tools/verified-seed.sh
+    verified_seed "$suite/build/hellfirec" "${HELLFIRE_SEED:-}"
+)
 cd "$suite"
 root=$suite
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -80,7 +83,9 @@ passed
 
 cp build/hellfirec "$sandbox/previous"
 reject 'Missing or non-executable bootstrap/hellfirec' ./hellfire bootstrap
-mv "$sandbox/bootstrap" .
+mkdir bootstrap
+cp "$sandbox/previous" bootstrap/hellfirec
+shasum -a 256 bootstrap/hellfirec >bootstrap/SHA256SUMS
 mkdir "$sandbox/failed-digest"
 printf '%s\n' '#!/bin/sh' 'cat bootstrap/SHA256SUMS' 'exit 1' >"$sandbox/failed-digest/shasum"
 chmod +x "$sandbox/failed-digest/shasum"

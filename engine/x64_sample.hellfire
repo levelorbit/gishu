@@ -1,0 +1,29 @@
+fn x64_monitor(body: List<X64Op>, subject: Text) -> List<X64Op> {
+    var i = 0
+    while i < len(body) {
+        op = body[i]
+        if op.op == "call" and op.name == "g_" + subject {
+            return put(body, i, x64_call(op.dst, "gi_sample", op.args))
+        }
+        set i = i + 1
+    }
+    fail("MissingEntry  Cannot time the function " + subject + ".")
+}
+
+fn x64_sample(d: Definition, mode: Text) -> List<X64Op> {
+    var args: List<X64Arg> = []
+    count = len(d.fields)
+    while len(args) < count {
+        set args = append(args, x64_slot(len(args)))
+    }
+    call = x64_call(count, "g_" + d.name, args)
+    value = x64_slot(count)
+    if mode == "counted" {
+        return [x64_call(-1, "gi_count_start", []), call, x64_call(-1, "gi_count_stop", []), X64Op("return", -1, [value], 0, "")]
+    }
+    var pointer = 1
+    if scalar(d.result) {
+        set pointer = 0
+    }
+    return [x64_call(-1, "gi_trial_begin", [x64_imm(pointer)]), call, x64_call(-1, "gi_trial_step", [value]), x64_jump(-3)]
+}

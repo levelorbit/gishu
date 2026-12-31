@@ -103,7 +103,7 @@ fn sp_arguments(inputs: List<Int>) -> List<Text> {
     return words
 }
 
-fn sp_review(folder: Text, unit: Unit, request: SpRequest, limits: Limits) -> SpAudit {
+fn sp_review(work: AppWorkspace, unit: Unit, request: SpRequest, limits: Limits) -> SpAudit {
     scene = request.scene
     literals = sp_literals(unit, scene)
     var inputs = vr_first(scene.params)
@@ -128,7 +128,7 @@ fn sp_review(folder: Text, unit: Unit, request: SpRequest, limits: Limits) -> Sp
             set inputs = tu_next(scene.params, inputs)
             set batch = batch + 1
         }
-        run = app_execute(folder, 0, "batch", [text(count), text(batch)], limits)
+        run = app_execute(work, 0, "batch", [text(count), text(batch)], limits)
         if run.status < 0 {
             return SpAudit(count, [], "", run.diagnostic_text)
         }
@@ -136,7 +136,7 @@ fn sp_review(folder: Text, unit: Unit, request: SpRequest, limits: Limits) -> Sp
             var witness = first
             var i = 0
             while i < batch {
-                single = app_execute(folder, 0, "batch", [text(count + i), "1"], limits)
+                single = app_execute(work, 0, "batch", [text(count + i), "1"], limits)
                 if single.status < 0 {
                     return SpAudit(count, [], "", single.diagnostic_text)
                 }
@@ -153,7 +153,10 @@ fn sp_review(folder: Text, unit: Unit, request: SpRequest, limits: Limits) -> Sp
     return SpAudit(count, [], "", gs_limit(limits, -1, -1))
 }
 
-fn sp_audit(folder: Text, unit: Unit, request: SpRequest, limits: Limits) -> SpAudit {
+fn sp_audit(work: AppWorkspace, unit: Unit, request: SpRequest, limits: Limits) -> SpAudit {
+    if os_worker_image() != "" {
+        return sp_review(work, unit, request, limits)
+    }
     if not os_measure_open() {
         return SpAudit(0, [], "", "Could not reserve shared measurement memory")
     }
@@ -161,7 +164,7 @@ fn sp_audit(folder: Text, unit: Unit, request: SpRequest, limits: Limits) -> SpA
         if not os_measure_quiet() {
             failed = os_done(2)
         }
-        audit = sp_review(folder, unit, request, limits)
+        audit = sp_review(work, unit, request, limits)
         payload = "[" + text(audit.checked) + "," + gs_ints(audit.inputs) + "," + j_quote(audit.failure) + "," + j_quote(audit.stop) + "]"
         quit = tu_send(0, payload, false)
     }

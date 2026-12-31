@@ -1,0 +1,127 @@
+fn standalone_target(target: Text) -> Text {
+    if target != "macos-arm64" and target != "linux-x64" and target != "windows-x64" {
+        fail("UnsupportedTarget  Choose macos-arm64, linux-x64 or windows-x64.")
+    }
+    return target
+}
+
+fn standalone_x64_parts(app: LinkUnit, engine: Bool) -> List<Text> {
+    if engine {
+        return ["x64", "xhost", "xmeasure", "xmain"]
+    }
+    var i = 0
+    while i < len(app.symbols) {
+        sym = app.symbols[i]
+        if sym.section == 0 and gs_starts(sym.name, "g_") {
+            return ["x64", "xhost"]
+        }
+        set i = i + 1
+    }
+    return ["x64"]
+}
+
+fn standalone_arm_runtime(bundle: Bundle, engine: Bool, variant: Text, mode: Text) -> LinkUnit {
+    var units: List<LinkUnit> = []
+    var host = bundle_text(bundle, "host.s")
+    var values = bundle_text(bundle, "values.s") + "\n" + bundle_text(bundle, "filter.s")
+    if variant == "chunks64" {
+        set values = ".set Lchunk_bits, 6\n" + values
+    } else if variant == "chunks512" {
+        set values = ".set Lchunk_bits, 9\n" + values
+    }
+    if engine {
+        set host = ".set GS_ENGINE, 1\n" + host
+    }
+    if engine or mode == "counted" {
+        set values = ".set GS_ARENA, 1\n" + values
+    }
+    set units = append(units, arm_runtime(host, "host.s"))
+    set units = append(units, arm_runtime(values, "values.s"))
+    set units = append(units, arm_runtime(bundle_text(bundle, "service.s"), "service.s"))
+    if engine {
+        names = ["arena.s", "measure.s", "trial.s", "darwin.s", "engine.s"]
+        var i = 0
+        while i < len(names) {
+            set units = append(units, arm_runtime(bundle_text(bundle, names[i]), names[i]))
+            set i = i + 1
+        }
+    }
+    if mode == "timed" {
+        set units = append(units, arm_runtime(bundle_text(bundle, "clock.s"), "clock.s"))
+    } else if mode == "counted" {
+        set units = append(units, arm_runtime(bundle_text(bundle, "account.s"), "account.s"))
+        set units = append(units, arm_runtime(bundle_text(bundle, "arena.s"), "arena.s"))
+    }
+    return link_merge(units)
+}
+
+fn standalone_runtime(bundle: Bundle, target: Text, engine: Bool, app: LinkUnit) -> LinkUnit {
+    if target == "macos-arm64" {
+        return standalone_arm_runtime(bundle, engine, "", "")
+    }
+    return standalone_x64_runtime(bundle, target, standalone_x64_parts(app, engine))
+}
+
+fn standalone_x64_runtime(bundle: Bundle, target: Text, parts: List<Text>) -> LinkUnit {
+    var units: List<LinkUnit> = []
+    var i = 0
+    while i < len(parts) {
+        data = bundle_bytes(bundle, target + "-" + parts[i] + ".o")
+        if target == "linux-x64" {
+            set units = append(units, elf_read(data))
+        } else {
+            set units = append(units, coff_read(data))
+        }
+        set i = i + 1
+    }
+    if len(parts) == 1 {
+        values = units[0]
+        code = link_pad(values.code, link_align(len(values.code), 16))
+        rodata = link_pad(values.rodata, link_align(len(values.rodata), 16))
+        data = link_pad(values.data, link_align(len(values.data), 16))
+        set units = [LinkUnit(code, rodata, data, link_align(values.bss, 16), values.symbols, values.fixups)]
+    }
+    return link_merge(units)
+}
+
+fn standalone_merge(app: LinkUnit, bundle: Bundle, target: Text, engine: Bool, payload: List<Int>) -> LinkUnit {
+    runtime = standalone_runtime(bundle, target, engine, app)
+    var parts = [app]
+    if target == "macos-arm64" {
+        set parts = append(parts, macho_prune(runtime, app))
+    } else {
+        set parts = append(parts, link_x64_runtime(runtime, app))
+    }
+    if engine {
+        set parts = append(parts, bundle_unit(payload, target))
+    }
+    return link_merge(parts)
+}
+
+fn standalone_link(image: LinkUnit, target: Text) -> List<Int> {
+    if target == "macos-arm64" {
+        return macho_executable(image)
+    }
+    if target == "windows-x64" {
+        return pe_executable(image)
+    }
+    return elf_executable(image)
+}
+
+fn standalone_unit(program: Program, entry: Text, target: Text) -> LinkUnit {
+    if target == "macos-arm64" {
+        return arm_unit(compile_native(program, entry))
+    }
+    return x64_unit(program, entry, false, target == "windows-x64")
+}
+
+fn standalone_object(program: Program, entry: Text, target: Text) -> List<Int> {
+    if target == "macos-arm64" {
+        return arm_native_object(native_library(program, entry))
+    }
+    unit = x64_unit(program, entry, true, target == "windows-x64")
+    if target == "windows-x64" {
+        return pe_object(unit)
+    }
+    return elf_object(unit)
+}

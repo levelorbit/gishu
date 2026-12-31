@@ -23,5 +23,6 @@ _main:
 .globl _gi_fail
 _gi_fail:
     bl _g_gs_error
-    bl __exit
+    // Let the driver release any outstanding temporary files.
+    bl _exit
     brk #0

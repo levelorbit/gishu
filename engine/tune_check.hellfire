@@ -147,6 +147,9 @@ fn tu_check_failed(reason: Text) -> TuCheck {
 }
 
 fn tu_check_worker(unit: Unit, d: Decl, inputs: List<Int>, total: Text, count: Int, limits: Limits) -> TuCheck {
+    if os_worker_image() != "" {
+        return tu_cross_check(unit, d, inputs, total, count, limits)
+    }
     if not os_measure_open() {
         return tu_check_failed("Could not reserve shared measurement memory")
     }

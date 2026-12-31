@@ -44,7 +44,7 @@ fn app_baseline_stop(baseline: AppObservation, comparing: Bool) -> Text {
     return ""
 }
 
-fn app_check_cases(folder: Text, schedule: AppSchedule, limits: Limits, artifacts: List<Text>, comparing: Bool, timed: Int) -> AppChecks {
+fn app_check_cases(work: AppWorkspace, schedule: AppSchedule, limits: Limits, artifacts: List<Text>, comparing: Bool, timed: Int) -> AppChecks {
     count = len(artifacts)
     var checked = check_fill(count, 0)
     missing = AppObservation(-1, "", "")
@@ -63,7 +63,7 @@ fn app_check_cases(folder: Text, schedule: AppSchedule, limits: Limits, artifact
     var failures = 0
     while visits < schedule.count and stop == "" and (not comparing or active[1]) {
         values = app_case(schedule, visits)
-        baseline = app_execute(folder, 0, "application", values, limits)
+        baseline = app_execute(work, 0, "application", values, limits)
         set stop = app_baseline_stop(baseline, comparing)
         if stop == "" {
             set checked = put(checked, 0, checked[0] + 1)
@@ -72,7 +72,7 @@ fn app_check_cases(folder: Text, schedule: AppSchedule, limits: Limits, artifact
             set i = 1
             while i < count and stop == "" {
                 if active[i] {
-                    observed = app_execute(folder, i, "application", values, limits)
+                    observed = app_execute(work, i, "application", values, limits)
                     if observed.status < 0 {
                         set stop = observed.diagnostic_text
                     } else {
