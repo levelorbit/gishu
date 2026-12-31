@@ -108,21 +108,29 @@ fn x64_immediate(reg: Int, n: Int) -> List<Int> {
     return link_u64([72 + reg / 8, 184 + reg % 8], n)
 }
 
-fn x64_source(abi: X64ABI, arg: X64Arg, reg: Int, places: List<Int>) -> List<Int> {
+fn x64_local_memory(opcode: Int, reg: Int, place: Int, size: Int) -> List<Int> {
+    offset = place * 8
+    if offset < -128 and size + offset < 128 {
+        return x64_memory(opcode, reg, 4, size + offset)
+    }
+    return x64_memory(opcode, reg, 5, offset)
+}
+
+fn x64_source(abi: X64ABI, arg: X64Arg, reg: Int, layout: X64Layout) -> List<Int> {
     if arg.slot == -1 {
         return x64_immediate(reg, arg.number)
     }
     if arg.slot == -2 {
         return [72 + reg / 8 * 4, 141, reg % 8 * 8 + 5, 0, 0, 0, 0]
     }
-    place = places[arg.slot]
+    place = layout.places[arg.slot]
     if place > 0 {
         return x64_move(reg, place)
     }
     if place == 0 {
         return x64_memory(139, reg, 5, 16 + x64_stack(abi, arg.slot))
     }
-    return x64_memory(139, reg, 5, place * 8)
+    return x64_local_memory(139, reg, place, layout.size)
 }
 
 fn x64_stack_probe(size: Int) -> List<Int> {
@@ -376,19 +384,19 @@ fn x64_unwind(frame: X64Frame) -> List<Int> {
     return data
 }
 
-fn x64_input(abi: X64ABI, i: Int, place: Int) -> List<Int> {
+fn x64_input(abi: X64ABI, i: Int, layout: X64Layout) -> List<Int> {
+    place = layout.places[i]
     if place > 0 {
         if i < len(abi.registers) {
             return x64_move(place, abi.registers[i])
         }
         return x64_memory(139, place, 5, 16 + x64_stack(abi, i))
     }
-    offset = place * 8
     if i < len(abi.registers) {
-        return x64_memory(137, abi.registers[i], 5, offset)
+        return x64_local_memory(137, abi.registers[i], place, layout.size)
     }
     load = x64_memory(139, 0, 5, 16 + x64_stack(abi, i))
-    return link_append(load, x64_memory(137, 0, 5, offset))
+    return link_append(load, x64_local_memory(137, 0, place, layout.size))
 }
 
 fn x64_cc(op: Text) -> Int {
@@ -640,7 +648,7 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
     var i = 0
     while i < count {
         if layout.places[i] != 0 {
-            input = x64_input(abi, i, layout.places[i])
+            input = x64_input(abi, i, layout)
             var k = 0
             while k < len(input) {
                 set data = append(data, input[k])
@@ -722,7 +730,7 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
                 }
             }
             if arg.slot < 0 or reg == 0 or layout.places[arg.slot] != reg {
-                var part = x64_source(abi, arg, reg, layout.places)
+                var part = x64_source(abi, arg, reg, layout)
                 if arg.slot == -2 {
                     set fixups = append(fixups, x64_fix(len(data) + 3, ".str." + text(arg.number)))
                 }
@@ -814,7 +822,7 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
             if destination > 0 {
                 set store = x64_move(destination, output)
             } else {
-                set store = x64_memory(137, output, 5, destination * 8)
+                set store = x64_local_memory(137, output, destination, layout.size)
             }
             set j = 0
             while j < len(store) {

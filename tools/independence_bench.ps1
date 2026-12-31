@@ -29,7 +29,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $windowsEmit = @{
     checkpoint = '0688ab6097b02b9728cb0111e2da7cfed5083de0775f77f7564f74f75bd796a0'
-    candidate = '62b60335d1dbaf63e58f4ac68b4d286aa4c9523e2c3e616198b3e1b234f492b8'
+    candidate = '8dfd973dc72da503b00f40f248bab72def9322b3e16ebdb7e23ce1c96a176c15'
 }
 if (!$Source) { $Source = Split-Path -Parent $PSScriptRoot }
 if (!$Fixtures) { $Fixtures = $Source }

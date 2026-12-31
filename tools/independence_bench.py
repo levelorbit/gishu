@@ -39,11 +39,11 @@ EMIT = {
     },
     "linux-x64": {
         "checkpoint": "ae177eebdbe5cc413676753b3409bdaeee937912b3bfcf2619a0cd6b727d71ed",
-        "candidate": "d22d915a4a647ff288b8a0896bf27b209fab9799017c0b6120cd11ed1b5ea888",
+        "candidate": "24410fe4d96e781365fc560de87c6440561f55f7f4ac13fd5c04ea35155b076c",
     },
     "windows-x64": {
         "checkpoint": "0688ab6097b02b9728cb0111e2da7cfed5083de0775f77f7564f74f75bd796a0",
-        "candidate": "62b60335d1dbaf63e58f4ac68b4d286aa4c9523e2c3e616198b3e1b234f492b8",
+        "candidate": "8dfd973dc72da503b00f40f248bab72def9322b3e16ebdb7e23ce1c96a176c15",
     },
 }
 EXE = ".exe" if os.name == "nt" else ""

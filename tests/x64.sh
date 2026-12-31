@@ -16,6 +16,17 @@ fn mix(a: Int, b: Int) -> Int {
     return (a + b) * 17 - 7
 }
 
+fn fold8(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int {
+    return a + b + c + d + e + f + g + h
+}
+
+fn wide(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int {
+    return fold8(mix(h, a), mix(h, b), mix(h, c), mix(h, d),
+                 mix(h, e), mix(h, f), mix(h, g),
+                 fold8(mix(a, h), mix(b, h), mix(c, h), mix(d, h),
+                       mix(e, h), mix(f, h), mix(g, h), mix(h, h))) + mix(h, h)
+}
+
 fn sparse(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int {
     return mix(h, a) + mix(h, e)
 }
@@ -68,6 +79,7 @@ fn main(s: Text, n: Int, mode: Int) -> Text fails(Rejected) {
     if mode == 6 { return text(live(5, n, 7, 3, 11, 2, 4, 9, 13)) }
     if mode == 7 { return text(live(n, -1, 7, 3, 11, 2, 4, 9, 13)) }
     if mode == 8 { return text(relay(1, 2, 3, 4, 5, 6, 7, n)) }
+    if mode == 9 { return text(wide(1, 2, 3, 4, 5, 6, 7, n)) }
     var items: List<Text> = []
     var i = 0
     while i < 3 {
@@ -166,6 +178,10 @@ for target in linux-x64 windows-x64; do
         expect 360 x 8 8
         expect -966 x -31 8
         reject Overflow 9223372036854775807 8
+        # Spills and outgoing stack arguments must not overlap incoming arguments.
+        expect 3288 x 8 9
+        expect -8646 x -31 9
+        reject Overflow 9223372036854775807 9
         program="$chains"
         expect 64000 3 á true
         expect 96000 3 á false
