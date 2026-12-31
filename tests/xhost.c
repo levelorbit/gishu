@@ -14,7 +14,7 @@ extern GiWord g_os_meter_heap(void), g_os_meter_heap_bytes(void);
 extern GiWord g_os_line(void), g_os_packet(GiWord), g_os_print(GiWord, GiWord);
 extern GiWord g_os_info(GiWord), g_os_scalar(GiWord), g_os_context(GiWord), g_os_current(void);
 extern GiWord g_os_sha(GiWord), g_os_sha_bytes(GiWord, GiWord, GiWord);
-extern GiWord g_os_read(GiWord), g_os_read_bytes(GiWord), g_os_exists(GiWord), g_os_remove(GiWord);
+extern GiWord g_os_read(GiWord), g_os_exists(GiWord), g_os_remove(GiWord);
 extern GiWord g_os_read_prefix(GiWord, GiWord);
 extern GiWord g_os_open_input(GiWord), g_os_next_line(GiWord), g_os_close_input(GiWord);
 extern GiWord g_os_save(GiWord, GiWord, GiWord), g_os_publish(GiWord, GiWord, GiWord);
@@ -106,7 +106,7 @@ static void files(void) {
         if (limit >= 2) check(gi_at(prefix, 1) == 255);
         gi_drop(prefix);
     }
-    GiWord raw = g_os_read_bytes(gi_retain(name));
+    GiWord raw = g_os_read_prefix(gi_retain(name), INT64_MAX);
     check(gi_byte_count(raw) == 3 && gi_at(raw, 0) == 0 && gi_at(raw, 1) == 255 && gi_at(raw, 2) == 1);
     gi_drop(raw);
     GiWord encoded = gi_sequence(GI_INTS, 5);

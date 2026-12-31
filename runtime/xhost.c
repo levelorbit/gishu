@@ -224,8 +224,6 @@ GiWord g_os_read_prefix(GiWord path, GiWord limit) {
     return result;
 }
 
-GiWord g_os_read_bytes(GiWord path) { return g_os_read_prefix(path, INT64_MAX); }
-
 /* LSP requests interleave newline-terminated headers with exact byte counts.
    Never consume part of the next packet. */
 GiWord g_os_packet(GiWord count) {

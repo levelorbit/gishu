@@ -26,6 +26,10 @@ host fn os_save(path: Text, data: Text, replace: Bool) -> Bool
 host fn os_child() -> Bool
 host fn os_child_status() -> Int
 
+fn os_read_bytes(path: Text) -> List<Int> {
+    return os_read_prefix(path, 9223372036854775807)
+}
+
 fn gs_tool() -> Int {
     parent = os_temp()
     if not os_save(parent, "owned", false) { return 2 }

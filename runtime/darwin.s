@@ -128,11 +128,6 @@ _g_os_publish:
     ldp x29, x30, [sp], #32
     b _g_os_save
 
-.globl _g_os_read_bytes
-_g_os_read_bytes:
-    mov x1, #0x7fffffffffffffff
-    b _g_os_read_prefix
-
 .globl _g_os_read_prefix
 _g_os_read_prefix:
     tbz x1, #63, 1f
