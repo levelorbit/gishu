@@ -10,6 +10,9 @@ extern GiWord gi_add(GiWord, GiWord), gi_div(GiWord, GiWord), gi_mod(GiWord, GiW
 extern GiWord gi_put(GiWord, GiWord, GiWord, GiWord), gi_equal(GiWord, GiWord);
 extern GiWord gi_text_upper(GiWord), gi_text_fold(GiWord), gi_text_nfc(GiWord);
 extern GiWord gi_slice(GiWord, GiWord, GiWord), gi_text_join(GiWord, GiWord);
+extern GiWord gi_append_slice(GiWord, GiWord, GiWord, GiWord);
+extern GiWord gi_concat_int(GiWord, GiWord, GiWord), gi_filter_count(GiWord, GiWord, GiWord);
+extern GiWord gi_text_find_from(GiWord, GiWord, GiWord);
 extern int gi_print_text(GiWord);
 extern void gi_trial_begin(GiWord);
 extern void gi_trial_step(GiWord);
@@ -44,7 +47,70 @@ static void *zeros(size_t n, size_t width) { ++live; return calloc(n, width); }
 static void *resize(void *p, size_t n) { live += !p; return realloc(p, n); }
 static void release(void *p) { live -= p != NULL; free(p); }
 
+static void text_ownership(void) {
+    char source[600];
+    memset(source, 'x', sizeof source);
+    source[5] = ':';
+    source[599] = ':';
+    GiWord s = gi_string(source, sizeof source), needle = text(":");
+    for (GiWord i = 0; i <= 600; ++i) {
+        check(gi_text_find_from(s, needle, i) == (i <= 5 ? 5 : i < 600 ? 599 : -1));
+    }
+
+    /* Repeated short fields across empty cells can share one Text.
+       A retained field must outlive the list without pinning its siblings. */
+    GiWord rows = gi_sequence(GI_REFS, 0);
+    for (int i = 0; i < 2000; ++i) rows = gi_append_slice(rows, s, 0, i % 2 ? 0 : 6);
+    check(gi_count(rows) == 2000 && gi_filter_count(rows, needle, 0) == 1000);
+    check(live < 100);
+    GiWord sparse = gi_append(gi_append(gi_sequence(GI_INTS, 0), 2, 0), 3, 0);
+    check(gi_filter_count(rows, needle, sparse) == 1);
+    gi_drop(sparse);
+    GiWord kept = gi_retain(gi_at(rows, 64));
+    check(gi_header(kept)->capacity == 6);
+    expect_text(gi_concat(gi_retain(kept), needle), "xxxxx::");
+    check(gi_count(gi_at(rows, 66)) == 6);
+    GiWord next = gi_append_slice(gi_retain(rows), s, 0, sizeof source);
+    check(gi_count(rows) == 2000 && gi_count(next) == 2001 && gi_at(next, 2000) == s);
+    gi_drop(rows);
+    gi_drop(next);
+    expect_text(gi_concat(kept, needle), "xxxxx::");
+
+    /* Matching endpoints do not imply matching contents. Include a NUL
+       and compare a retained row after releasing all other references. */
+    GiWord cells = gi_string("a\0aa_a", 6);
+    rows = gi_sequence(GI_REFS, 0);
+    for (int i = 0; i < 100; ++i) {
+        GiWord start = (i % 2) * 3;
+        rows = gi_append_slice(rows, cells, start, start + 3);
+        check(!memcmp(gi_data(gi_at(rows, i)), gi_data(cells) + start, 3));
+    }
+    kept = gi_retain(gi_at(rows, 30));
+    gi_drop(cells);
+    gi_drop(rows);
+    check(gi_count(kept) == 3 && !memcmp(gi_data(kept), "a\0a", 3));
+    gi_drop(kept);
+
+    rows = gi_sequence(GI_REFS, 0);
+    for (int w = 0; w <= 520; ++w) {
+        rows = gi_append_slice(rows, s, 1, 1 + w);
+        GiWord part = gi_at(rows, w);
+        check(gi_count(part) == w && !memcmp(gi_data(part), source + 1, (size_t)w));
+        GiWord label = gi_concat_int(part, INT64_MIN, part);
+        check(gi_count(label) == 2*w + 20);
+        check(!memcmp(gi_data(label), source + 1, (size_t)w));
+        check(!memcmp(gi_data(label) + w, "-9223372036854775808", 20));
+        check(!memcmp(gi_data(label) + w + 20, source + 1, (size_t)w));
+        gi_drop(label);
+    }
+    gi_drop(rows);
+    expect_text(gi_concat_int(needle, 0, needle), ":0:");
+    gi_drop(needle);
+    gi_drop(s);
+}
+
 static void values(void) {
+    text_ownership();
     GiWord empty = gi_sequence(~(GiWord)0, 0);
     check(gi_header(empty)->kind == -1 && gi_count(empty) == 0);
     gi_drop(empty);
@@ -63,6 +129,10 @@ static void values(void) {
     gi_drop(copy);
     gi_drop(rows);
     check(gi_header(one)->refs == 1 && gi_header(two)->refs == 1);
+    rows = gi_append(gi_sequence(GI_REFS, 0), gi_retain(one), 1);
+    check(gi_put(rows, 0, gi_retain(two), 1) == rows && gi_at(rows, 0) == two);
+    check(gi_header(one)->refs == 1 && gi_header(two)->refs == 2);
+    gi_drop(rows);
     GiWord tagged = gi_append(gi_append(gi_empty(), gi_retain(one), 1), gi_retain(two), 1);
     GiWord packed = gi_sequence(~(GiWord)3, 2);
     gi_words(packed)[0] = one;
@@ -104,6 +174,8 @@ int main(int argc, char **argv) {
             return 2;
         }
         if (!strcmp(argv[1], "boundary")) return (int)gi_slice(text("猫"), 0, 1);
+        if (!strcmp(argv[1], "slice-boundary")) return (int)gi_append_slice(gi_sequence(GI_REFS, 0), text("猫"), 1, 3);
+        if (!strcmp(argv[1], "slice-order")) return (int)gi_append_slice(gi_sequence(GI_REFS, 0), text("猫"), 1, 4);
         if (!strcmp(argv[1], "fail")) gi_fail(text("UserFailure"));
         if (!strcmp(argv[1], "handled")) {
             gi_error_handler = handle_error;
@@ -118,7 +190,15 @@ int main(int argc, char **argv) {
         check(gi_enter());
         gi_leave();
     }
-    check(gi_div(-7, 2) == -3 && gi_mod(-7, 2) == -1);
+    GiWord inputs[] = {INT64_MIN, INT64_MAX, -7, -1, 0, 1, 2, 16, 23};
+    for (size_t i = 0; i < sizeof inputs / sizeof *inputs; ++i) {
+        for (size_t j = 0; j < sizeof inputs / sizeof *inputs; ++j) {
+            GiWord a = inputs[i], b = inputs[j];
+            if (b && !(a == INT64_MIN && b == -1)) {
+                check(gi_div(a, b) == a / b && gi_mod(a, b) == a % b);
+            }
+        }
+    }
     check(!gi_valid_utf8((const unsigned char *)"\xed\xa0\x80", 3));
     check(!gi_valid_utf8((const unsigned char *)"\xc0\x80", 2));
     check(!gi_valid_utf8((const unsigned char *)"\xf4\x90\x80\x80", 4));

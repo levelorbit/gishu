@@ -70,6 +70,48 @@ static int gi_write_line(const void *, size_t);
 #define gi_free(p) (gi_allocator ? gi_allocator->release(p) : free(p))
 #include "portable.c"
 
+/* Reuse equal short fields without keeping the rest of the input alive.
+   Search up to eight recent rows. Once the list grows, check only the
+   nearest two when the most recent field has a single owner. */
+static GiWord gi_text_row(GiWord rows, const unsigned char *p, GiWord width) {
+    GiWord n = gi_byte_count(rows);
+    if (width > 0 && width <= 32 && n && gi_header(rows)->kind == GI_REFS) {
+        const GiWord *recent = gi_words(rows) + n;
+        GiWord count = n <= 8 ? n : (gi_header(recent[-1])->refs == 1 ? 2 : 8);
+        while (count--) {
+            GiWord v = *--recent;
+            if (gi_byte_count(v) != width || gi_data(v)[0] != p[0] ||
+                gi_data(v)[width - 1] != p[width - 1]) continue;
+            if (width <= 2 || !memcmp(gi_data(v) + 1, p + 1, (size_t)width - 2))
+                return gi_retain(v);
+        }
+    }
+    GiWord value = gi_sequence(GI_TEXT, width);
+    gi_copy_piece(gi_data(value), p, (size_t)width);
+    return value;
+}
+
+GiWord gi_append_slice(GiWord rows, GiWord text, GiWord start, GiWord end) {
+    gi_check_slice(text, start, end);
+    GiWord width = end - start;
+    GiWord value = width == gi_byte_count(text) ? gi_retain(text) :
+        gi_text_row(rows, gi_data(text) + start, width);
+    return gi_append(rows, value, 1);
+}
+
+/* Borrow both Text operands and allocate a single result. */
+GiWord gi_concat_int(GiWord prefix, GiWord number, GiWord suffix) {
+    char digits[24];
+    size_t count = gi_decimal(digits + sizeof digits, number);
+    GiWord a = gi_byte_count(prefix), b = gi_byte_count(suffix);
+    GiWord result = gi_sequence(GI_TEXT, gi_add(gi_add(a, (GiWord)count), b));
+    unsigned char *p = gi_data(result);
+    gi_copy_piece(p, gi_data(prefix), (size_t)a);
+    gi_copy_piece(p + a, (const unsigned char *)digits + sizeof digits - count, count);
+    gi_copy_piece(p + a + count, gi_data(suffix), (size_t)b);
+    return result;
+}
+
 #ifdef GI_LINUX_ICU
 /* Linux distributions ship libicuuc.so.NN and symbols suffixed with _NN.
    Load only on the first non-ASCII conversion. ASCII needs no ICU. */
@@ -115,6 +157,7 @@ static void gi_resolve_icu(void) {
     GI_ICU(gi_from_utf8, "u_strFromUTF8");
     GI_ICU(gi_to_utf8, "u_strToUTF8");
 #undef GI_ICU
+    gi_prepare_case();
 }
 
 static void gi_linux_icu(void) {

@@ -38,6 +38,8 @@ reject Bounds put-low
 reject Bounds put-high
 reject StackLimit depth
 reject Utf8Boundary boundary
+reject Utf8Boundary slice-boundary
+reject Bounds slice-order
 reject UserFailure fail
 reject Handled handled
 reject 'Expected Int' 9223372036854775808

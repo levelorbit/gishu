@@ -51,8 +51,12 @@
 /* Native code calls these directly. Keep the rest private so unused
    specializations disappear when building the shared runtime. */
 #  define GI_ENTRY
+#  define GI_PIECE GI_BOUNDARY
+#  define gi_copy_fixed __builtin_memcpy
 #else
 #  define GI_ENTRY GI_LOCAL
+#  define GI_PIECE inline
+#  define gi_copy_fixed memcpy
 #  define gi_malloc malloc
 #  define gi_calloc calloc
 #  define gi_realloc realloc
@@ -169,12 +173,29 @@ GI_ENTRY GiWord gi_mul(GiWord a, GiWord b) {
 #endif
 }
 
+#ifdef GI_NATIVE_X64
+/* Only zero and -1 can make a signed divide instruction fault. */
+GI_LOCAL GI_COLD GI_NOINLINE GiWord gi_edge_divisor(GiWord a, GiWord b, int remainder) {
+    if (!b) gi_fault("DivideByZero");
+    GiWord quotient = gi_sub(0, a);
+    return remainder ? 0 : quotient;
+}
+GI_ENTRY GiWord gi_div(GiWord a, GiWord b) {
+    if ((uint64_t)b + 1 <= 1) return gi_edge_divisor(a, b, 0);
+    return a / b;
+}
+GI_ENTRY GiWord gi_mod(GiWord a, GiWord b) {
+    if ((uint64_t)b + 1 <= 1) return gi_edge_divisor(a, b, 1);
+    return a % b;
+}
+#else
 GI_LOCAL void gi_divisor(GiWord a, GiWord b) {
     if (!b) gi_fault("DivideByZero");
     if (b == -1 && a == INT64_MIN) gi_fault("Overflow");
 }
 GI_ENTRY GiWord gi_div(GiWord a, GiWord b) { gi_divisor(a, b); return a / b; }
 GI_ENTRY GiWord gi_mod(GiWord a, GiWord b) { gi_divisor(a, b); return a % b; }
+#endif
 
 /* ((x % n) + n) % n. Keep both checked operations even if the remainder
    already has the desired sign. The final division cannot fault. */
@@ -496,7 +517,12 @@ GI_ENTRY GiWord gi_at(GiWord base, GiWord index) {
 #ifdef GI_PATCHES
     if (gi_header(base)->kind == GI_PATCH) return gi_patch_read(gi_patch(base), index);
 #endif
+#ifdef GI_NATIVE_X64
+    if (__builtin_expect(GI_IS_TAGGED(gi_header(base)->kind), 0)) return gi_fields(base)[index].value;
+    return gi_words(base)[index];
+#else
     return GI_IS_TAGGED(gi_header(base)->kind) ? gi_fields(base)[index].value : gi_words(base)[index];
+#endif
 }
 
 #ifdef GI_LIBRARY
@@ -532,6 +558,15 @@ GI_ENTRY GiWord gi_reserve(GiWord base, GiWord capacity) {
 
 GI_LOCAL GI_NOINLINE GiWord gi_put_general(GiWord base, GiWord index, GiWord item, GiWord reference) {
     gi_bound(base, index);
+#ifdef GI_NATIVE_X64
+    GiWord kind = gi_header(base)->kind;
+    if (kind == GI_INTS || kind == GI_REFS) {
+        if (gi_header(base)->refs != 1) base = gi_unique(base, gi_byte_count(base));
+        if (kind == GI_REFS) gi_drop(gi_words(base)[index]);
+        gi_words(base)[index] = item;
+        return base;
+    }
+#endif
 #ifdef GI_PAIRS
     GiHeader *h = gi_header(base);
     if (reference && h->kind == GI_REFS && h->length >= 16 && h->refs > 1 && h->capacity >= 0) {
@@ -1026,6 +1061,28 @@ GI_LOCAL GI_NOINLINE void gi_piece_int(GiFragment *part, GiWord value) {
    The caller copies any returned alias before this storage leaves scope. */
 typedef struct { GiHeader head; unsigned char data[128]; } GiTemporary;
 
+GI_LOCAL GI_PIECE void gi_copy_piece(unsigned char *cursor, const unsigned char *p, size_t n) {
+    if (!n) return;
+    /* Small pieces are common. Copy both ends at a fixed width, always
+       within the two disjoint ranges, including when reusing prefix. */
+    if (n <= 3) {
+        cursor[0] = p[0];
+        cursor[n >> 1] = p[n >> 1];
+        cursor[n - 1] = p[n - 1];
+    } else if (n <= 8) {
+        gi_copy_fixed(cursor, p, 4);
+        gi_copy_fixed(cursor + n - 4, p + n - 4, 4);
+    } else if (n <= 16) {
+        gi_copy_fixed(cursor, p, 8);
+        gi_copy_fixed(cursor + n - 8, p + n - 8, 8);
+    } else if (n <= 32) {
+        gi_copy_fixed(cursor, p, 16);
+        gi_copy_fixed(cursor + n - 16, p + n - 16, 16);
+    } else {
+        memcpy(cursor, p, n);
+    }
+}
+
 GI_LOCAL GI_NOINLINE GiWord gi_build(GiWord prefix, const GiFragment *pieces, size_t count,
                                      GiTemporary *local) {
     GiWord first = prefix ? gi_byte_count(prefix) : 0;
@@ -1047,24 +1104,7 @@ GI_LOCAL GI_NOINLINE GiWord gi_build(GiWord prefix, const GiFragment *pieces, si
         GiWord source = part->source == prefix ? out : part->source;
         const unsigned char *p = part->source ? gi_data(source) + part->start :
             (const unsigned char *)part->digits + sizeof part->digits - n;
-        /* Small pieces are common. Copy both ends at a fixed width, always
-           within the two disjoint ranges, including when reusing prefix. */
-        if (n <= 3) {
-            cursor[0] = p[0];
-            cursor[n >> 1] = p[n >> 1];
-            cursor[n - 1] = p[n - 1];
-        } else if (n <= 8) {
-            memcpy(cursor, p, 4);
-            memcpy(cursor + n - 4, p + n - 4, 4);
-        } else if (n <= 16) {
-            memcpy(cursor, p, 8);
-            memcpy(cursor + n - 8, p + n - 8, 8);
-        } else if (n <= 32) {
-            memcpy(cursor, p, 16);
-            memcpy(cursor + n - 16, p + n - 16, 16);
-        } else {
-            memcpy(cursor, p, n);
-        }
+        gi_copy_piece(cursor, p, n);
         cursor += n;
     }
     gi_header(out)->length = total;
@@ -1420,6 +1460,15 @@ GI_LOCAL GiWord gi_find_text(GiWord value, size_t start, const unsigned char *pa
 
 GI_ENTRY GiWord gi_text_find_from(GiWord value, GiWord part, GiWord start) {
     gi_boundary(value, start);
+#ifdef GI_NATIVE_X64
+    GiWord remaining = gi_byte_count(value) - start;
+    if (gi_byte_count(part) == 1 && remaining >= 16) {
+        __m128i key = _mm_set1_epi8((char)gi_data(part)[0]);
+        GiWord at = gi_find_block(gi_data(value) + start, (size_t)remaining,
+                                  gi_data(part), 1, key, key, 0);
+        return at < 0 ? -1 : at + start;
+    }
+#endif
     GiWord at = gi_find_text(value, (size_t)start, gi_data(part), (size_t)gi_byte_count(part));
     return at < 0 ? -1 : at + start;
 }
@@ -1494,7 +1543,7 @@ GI_LOCAL GI_NOINLINE GiWord gi_filter_rows(GiWord values, GiWord query, GiWord r
     return gi_filter_scan(values, query, rows, 0);
 }
 
-GI_LOCAL GI_NOINLINE GiWord gi_filter_count(GiWord values, GiWord query, GiWord rows) {
+GI_ENTRY GI_NOINLINE GiWord gi_filter_count(GiWord values, GiWord query, GiWord rows) {
     return gi_filter_scan(values, query, rows, 1);
 }
 
@@ -1521,6 +1570,17 @@ typedef int32_t (__cdecl *GiMapCase)(const void *, char *, int32_t, const char *
 static GiMapOpen gi_map_open;
 static GiMapClose gi_map_close;
 static GiMapCase gi_map_lower, gi_map_upper, gi_map_fold;
+#ifdef GI_NATIVE_X64
+#define GI_SHARED_CASEMAP 1
+/* All three UTF-8 mappings take a const UCaseMap. Use the root locale
+   and initialize the immutable context once with the system library. */
+static void *gi_case_context;
+GI_LOCAL void gi_prepare_case(void) {
+    int32_t error = 0;
+    gi_case_context = gi_map_open("", 0, &error);
+    if (!gi_case_context || error > 0) gi_fault("UnicodeError");
+}
+#endif
 #ifdef _WIN32
 static INIT_ONCE gi_icu_once = INIT_ONCE_STATIC_INIT;
 
@@ -1533,6 +1593,9 @@ GI_LOCAL BOOL CALLBACK gi_load_icu(PINIT_ONCE once, PVOID parameter, PVOID *cont
         GI_RESOLVE(gi_map_lower, "ucasemap_utf8ToLower");
         GI_RESOLVE(gi_map_upper, "ucasemap_utf8ToUpper");
         GI_RESOLVE(gi_map_fold, "ucasemap_utf8FoldCase");
+#ifdef GI_SHARED_CASEMAP
+        if (gi_map_open && gi_map_close && gi_map_lower && gi_map_upper) gi_prepare_case();
+#endif
     }
     return TRUE;
 }
@@ -1596,8 +1659,12 @@ GI_LOCAL GiWord gi_unicode_case(GiWord value, int mode) {
 #else
     UErrorCode error = U_ZERO_ERROR;
 #endif
+#ifdef GI_SHARED_CASEMAP
+    const void *ctx = gi_case_context;
+#else
     void *ctx = gi_map_open("", 0, &error);
     if (!ctx || error > 0) gi_fault("UnicodeError");
+#endif
     int32_t capacity = n;
     for (;;) {
         GiWord out = gi_sequence(GI_TEXT, capacity);
@@ -1612,7 +1679,9 @@ GI_LOCAL GiWord gi_unicode_case(GiWord value, int mode) {
         }
         if (error > 0 || written > capacity) gi_fault("UnicodeError");
         gi_header(out)->length = written;
+#ifndef GI_SHARED_CASEMAP
         gi_map_close(ctx);
+#endif
         return out;
     }
 }
