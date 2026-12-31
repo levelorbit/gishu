@@ -602,23 +602,41 @@ _gi_append_record8:
     mov x21, x2
     ldp x8, x23, [x19, #8]
     cmp x23, #4
-    b.lo L_append_single
-    cmp x8, #1
+    ccmp x8, #1, #0, hs
     b.ne L_append_single
-    add x8, x19, x23, lsl #4
-    ldr x9, [x8, #16]
-    ldr x10, [x9, #8]
-    tbz x10, #60, L_group_new
+    // Search only the last four rows of this flat list. A retained row
+    // can interrupt construction or point to another list's full group.
+    add x11, x19, x23, lsl #4
+    mov x23, #4
+L_group_tail:
+    ldr x9, [x11, #16]
+    ldp x12, x10, [x9]
+    tbz x10, #60, L_group_skip
     ldr x24, [x9, #24]
-    ldp x8, x9, [x24, #16]
-    cmp x8, x9
-    b.hs L_group_new
-    ldr x9, [x24]
-    add x9, x9, #1
+    ldp x8, x13, [x24, #16]
+    ldr x10, [x24]
+    cmp x8, x13
+    b.hs L_group_full
+    add x9, x10, #1
     str x9, [x24]
     b L_group_place
-L_group_new:
-    // Double the group size up to 64 records, capped at 8 KiB per group.
+L_group_full:
+    // Only the last row allocated in a group can justify growing it.
+    // Earlier rows might have been moved from a different builder.
+    add x9, x9, x20, lsl #3
+    add x9, x9, #32
+    cmp x9, x8
+    ccmp x12, #1, #0, eq
+    b.eq L_group_grow
+L_group_skip:
+    sub x11, x11, #16
+    subs x23, x23, #1
+    b.ne L_group_tail
+    mov x10, #2
+L_group_grow:
+    // Start at four rows or double the last group's live count, capped
+    // at 64 rows and 8 KiB. Total list length includes unrelated rows.
+    lsl x23, x10, #1
     add x8, x20, #4
     lsl x8, x8, #3
     mov x9, #8192

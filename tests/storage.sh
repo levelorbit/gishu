@@ -206,6 +206,52 @@ GI
 for n in 1 4 5 8 9 32 65 127 129 512 513 16385; do
     equal true "$storage/many" "$n"
 done
+
+# Mixed lists can retain or transfer a row from a full group. Keep both
+# builds within 80 bytes per row and preserve batching in a fresh run.
+cat >"$storage/groups.hellfire" <<'GI'
+record Pair { x: Int, y: Int }
+
+fn main(n: Int, period: Int, move: Bool) -> Bool {
+    var prior: List<Pair> = reserve([], n)
+    var rows: List<Pair> = reserve([], n)
+    var i = 0
+    while i < n {
+        set prior = append(prior, Pair(i, -i))
+        set i = i + 1
+    }
+    empty = Pair(-1, 0)
+    set i = 0
+    while i < n {
+        if period > 0 and i % period == 0 {
+            set rows = append(rows, prior[i])
+            if move { set prior = put(prior, i, empty) }
+        } else {
+            set rows = append(rows, Pair(i, i + 1))
+        }
+        set i = i + 1
+    }
+    set i = 0
+    while i < n {
+        kept = period > 0 and i % period == 0
+        if rows[i].x != i or (rows[i].y == -i) != kept or (prior[i].x == -1) != (kept and move) {
+            return false
+        }
+        set i = i + 1
+    }
+    return true
+}
+GI
+for builder_inputs in 0,false 2,false 2,true 3,false 64,false; do
+    equal true ./hellfire run "$storage/groups.hellfire" 1024 "${builder_inputs%,*}" "${builder_inputs#*,}"
+    expect_status 0 MEASURED ./hellfire optimize "$storage/groups.hellfire" --inputs "1024,$builder_inputs" --json
+    builder_bytes=$(/usr/bin/plutil -extract candidates.0.requested_bytes raw -o - "$sandbox/report.json")
+    builder_calls=$(/usr/bin/plutil -extract candidates.0.allocations raw -o - "$sandbox/report.json")
+    [ "$builder_bytes" -le 163840 ] || failed "Record lists requested $builder_bytes bytes for $builder_inputs"
+    [ "$builder_calls" -le 64 ] || failed "Record lists took $builder_calls allocations for $builder_inputs"
+    passed
+done
+
 cat >"$storage/edits.hellfire" <<'GI'
 fn revised(xs: List<Int>, i: Int, x: Int) -> List<Int> { return put(xs, i, x) }
 fn plain(n: Int) -> Int { return n }
