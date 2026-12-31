@@ -76,7 +76,34 @@ fn qa_elf_entry(bytes: List<Int>) -> Int {
     return entry
 }
 
+fn qa_x64_scratch(windows: Bool) -> Bool {
+    leaf = "fn leaf(x: Text) -> Text { return x + \"!\" }\n"
+    wrapper = "fn wrap(x: Text) -> Text { return leaf(x) + leaf(\"a\") }\n"
+    entry = "fn entry(x: Text) -> Text { return wrap(x) + leaf(\"b\") }\n"
+    program = analyze_file(scan(leaf + wrapper + entry), true)
+    started = os_meter_start()
+    unit = x64_unit(program, "entry", true, windows)
+    requests = os_meter_stop()
+    if not started or requests <= os_meter_heap() or os_arena_release() != 1 {
+        fail("EncoderFailed  Temporary x64 allocations must be pooled and released before returning the object")
+    }
+    token = os_arena_start()
+    second = x64_unit(program, "entry", true, windows)
+    if token == 0 or os_arena_start() != 0 or os_arena_stop(token) != 0 {
+        fail("EncoderFailed  Code generation must leave its caller's allocation scope intact")
+    }
+    if unit != second or len(unit.fixups) < 5 {
+        fail("EncoderFailed  Reusing temporary storage changed x64 symbols or unwind information")
+    }
+    return true
+}
+
 fn gs_elf_tests() -> Text {
+    linux_storage = qa_x64_scratch(false)
+    windows_storage = qa_x64_scratch(true)
+    if os_arena_release() != 1 {
+        fail("EncoderFailed  Retained x64 data after the owning object was released")
+    }
     forward = [X64Branch(0, 1, 0, 116)]
     near = x64_relax(check_fill(127, 144), [], [], [0, 133], forward)
     far = x64_relax(check_fill(128, 144), [], [], [0, 134], forward)

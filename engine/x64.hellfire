@@ -147,7 +147,9 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
     if library and not multi {
         set program = native_exposed_layouts(source, entry)
     }
+    validation = os_arena_start()
     verified = native_validate(program)
+    completed = os_arena_stop(validation)
     var roots: List<Int> = []
     var exports: List<Int> = []
     if multi {
@@ -182,6 +184,7 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
             set roots = append(roots, -2)
         }
     }
+    var names = check_fill(2 * (len(roots) + len(symbols)) + 1, -1)
     var rows: List<X64Unwind> = []
     var slots: List<Int> = []
     var groups: List<Int> = []
@@ -195,6 +198,7 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
         var public = true
         var count = 2
         var body: List<X64Op> = []
+        var token = 0
         if id == -2 {
             d = app_entry(program, subject)
             set name = "gi_sample"
@@ -209,6 +213,7 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
                 set name = "g_" + d.name
                 set public = (library or multi) and marked[id] != 0
                 set count = len(d.fields)
+                set token = os_arena_start()
                 set body = x64_body(program, id, plan, text_helpers)
             }
         }
@@ -217,6 +222,7 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
                 set body = x64_monitor(body, subject)
             }
             machine = x64_assemble(abi, count, body)
+            paused = os_arena_stop(token)
             base = len(code)
             set symbols = append(symbols, LinkSymbol(name, 1, base, public))
             var j = 0
@@ -234,7 +240,16 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
                 }
                 while f < len(machine.fixups) and machine.fixups[f].offset < end {
                     fix = machine.fixups[f]
-                    set fixups = append(fixups, x64_fix(offset + fix.offset, fix.name))
+                    slot = check_hash(fix.name, len(names))
+                    prior = names[slot]
+                    var target = ""
+                    if prior >= 0 and fixups[prior].name == fix.name {
+                        set target = fixups[prior].name
+                    } else {
+                        set target = text_join([fix.name, ""], "")
+                        set names = put(names, slot, len(fixups))
+                    }
+                    set fixups = append(fixups, x64_fix(offset + fix.offset, target))
                     set f = f + 1
                 }
                 if k < len(machine.branches) {
@@ -254,15 +269,19 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
                 slot = x64_unwind_slot(rows, slots, bytes)
                 if slots[slot] < 0 {
                     set groups = append(groups, slot)
+                    set bytes = link_append([], bytes)
                 } else {
                     set bytes = rows[slots[slot]].bytes
                 }
                 set rows = append(rows, X64Unwind(name, bytes, slots[slot]))
                 set slots = put(slots, slot, len(rows) - 1)
             }
+        } else {
+            paused = os_arena_stop(token)
         }
         set i = i + 1
     }
+    released = os_arena_release()
     set i = 0
     while i < len(groups) {
         var row = slots[groups[i]]
