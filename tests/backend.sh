@@ -914,9 +914,10 @@ fn staged(value: Text) -> Int { return add(len(mark(value, 4)), mark(value, 5)) 
 fn readback(value: Text) -> Int { return signal(value, 6).number + signal(value, 7).number }
 fn owner(value: Text) -> Text { return signal(value, 8).owner }
 fn measure(value: Text) -> Int { return add(len(signal(value, 9).owner), wrap(mark(value, 10))[0]) }
+fn prefix(value: Text) -> Int { return add(len(slice(signal(value, 11).owner, 0, 2)), wrap(mark(value, 12))[0]) }
 GI
 ./hellfire emit "$backend_source" --library >"$backend_asm"
-for name in readback owner escape measure; do
+for name in readback owner escape measure prefix; do
     if sed -n "/^_g_$name:/,/^ret$/p" "$backend_asm" | grep -q 'mov sp, x29'; then
         failed "Temporary projection in $name fell back to stack evaluation"
     fi
@@ -928,7 +929,7 @@ cat >"$sandbox/temporary.c" <<'C'
 
 typedef int64_t *Text;
 extern Text gi_string(const char *, int64_t), g_escape(Text), g_owner(Text);
-extern int64_t g_measure(Text);
+extern int64_t g_measure(Text), g_prefix(Text);
 extern int64_t g_observe(Text, int64_t), g_staged(Text), g_readback(Text);
 extern Text gi_empty(void), gi_append(Text, int64_t, int64_t);
 extern void gi_drop(Text);
@@ -957,6 +958,7 @@ int main(void) {
     assert(calls == 8 && owner == input && input[0] == 2);
     gi_drop(owner);
     assert(g_measure(input) == 6 && calls == 10 && input[0] == 1);
+    assert(g_prefix(input) == 5 && calls == 12 && input[0] == 1);
     gi_drop(input);
 }
 C
