@@ -75,11 +75,21 @@ fn link_after(app: LinkSource, parts: List<LinkUnit>) -> LinkSource {
 }
 
 fn link_assemble(units: List<LinkUnit>, code_start: Int, rodata_start: Int) -> LinkUnit {
+    var symbol_count = 0
+    var fixup_count = 0
+    var i = 0
+    while i < len(units) {
+        set symbol_count = symbol_count + len(units[i].symbols)
+        set fixup_count = fixup_count + len(units[i].fixups)
+        set i = i + 1
+    }
     var symbols: List<LinkSymbol> = []
     var fixes: List<LinkFix> = []
+    set symbols = reserve(symbols, symbol_count)
+    set fixes = reserve(fixes, fixup_count)
     var bases: List<List<Int>> = []
     var ends = [0, 0, 0, 0, 0]
-    var i = 0
+    set i = 0
     while i < len(units) {
         unit = units[i]
         base = [0, link_align(ends[1], 16), link_align(ends[2], 16), link_align(ends[3], 16), link_align(ends[4], 16)]
@@ -126,7 +136,11 @@ fn link_assemble(units: List<LinkUnit>, code_start: Int, rodata_start: Int) -> L
             if slot >= 0 {
                 set target = names[slot]
             }
-            set fixes = append(fixes, LinkFix(fix.section, base[fix.section] + fix.offset, fix.kind, target, fix.addend))
+            if base[fix.section] == 0 and target == fix.name {
+                set fixes = append(fixes, fix)
+            } else {
+                set fixes = append(fixes, LinkFix(fix.section, base[fix.section] + fix.offset, fix.kind, target, fix.addend))
+            }
             set j = j + 1
         }
         set bases = append(bases, base)

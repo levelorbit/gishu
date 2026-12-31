@@ -119,6 +119,20 @@ fn qa_pe_stream() -> Bool {
     if image != expected or pe_executable(link_x64_source(entry)) != pe_executable(link_raw(entry)) {
         fail("PeTest  Streaming changed PE section alignment, relocations or unwind records.")
     }
+    var imports: List<LinkFix> = []
+    while len(imports) < 8192 {
+        set imports = append(imports, LinkFix(1, len(imports) * 4, "rel32", "worker", -4))
+    }
+    source = link_x64_source(LinkUnit(check_fill(32768, 0), [], [], 0, [LinkSymbol("worker", 0, 0, true)], imports))
+    opened = os_meter_start()
+    bound = link_after(source, [worker])
+    allocations = os_meter_stop()
+    if not opened or allocations < 1 or os_meter_bytes() >= 64 * len(imports) {
+        fail("PeTest  Linking copied unchanged import records.")
+    }
+    if bound.unit.fixups != imports {
+        fail("PeTest  Resolving calls changed the application offsets or targets.")
+    }
     return true
 }
 
