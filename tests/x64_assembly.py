@@ -1,6 +1,7 @@
 """Compare Hellfire's embedded runtime objects with LLVM assembly of each source."""
 
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -189,14 +190,37 @@ def resources(path):
     return result
 
 
+def arm_variants(llvm, folder, original, packed):
+    asm = folder / 'arm.s'
+    obj = folder / 'arm.o'
+
+    def assemble(prefix, source):
+        asm.write_bytes(prefix + source)
+        subprocess.run([llvm, '-triple=arm64-apple-darwin', '-filetype=obj', asm, '-o', obj], check=True)
+        return obj.read_bytes()
+
+    for pool in (b'', b'.set GS_ARENA, 1\n'):
+        for width in (b'', b'.set Lchunk_bits, 6\n', b'.set Lchunk_bits, 9\n'):
+            prefix = pool + width
+            assert assemble(prefix, original) == assemble(prefix, packed), prefix
+    print('PASS  All six ARM64 variant sources match the original LLVM objects')
+
+
 def test(path, folder):
     bundle = resources(path)
-    for name in ('values.s', 'filter.s'):
-        assert bundle[name] == (ROOT / 'runtime' / name).read_bytes()
+    names = ('values.s', 'filter.s')
+    original = b'\n'.join((ROOT / 'runtime' / name).read_bytes() for name in names)
+    packed = b'\n'.join(bundle[name] for name in names)
+    stripped = re.sub(rb'("(?:\\.|[^"\\])*")|//.*', rb'\1', original)
+    assert packed == b'\n'.join(line.strip() for line in stripped.split(b'\n'))
     llvm = shutil.which('llvm-mc', path=os.getenv('LLVM_BIN'))
     if not llvm:
-        print('SKIP  x64 runtime reference assembly requires llvm-mc')
+        print('SKIP  Runtime reference assembly requires llvm-mc')
         return
+    if re.search(rb'^\s*(arm64|aarch64)\s+-', subprocess.check_output([llvm, '--version']), re.M):
+        arm_variants(llvm, folder, original, packed)
+    else:
+        print('SKIP  LLVM lacks an ARM64 target')
     for target, triple, read in [('linux-x64', 'x86_64-linux-gnu', elf), ('windows-x64', 'x86_64-pc-windows-msvc', coff)]:
         for unit in ('x64', 'xhost', 'xmeasure', 'xmain'):
             name = f'{target}-{unit}.o'
