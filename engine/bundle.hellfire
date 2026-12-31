@@ -14,27 +14,29 @@ record BundleFile {
     bytes: List<Int>
 }
 
-fn bundle_open(bytes: List<Int>) -> Bundle {
-    if len(bytes) < 4 or bytes[0] != 71 or bytes[1] != 83 or bytes[2] != 55 or bytes[3] != 1 {
+fn bundle_open() -> Bundle {
+    length = os_bundle_size()
+    if length < 4 or os_bundle(0, 4) != [71, 83, 55, 1] {
         fail("InvalidBundle  Missing or incompatible Hellfire runtime.")
     }
     var entries: List<BundleEntry> = []
     var i = 4
-    while i < len(bytes) {
-        if i + 5 > len(bytes) {
+    while i < length {
+        if i + 5 > length {
             fail("InvalidBundle  Incomplete resource header.")
         }
-        n = bytes[i]
-        size = link_read32(bytes, i + 1)
-        if n == 0 or i + 5 + n + size > len(bytes) {
+        header = os_bundle(i, 5)
+        n = header[0]
+        size = link_read32(header, 1)
+        if n == 0 or i + 5 + n + size > length {
             fail("InvalidBundle  Resource outside the executable.")
         }
-        name = os_utf8(bytes, i + 5, n)
+        name = os_utf8(os_bundle(i + 5, n), 0, n)
         set i = i + 5 + n
         set entries = append(entries, BundleEntry(name, i, size))
         set i = i + size
     }
-    return Bundle(bytes, entries)
+    return Bundle([], entries)
 }
 
 fn bundle_entry(bundle: Bundle, name: Text) -> BundleEntry {
@@ -49,12 +51,24 @@ fn bundle_entry(bundle: Bundle, name: Text) -> BundleEntry {
 }
 
 fn bundle_text(bundle: Bundle, name: Text) -> Text {
-    item = bundle_entry(bundle, name)
+    return bundle_raw_text(bundle, bundle_entry(bundle, name))
+}
+
+fn bundle_raw_text(bundle: Bundle, item: BundleEntry) -> Text {
+    if len(bundle.bytes) == 0 {
+        return os_utf8(os_bundle(item.start, item.size), 0, item.size)
+    }
     return os_utf8(bundle.bytes, item.start, item.size)
 }
 
 fn bundle_bytes(bundle: Bundle, name: Text) -> List<Int> {
-    item = bundle_entry(bundle, name)
+    return bundle_raw(bundle, bundle_entry(bundle, name))
+}
+
+fn bundle_raw(bundle: Bundle, item: BundleEntry) -> List<Int> {
+    if len(bundle.bytes) == 0 {
+        return os_bundle(item.start, item.size)
+    }
     var out: List<Int> = []
     set out = reserve(out, item.size)
     var i = 0
@@ -67,6 +81,7 @@ fn bundle_bytes(bundle: Bundle, name: Text) -> List<Int> {
 
 fn bundle_pack(files: List<BundleFile>) -> Bundle {
     var bytes = [71, 83, 55, 1]
+    var entries: List<BundleEntry> = []
     var i = 0
     while i < len(files) {
         item = files[i]
@@ -85,6 +100,7 @@ fn bundle_pack(files: List<BundleFile>) -> Bundle {
             set bytes = append(bytes, byte_at(item.name, j))
             set j = j + 1
         }
+        set entries = append(entries, BundleEntry(item.name, len(bytes), size))
         set j = 0
         while j < size {
             set bytes = append(bytes, item.bytes[j])
@@ -92,7 +108,7 @@ fn bundle_pack(files: List<BundleFile>) -> Bundle {
         }
         set i = i + 1
     }
-    return bundle_open(bytes)
+    return Bundle(bytes, entries)
 }
 
 fn bundle_unit(bytes: List<Int>, target: Text) -> LinkUnit {

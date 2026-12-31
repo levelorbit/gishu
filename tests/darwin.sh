@@ -81,7 +81,11 @@ fn main(task: Text, a: Text, b: Text) -> Text {
     if task == "same" { return text(os_same_file(a, b)) }
     if task == "copy" or task == "object" { return text(os_publish(b, os_read_bytes(a), task == "copy")) }
     if task == "save" { return text(os_save(b, os_read(a), true)) }
-    if task == "bundle" { return os_target() + " " + hex(os_bundle()) }
+    if task == "bundle" { return os_target() + " " + hex(os_bundle(0, os_bundle_size())) }
+    if task == "range" { return hex(os_bundle(2, 2)) + hex(os_bundle(5, 0)) }
+    if task == "overrun" { return hex(os_bundle(4, 2)) }
+    if task == "negative" { return hex(os_bundle(-1, 1)) }
+    if task == "overflow" { return hex(os_bundle(1, 9223372036854775807)) }
     data = os_read_bytes(a)
     if task == "utf8" { return os_utf8(data, 0, len(data)) }
     if task == "patch" {
@@ -128,6 +132,11 @@ expect() {
 mkdir 'temp space'
 export TMPDIR="$PWD/temp space"
 expect "macos-arm64 000180ff2a" bundle "" ""
+expect "80ff" range "" ""
+for task in overrun negative overflow; do
+    if ./probe "$task" "" "" >out 2>err; then exit 1; fi
+    grep -q 'Bounds' err
+done
 expect true same probe ""
 ln probe alias
 expect true same alias probe

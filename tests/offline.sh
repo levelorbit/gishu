@@ -144,12 +144,14 @@ cp "$root/tools/compiler.sources" tools
 # Use the same compiler tests as the SDK comparison. Only the scratch
 # checkout gets a test entry, leaving the ordinary CLI for worker processes.
 sed 's/^fn gs_tool(/fn gs_original_tool(/' "$root/engine/standalone.hellfire" >engine/standalone.hellfire
+cat "$root/tests/embedded.hellfire" >>engine/standalone.hellfire
 while read -r entry file; do
     cat "$root/$file"
 done <"$root/tests/unit.sources" >>engine/standalone.hellfire
 {
     echo 'fn gs_tool() -> Int {'
     echo '    if len(os_args()) > 0 { return gs_original_tool() }'
+    echo '    indexed = qa_embedded_index()'
     while read -r entry file; do
         printf '    ran_%s = os_print(1, %s() + "\\n")\n' "$entry" "$entry"
     done <"$root/tests/unit.sources"

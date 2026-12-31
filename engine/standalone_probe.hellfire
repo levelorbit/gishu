@@ -10,7 +10,7 @@ fn standalone_observe(args: GsArgs, source: Text, name: Text, trace: Text) -> In
     program = standalone_application(args, file, parts, name)
     entry = app_entry(program, name)
     app = standalone_codegen(args, program, name, os_target())
-    image = standalone_merge(app, bundle_open(os_bundle()), os_target(), false, [])
+    image = standalone_merge(app, bundle_open(), os_target(), false, [])
     bytes = standalone_link(image, os_target())
     files = AppTrial(os_temp(), os_temp(), os_temp())
     if not os_publish(files.program, bytes, true) {
@@ -47,7 +47,7 @@ fn standalone_replay(args: GsArgs) -> Int {
     if gs_flag(args, "source") {
         var bundle = Bundle([], [])
         if gs_flag(args, "std") {
-            set bundle = bundle_open(os_bundle())
+            set bundle = bundle_open()
         }
         set source = standalone_source(GsArgs("replay", gs_opt(args, "source"), [], args.flags, args.values, args.json, args.bytecode), bundle)
     } else if gs_flag(args, "with") or gs_flag(args, "std") {

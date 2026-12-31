@@ -22,7 +22,7 @@ fn gs_tool() -> Int {
     }
     var program = link_merge(objects)
     if link_lookup(link_index(program.symbols), "gi_start") < 0 {
-        runtime = standalone_runtime(bundle_open(os_bundle()), target, len(objects) == 1, program)
+        runtime = standalone_runtime(bundle_open(), target, len(objects) == 1, program)
         set program = link_merge([program, link_x64_runtime(runtime, program)])
     }
     image = standalone_link(link_raw(program), target)

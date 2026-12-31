@@ -7,7 +7,8 @@ host fn os_same_file(a: Text, b: Text) -> Bool
 host fn os_temp() -> Text
 host fn os_run(path: Text, args: List<Text>) -> Int
 host fn os_remove(path: Text) -> Bool
-host fn os_bundle() -> List<Int>
+host fn os_bundle_size() -> Int
+host fn os_bundle(start: Int, size: Int) -> List<Int>
 host fn os_exists(path: Text) -> Bool
 host fn os_utf8(data: List<Int>, start: Int, size: Int) -> Text
 host fn os_run_capture(path: Text, args: List<Text>, input: Text, out: Text, err: Text) -> Int

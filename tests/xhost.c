@@ -5,7 +5,8 @@
    Pipe "header\n1234" to the additional --packet check. */
 #include "../runtime/x64.h"
 
-extern GiWord g_os_target(void), g_os_args(void), g_os_bundle(void), g_os_temp(void);
+extern GiWord g_os_target(void), g_os_args(void), g_os_bundle_size(void), g_os_temp(void);
+extern GiWord g_os_bundle(GiWord, GiWord);
 extern GiWord g_os_now(void), g_os_precise(void), g_os_peak(void), g_os_executable_bytes(void);
 extern GiWord g_os_arena_start(void), g_os_arena_stop(GiWord), g_os_arena_release(void);
 extern GiWord g_os_meter_start(void), g_os_meter_stop(void), g_os_meter_bytes(void);
@@ -90,7 +91,14 @@ static void files(void) {
     expect(g_os_next_line(stream), "last");
     expect(g_os_next_line(stream), "");
     check(!g_os_close_input(stream));
-    check(g_os_publish(gi_retain(name), g_os_bundle(), 0));
+    check(g_os_bundle_size() == 3);
+    GiWord pair = g_os_bundle(1, 2);
+    check(gi_byte_count(pair) == 2 && gi_at(pair, 0) == 255 && gi_at(pair, 1) == 1);
+    gi_drop(pair);
+    GiWord end = g_os_bundle(3, 0);
+    check(gi_byte_count(end) == 0);
+    gi_drop(end);
+    check(g_os_publish(gi_retain(name), g_os_bundle(0, 3), 0));
     GiWord raw = g_os_read_bytes(gi_retain(name));
     check(gi_byte_count(raw) == 3 && gi_at(raw, 0) == 0 && gi_at(raw, 1) == 255 && gi_at(raw, 2) == 1);
     gi_drop(raw);

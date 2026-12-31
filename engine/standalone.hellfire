@@ -432,7 +432,7 @@ fn standalone_build(args: GsArgs, source: Text, file: File, parts: AppParts, res
     valid = standalone_accepts(args, model)
     var bundle = resources
     if len(bundle.entries) == 0 and (model or args.action != "emit" and not gs_flag(args, "library")) {
-        set bundle = bundle_open(os_bundle())
+        set bundle = bundle_open()
     }
     if gs_flag(args, "strict") or gs_flag(args, "no-alloc") or gs_flag(args, "no-new-hosts") {
         check_request = GsArgs("check", args.file, [], args.flags, args.values, args.json, false)
@@ -523,7 +523,7 @@ fn standalone_dispatch(args: GsArgs) -> Int {
     experiment = args.action == "optimize" or args.action == "compare" or args.action == "explain" and (gs_flag(args, "challenge") or gs_flag(args, "inputs") or gs_flag(args, "arg") or gs_flag(args, "workloads"))
     var bundle = Bundle([], [])
     if gs_flag(args, "std") or args.action == "docs" and args.file == "" {
-        set bundle = bundle_open(os_bundle())
+        set bundle = bundle_open()
     }
     source = standalone_source(args, bundle)
     if experiment {
@@ -531,13 +531,13 @@ fn standalone_dispatch(args: GsArgs) -> Int {
         parts = app_parts(file)
         if not parts.model {
             if len(bundle.entries) == 0 {
-                set bundle = bundle_open(os_bundle())
+                set bundle = bundle_open()
             }
             return standalone_experiment(args, source, file, parts, bundle)
         }
         if gs_flag(args, "specialize") {
             if len(bundle.entries) == 0 {
-                set bundle = bundle_open(os_bundle())
+                set bundle = bundle_open()
             }
             return standalone_specialize(args, source, bundle)
         }

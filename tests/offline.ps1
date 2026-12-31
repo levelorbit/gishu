@@ -188,7 +188,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'tools\compiler.sources') -Destination 'tools'
     $driver = Join-Path $scratch 'engine\standalone.hellfire'
     $code = [IO.File]::ReadAllText($driver).Replace('fn gs_tool(', 'fn gs_original_tool(')
+    $code += [IO.File]::ReadAllText((Join-Path $root 'tests\embedded.hellfire'))
     $calls = "fn gs_tool() -> Int {`n    if len(os_args()) > 0 { return gs_original_tool() }`n"
+    $calls += "    indexed = qa_embedded_index()`n"
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $root 'tests\unit.sources'))) {
         $name, $file = $line.Split(' ')
         $code += [IO.File]::ReadAllText((Join-Path $root $file))

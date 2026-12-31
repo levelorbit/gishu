@@ -53,12 +53,32 @@ darwin_expand:
 2:
     ret
 
-.globl _g_os_bundle
-_g_os_bundle:
+.globl _g_os_bundle_size
+_g_os_bundle_size:
     adrp x0, _gi_bundle@PAGE
     add x0, x0, _gi_bundle@PAGEOFF
-    ldr x1, [x0], #8
+    ldr x0, [x0]
+    tbz x0, #63, 1f
+    b _gi_overflow
+1:
+    ret
+
+.globl _g_os_bundle
+_g_os_bundle:
+    adrp x8, _gi_bundle@PAGE
+    add x8, x8, _gi_bundle@PAGEOFF
+    ldr x9, [x8], #8
+    tbz x9, #63, 1f
+    b _gi_overflow
+1:
+    subs x9, x9, x0
+    b.lo 2f
+    cmp x1, x9
+    b.hi 2f
+    add x0, x8, x0
     b darwin_bytes
+2:
+    b _gi_bounds
 
 .globl _g_os_utf8
 _g_os_utf8:

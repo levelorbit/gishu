@@ -1,0 +1,9 @@
+fn qa_embedded_index() -> Bool {
+    started = os_meter_start()
+    bundle = bundle_open()
+    calls = os_meter_stop()
+    if not started or calls < 1 or len(bundle.entries) == 0 or os_meter_bytes() >= os_bundle_size() {
+        fail("BundleTest  Opening the index should not load every resource.")
+    }
+    return true
+}
