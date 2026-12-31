@@ -75,6 +75,9 @@ fn qa_arm_hosted() -> Bool {
     key = ".subsections_via_symbols\n.text\n.globl _g_read\n_g_read:\n"
     address_load = native_address(native_table_bytes([255, 17, 93], 0), 11)
     raw = arm_native_object(key + address_load + "ldrb w0, [x11, x0]\nret\n")
+    if arm_native_object(key + "  " + address_load + "ldrb w0, [x11, x0]\nret") != raw {
+        fail("EncoderFailed  Indented constant sections must use the same literal offsets")
+    }
     offset = qa_arm_u32(raw, 232)
     if qa_arm_u32(raw, 224) != 3 or offset % 8 != 0 or raw[offset] != 255 or raw[offset + 1] != 17 or raw[offset + 2] != 93 {
         fail("EncoderFailed  Private tables must contain only their indexed bytes")
@@ -87,6 +90,14 @@ fn qa_arm_hosted() -> Bool {
 }
 
 fn gs_encoder_tests() -> Text {
+    source = "\n  .text\r\n  start: \n\n  b last \r\nret\nlast:\n  ret"
+    layout = arm_layout(source)
+    if layout.lines != [4, 5, 7] or arm_row(layout.rows, layout.lines[2]) != ArmLine("ret", 8) or arm_named_label(layout, "last") != 1 {
+        fail("EncoderFailed  Lost source positions while indexing instructions")
+    }
+    blanks = qa_arm_bytes("branches with empty rows", source, [
+        2, 0, 0, 20, 192, 3, 95, 214, 192, 3, 95, 214
+    ])
     sum = bare_assembly(analyze(scan("fn main(x: Int, y: Int) -> Int { return x + y }")), "main")
     addition = qa_arm_bytes("checked addition", sum, [
         0, 0, 1, 171, 71, 0, 0, 84, 2, 0, 0, 20, 192, 3, 95, 214, 32, 0, 32, 212

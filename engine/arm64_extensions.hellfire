@@ -585,14 +585,13 @@ fn arm_integer(line: ArmLine, p: List<Text>, reg: Text, width: Int, sf: Int) -> 
     fail(arm_error(line, "Unsupported integer instruction"))
 }
 
-fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
-    line = code.lines[pc]
+fn arm_instruction(code: ArmCode, pc: Int, line: ArmLine, p: List<Text>) -> Int {
     op = p[0]
     if op == "ret" and len(p) == 1 {
         return arm_hex("D65F03C0")
     }
     if len(p) == 2 and (op == "b" or op == "bl" or gs_starts(op, "b.")) {
-        delta = arm_target(code, pc, p[1]) - pc
+        delta = arm_target(code, pc, line, p[1]) - pc
         if op == "b" {
             return arm_hex("14000000") + arm_signed(line, delta, 67108864)
         }
@@ -624,7 +623,7 @@ fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
     }
     if (op == "tbz" or op == "tbnz") and len(p) == 4 {
         bit = arm_imm(line, p[2], 0, width - 1)
-        delta = arm_target(code, pc, p[3]) - pc
+        delta = arm_target(code, pc, line, p[3]) - pc
         var base = arm_hex("36000000") + bit / 32 * 2147483648 + bit % 32 * 524288
         if op == "tbnz" {
             set base = base + 16777216
@@ -632,7 +631,7 @@ fn arm_instruction(code: ArmCode, pc: Int, p: List<Text>) -> Int {
         return base + arm_signed(line, delta, 16384) * 32 + arm_gpr(line, p[1], reg, false)
     }
     if (op == "cbz" or op == "cbnz") and len(p) == 3 {
-        delta = arm_target(code, pc, p[2]) - pc
+        delta = arm_target(code, pc, line, p[2]) - pc
         var base = arm_hex("34000000") + sf
         if op == "cbnz" {
             set base = base + 16777216

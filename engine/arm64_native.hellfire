@@ -14,13 +14,6 @@ record ArmCached {
     value: Int
 }
 
-fn arm_native_row(rows: List<Text>, i: Int) -> ArmLine {
-    if i >= len(rows) {
-        fail(arm_error(ArmLine("", i + 1), "Incomplete literal section"))
-    }
-    return ArmLine(gs_trim(rows[i]), i + 1)
-}
-
 fn arm_literal_size(line: ArmLine) -> Int {
     s = line.source
     if gs_starts(s, ".quad ") {
@@ -35,105 +28,105 @@ fn arm_literal_size(line: ArmLine) -> Int {
     fail(arm_error(line, "Expected a constant text header"))
 }
 
-fn arm_constants(rows: List<Text>) -> ArmConstants {
+fn arm_constants(code: ArmCode) -> ArmConstants {
+    rows = code.rows
     var labels: List<ArmLabel> = []
-    var heads = check_fill(len(rows) / 16 + 17, -1)
+    var heads = check_fill(2 * len(code.sections) + 1, -1)
     var words: List<Int> = []
     var size = 0
-    var i = 0
-    while i < len(rows) {
-        if rows[i] == ".section __TEXT,__const" or gs_starts(rows[i], ".section") and gs_trim(rows[i]) == ".section __TEXT,__const" {
-            alignment = arm_native_row(rows, i + 1)
-            if alignment.source != ".p2align 3" {
-                fail(arm_error(alignment, "Expected eight-byte literal alignment"))
+    var section = 0
+    while section < len(code.sections) {
+        var i = code.sections[section]
+        alignment = arm_row(rows, i + 1)
+        if alignment.source != ".p2align 3" {
+            fail(arm_error(alignment, "Expected eight-byte literal alignment"))
+        }
+        line = arm_row(rows, i + 2)
+        if not gs_starts(line.source, "literal_") or not gs_ends(line.source, ":") {
+            fail(arm_error(line, "Expected a literal label"))
+        }
+        name = slice(line.source, 0, byte_count(line.source) - 1)
+        bucket = check_hash(name, len(heads))
+        var prior = heads[bucket]
+        while prior >= 0 {
+            if labels[prior].name == name {
+                fail(arm_error(line, "Duplicate literal label"))
             }
-            line = arm_native_row(rows, i + 2)
-            if not gs_starts(line.source, "literal_") or not gs_ends(line.source, ":") {
-                fail(arm_error(line, "Expected a literal label"))
-            }
-            name = slice(line.source, 0, byte_count(line.source) - 1)
-            bucket = check_hash(name, len(heads))
-            var prior = heads[bucket]
-            while prior >= 0 {
-                if labels[prior].name == name {
-                    fail(arm_error(line, "Duplicate literal label"))
-                }
-                set prior = labels[prior].older
-            }
-            if not arm_name(name) {
-                fail(arm_error(line, "Invalid literal name"))
-            }
-            set labels = append(labels, ArmLabel(name, len(words), heads[bucket]))
-            set heads = put(heads, bucket, len(labels) - 1)
-            header = arm_native_row(rows, i + 3)
-            var count = -1
-            set i = i + 3
-            if not gs_starts(name, "literal_table_") {
-                set count = arm_literal_size(header)
-                set words = append(words, 4294967295)
-                set words = append(words, 4294967295)
-                set words = append(words, 0)
-                set words = append(words, 0)
-                set words = append(words, count)
-                set words = append(words, 0)
-                set words = append(words, count)
-                set words = append(words, 0)
-                set i = i + 1
-            }
-            set size = len(words) * 4
-            var consumed = 0
-            var packed = 0
-            var scale = 1
-            var data = arm_native_row(rows, i)
-            while gs_starts(data.source, ".byte ") {
-                s = data.source
-                var cursor = 6
-                while cursor < byte_count(s) {
-                    first = cursor
-                    var byte = 0
-                    while cursor < byte_count(s) and digit(byte_at(s, cursor)) {
-                        set byte = byte * 10 + byte_at(s, cursor) - 48
-                        if byte > 255 {
-                            fail(arm_error(data, "Literal byte exceeds 255"))
-                        }
-                        set cursor = cursor + 1
-                    }
-                    if first == cursor or cursor < byte_count(s) and (byte_at(s, cursor) != 44 or cursor + 1 == byte_count(s)) {
-                        fail(arm_error(data, "Malformed literal bytes"))
-                    }
-                    set packed = packed + byte * scale
-                    set consumed = consumed + 1
-                    if scale == 16777216 {
-                        set words = append(words, packed)
-                        set packed = 0
-                        set scale = 1
-                    } else {
-                        set scale = scale * 256
+            set prior = labels[prior].older
+        }
+        if not arm_name(name) {
+            fail(arm_error(line, "Invalid literal name"))
+        }
+        set labels = append(labels, ArmLabel(name, len(words), heads[bucket]))
+        set heads = put(heads, bucket, len(labels) - 1)
+        header = arm_row(rows, i + 3)
+        var count = -1
+        set i = i + 3
+        if not gs_starts(name, "literal_table_") {
+            set count = arm_literal_size(header)
+            set words = append(words, 4294967295)
+            set words = append(words, 4294967295)
+            set words = append(words, 0)
+            set words = append(words, 0)
+            set words = append(words, count)
+            set words = append(words, 0)
+            set words = append(words, count)
+            set words = append(words, 0)
+            set i = i + 1
+        }
+        set size = len(words) * 4
+        var consumed = 0
+        var packed = 0
+        var scale = 1
+        var data = arm_row(rows, i)
+        while gs_starts(data.source, ".byte ") {
+            s = data.source
+            var cursor = 6
+            while cursor < byte_count(s) {
+                first = cursor
+                var byte = 0
+                while cursor < byte_count(s) and digit(byte_at(s, cursor)) {
+                    set byte = byte * 10 + byte_at(s, cursor) - 48
+                    if byte > 255 {
+                        fail(arm_error(data, "Literal byte exceeds 255"))
                     }
                     set cursor = cursor + 1
                 }
-                set i = i + 1
-                set data = arm_native_row(rows, i)
+                if first == cursor or cursor < byte_count(s) and (byte_at(s, cursor) != 44 or cursor + 1 == byte_count(s)) {
+                    fail(arm_error(data, "Malformed literal bytes"))
+                }
+                set packed = packed + byte * scale
+                set consumed = consumed + 1
+                if scale == 16777216 {
+                    set words = append(words, packed)
+                    set packed = 0
+                    set scale = 1
+                } else {
+                    set scale = scale * 256
+                }
+                set cursor = cursor + 1
             }
-            if scale != 1 {
-                set words = append(words, packed)
-            }
-            if len(words) % 2 == 1 {
-                set words = append(words, 0)
-            }
-            set size = size + consumed
-            if count >= 0 and consumed != count or count < 0 and consumed == 0 or data.source != ".text" {
-                fail(arm_error(header, "Literal length does not match its data"))
-            }
+            set i = i + 1
+            set data = arm_row(rows, i)
         }
-        set i = i + 1
+        if scale != 1 {
+            set words = append(words, packed)
+        }
+        if len(words) % 2 == 1 {
+            set words = append(words, 0)
+        }
+        set size = size + consumed
+        if count >= 0 and consumed != count or count < 0 and consumed == 0 or data.source != ".text" {
+            fail(arm_error(header, "Literal length does not match its data"))
+        }
+        set section = section + 1
     }
-    return ArmConstants(ArmCode([], labels, heads, []), words, size)
+    return ArmConstants(ArmCode(rows, [], labels, heads, [], []), words, size)
 }
 
 fn arm_native_layout(assembly: Text) -> ArmNative {
-    rows = gs_split(assembly, 10)
-    return ArmNative(arm_read_lines(rows, true), arm_constants(rows))
+    code = arm_read_lines(arm_rows(assembly), true)
+    return ArmNative(code, arm_constants(code))
 }
 
 fn arm_native_symbols(image: ArmNative, base: ArmSymbols, imports: List<Text>) -> ArmSymbols {
@@ -245,7 +238,7 @@ fn arm_native_encode(image: ArmNative, slots: List<Int>, count: Int, direct: Boo
             }
             set cursor = cursor + 1
         }
-        line = code.lines[pc]
+        line = arm_row(code.rows, code.lines[pc])
         s = line.source
         var value = 0
         var relocation = 0
@@ -287,13 +280,13 @@ fn arm_native_encode(image: ArmNative, slots: List<Int>, count: Int, direct: Boo
             set value = arm_hex("91000000") + 33 * arm_reg(line, reg, false)
             set relocation = pageoff12 + arm_native_literal(line, image.constants.labels, "add " + reg + ", " + reg + ", ", "@PAGEOFF")
         } else if byte_at(s, 0) == 98 or gs_starts(s, "cb") or gs_starts(s, "tb") {
-            set value = arm_instruction(code, pc, arm_operands(line))
+            set value = arm_instruction(code, pc, line, arm_operands(line))
         } else {
             slot = check_hash(s, len(cache))
             if cache[slot].spelling == s {
                 set value = cache[slot].value
             } else {
-                set value = arm_instruction(code, pc, arm_operands(line))
+                set value = arm_instruction(code, pc, line, arm_operands(line))
                 set cache = put(cache, slot, ArmCached(s, value))
             }
         }

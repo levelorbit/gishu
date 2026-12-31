@@ -177,9 +177,9 @@ fn arm_object(assembly: Text) -> List<Int> {
             }
             set cursor = cursor + 1
         }
-        line = code.lines[pc]
+        line = arm_row(code.rows, code.lines[pc])
         args = arm_operands(line)
-        var value = arm_instruction(code, pc, args)
+        var value = arm_instruction(code, pc, line, args)
         if args[0] == "bl" or args[0] == "b" {
             target = arm_named_label(code, args[1])
             if target >= 0 and target != current and symbols.slots[target] >= 0 {

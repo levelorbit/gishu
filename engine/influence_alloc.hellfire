@@ -306,27 +306,28 @@ fn inf_repeated(program: Program, calls: InfCalls, groups: List<Int>, owner: Int
     if len(recur) == 0 and (len(calls.sites) == 0 or not native_has(calls.assembly, "\nb L")) {
         return []
     }
-    lines = gs_split(calls.assembly, 10)
-    code = arm_read_lines(lines, true)
+    rows = arm_rows(calls.assembly)
+    code = arm_read_lines(rows, true)
     var graph: List<List<Int>> = []
     var cursor = 0
     set i = 0
     while i < len(code.lines) {
-        if cursor < len(recur) and code.lines[i].row - 1 == recur[cursor] {
+        if cursor < len(recur) and code.lines[i] == recur[cursor] {
             set recur = put(recur, cursor, i)
             set cursor = cursor + 1
         }
-        line = code.lines[i].source
+        instruction = arm_row(rows, code.lines[i])
+        line = instruction.source
         jump = gs_starts(line, "b ")
         var edges: List<Int> = []
         if not jump and line != "ret" and line != "bl _gi_fail" and not gs_starts(line, "br") and i + 1 < len(code.lines) {
             set edges = append(edges, i + 1)
         }
         if jump or gs_starts(line, "b.") or gs_starts(line, "cb") or gs_starts(line, "tb") {
-            args = arm_operands(code.lines[i])
+            args = arm_operands(instruction)
             label = args[len(args) - 1]
             if not gs_starts(label, "_") {
-                target = arm_target(code, i, label)
+                target = arm_target(code, i, instruction, label)
                 if target < len(code.lines) {
                     set edges = append(edges, target)
                 }
@@ -336,10 +337,10 @@ fn inf_repeated(program: Program, calls: InfCalls, groups: List<Int>, owner: Int
         set i = i + 1
     }
     nodes = inf_repeated_nodes(program, graph, recur)
-    var repeated = check_fill(len(lines), 0)
+    var repeated = check_fill(len(rows.offsets) - 1, 0)
     set i = 0
     while i < len(graph) {
-        set repeated = put(repeated, code.lines[i].row - 1, nodes[i])
+        set repeated = put(repeated, code.lines[i], nodes[i])
         set i = i + 1
     }
     return repeated

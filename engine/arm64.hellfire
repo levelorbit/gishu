@@ -9,11 +9,18 @@ record ArmLabel {
     older: Int
 }
 
+record ArmRows {
+    source: Text,
+    offsets: List<Int>
+}
+
 record ArmCode {
-    lines: List<ArmLine>,
+    rows: ArmRows,
+    lines: List<Int>,
     labels: List<ArmLabel>,
     heads: List<Int>,
-    exports: List<ArmLine>
+    exports: List<ArmLine>,
+    sections: List<Int>
 }
 
 fn arm_error(line: ArmLine, reason: Text) -> Text {
@@ -36,60 +43,88 @@ fn arm_name(name: Text) -> Bool {
     return true
 }
 
-fn arm_layout(assembly: Text) -> ArmCode {
-    return arm_read_lines(gs_split(assembly, 10), false)
+fn arm_rows(source: Text) -> ArmRows {
+    var offsets = [0]
+    var pos = text_find_from(source, "\n", 0)
+    while pos >= 0 {
+        set offsets = append(offsets, pos + 1)
+        set pos = text_find_from(source, "\n", pos + 1)
+    }
+    return ArmRows(source, append(offsets, byte_count(source) + 1))
 }
 
-fn arm_read_lines(source: List<Text>, hosted: Bool) -> ArmCode {
-    var lines: List<ArmLine> = []
+fn arm_row(rows: ArmRows, i: Int) -> ArmLine {
+    if i + 1 >= len(rows.offsets) {
+        fail(arm_error(ArmLine("", i + 1), "Incomplete literal section"))
+    }
+    var s = slice(rows.source, rows.offsets[i], rows.offsets[i + 1] - 1)
+    if s != "" and (byte_at(s, 0) <= 32 or byte_at(s, byte_count(s) - 1) <= 32) {
+        set s = gs_trim(s)
+    }
+    return ArmLine(s, i + 1)
+}
+
+fn arm_layout(assembly: Text) -> ArmCode {
+    return arm_read_lines(arm_rows(assembly), false)
+}
+
+fn arm_read_lines(rows: ArmRows, hosted: Bool) -> ArmCode {
+    count = len(rows.offsets) - 1
+    var lines: List<Int> = []
+    set lines = reserve(lines, count)
     var labels: List<ArmLabel> = []
     var exports: List<ArmLine> = []
-    var heads = check_fill(len(source) / 4 + 17, -1)
+    var sections: List<Int> = []
+    var heads = check_fill(count / 4 + 17, -1)
     var i = 0
-    while i < len(source) {
-        var s = source[i]
-        if s != "" and (byte_at(s, 0) <= 32 or byte_at(s, byte_count(s) - 1) <= 32) {
-            set s = gs_trim(s)
-        }
-        line = ArmLine(s, i + 1)
-        if hosted and s == ".section __TEXT,__const" {
-            while i < len(source) and gs_trim(source[i]) != ".text" {
-                set i = i + 1
-            }
-        } else if gs_ends(s, ":") {
-            name = slice(s, 0, byte_count(s) - 1)
-            if not arm_name(name) {
-                fail(arm_error(line, "Invalid label"))
-            }
-            var older = -1
-            if not digit(byte_at(name, 0)) {
-                bucket = check_hash(name, len(heads))
-                set older = heads[bucket]
-                var j = older
-                while j >= 0 {
-                    if labels[j].name == name {
-                        fail(arm_error(line, "Duplicate label"))
-                    }
-                    set j = labels[j].older
+    while i < count {
+        start = rows.offsets[i]
+        end = rows.offsets[i + 1] - 1
+        if start < end and byte_at(rows.source, start) > 32 and byte_at(rows.source, start) != 46 and byte_at(rows.source, end - 1) > 32 and byte_at(rows.source, end - 1) != 58 {
+            set lines = append(lines, i)
+        } else {
+            line = arm_row(rows, i)
+            s = line.source
+            if hosted and s == ".section __TEXT,__const" {
+                set sections = append(sections, i)
+                while i < count and arm_row(rows, i).source != ".text" {
+                    set i = i + 1
                 }
-                set heads = put(heads, bucket, len(labels))
+            } else if gs_ends(s, ":") {
+                name = slice(s, 0, byte_count(s) - 1)
+                if not arm_name(name) {
+                    fail(arm_error(line, "Invalid label"))
+                }
+                var older = -1
+                if not digit(byte_at(name, 0)) {
+                    bucket = check_hash(name, len(heads))
+                    set older = heads[bucket]
+                    var j = older
+                    while j >= 0 {
+                        if labels[j].name == name {
+                            fail(arm_error(line, "Duplicate label"))
+                        }
+                        set j = labels[j].older
+                    }
+                    set heads = put(heads, bucket, len(labels))
+                }
+                set labels = append(labels, ArmLabel(name, len(lines), older))
+            } else if gs_starts(s, ".globl ") {
+                name = gs_trim(slice(s, 7, byte_count(s)))
+                if not arm_name(name) or digit(byte_at(name, 0)) {
+                    fail(arm_error(line, "Invalid global name"))
+                }
+                set exports = append(exports, line)
+            } else if s != "" and s != ".text" and s != ".p2align 2" and s != ".subsections_via_symbols" {
+                if gs_starts(s, ".") {
+                    fail(arm_error(line, "Unsupported directive"))
+                }
+                set lines = append(lines, i)
             }
-            set labels = append(labels, ArmLabel(name, len(lines), older))
-        } else if gs_starts(s, ".globl ") {
-            name = gs_trim(slice(s, 7, byte_count(s)))
-            if not arm_name(name) or digit(byte_at(name, 0)) {
-                fail(arm_error(line, "Invalid global name"))
-            }
-            set exports = append(exports, line)
-        } else if s != "" and s != ".text" and s != ".p2align 2" and s != ".subsections_via_symbols" {
-            if gs_starts(s, ".") {
-                fail(arm_error(line, "Unsupported directive"))
-            }
-            set lines = append(lines, line)
         }
         set i = i + 1
     }
-    return ArmCode(lines, labels, heads, exports)
+    return ArmCode(rows, lines, labels, heads, exports, sections)
 }
 
 fn arm_named_label(code: ArmCode, name: Text) -> Int {
@@ -103,7 +138,7 @@ fn arm_named_label(code: ArmCode, name: Text) -> Int {
     return -1
 }
 
-fn arm_target(code: ArmCode, pc: Int, ref: Text) -> Int {
+fn arm_target(code: ArmCode, pc: Int, line: ArmLine, ref: Text) -> Int {
     if byte_count(ref) >= 2 and digit(byte_at(ref, 0)) and (gs_ends(ref, "f") or gs_ends(ref, "b")) {
         name = slice(ref, 0, byte_count(ref) - 1)
         var low = 0
@@ -133,7 +168,7 @@ fn arm_target(code: ArmCode, pc: Int, ref: Text) -> Int {
             return code.labels[index].pc
         }
     }
-    fail(arm_error(code.lines[pc], "Unresolved branch target '" + ref + "'"))
+    fail(arm_error(line, "Unresolved branch target '" + ref + "'"))
 }
 
 fn arm_signed(line: ArmLine, value: Int, width: Int) -> Int {
@@ -276,7 +311,8 @@ fn arm_encode(assembly: Text) -> List<Int> {
     var bytes: List<Int> = []
     var pc = 0
     while pc < len(code.lines) {
-        var value = arm_instruction(code, pc, arm_operands(code.lines[pc]))
+        line = arm_row(code.rows, code.lines[pc])
+        var value = arm_instruction(code, pc, line, arm_operands(line))
         var i = 0
         while i < 4 {
             set bytes = append(bytes, value % 256)

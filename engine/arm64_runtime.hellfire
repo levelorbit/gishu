@@ -1,5 +1,6 @@
 record ArmRuntime {
     code: ArmCode,
+    lines: List<ArmLine>,
     bindings: List<List<ArmDefine>>,
     names: List<ArmDefine>,
     rodata: List<Int>,
@@ -194,7 +195,7 @@ fn arm_runtime_layout(rows: List<ArmRow>, component: Text) -> ArmRuntime {
         }
         set i = i + 1
     }
-    return ArmRuntime(ArmCode(lines, labels, heads, []), bindings, names, data, bss, index)
+    return ArmRuntime(ArmCode(ArmRows("", []), [], labels, heads, [], []), lines, bindings, names, data, bss, index)
 }
 
 fn arm_runtime(source: Text, component: Text) -> LinkUnit {
@@ -202,12 +203,12 @@ fn arm_runtime(source: Text, component: Text) -> LinkUnit {
     var symbols = image.defined.symbols
     var imports: List<Text> = []
     var words: List<Int> = []
-    set words = reserve(words, len(image.code.lines))
+    set words = reserve(words, len(image.lines))
     var fixups: List<LinkFix> = []
     var cursor = 0
     var current = ""
     var pc = 0
-    while pc < len(image.code.lines) {
+    while pc < len(image.lines) {
         while cursor < len(image.code.labels) and image.code.labels[cursor].pc <= pc {
             name = image.code.labels[cursor].name
             if not digit(byte_at(name, 0)) and not gs_starts(name, "L") {
@@ -215,7 +216,7 @@ fn arm_runtime(source: Text, component: Text) -> LinkUnit {
             }
             set cursor = cursor + 1
         }
-        line = image.code.lines[pc]
+        line = image.lines[pc]
         var p = arm_operands(line)
         var k = 1
         while k < len(p) {
@@ -261,7 +262,7 @@ fn arm_runtime(source: Text, component: Text) -> LinkUnit {
                 }
                 set p = put(p, 3, "#0]")
             }
-            set value = arm_instruction(image.code, pc, p)
+            set value = arm_instruction(image.code, pc, line, p)
         }
         if kind != "" {
             if link_lookup(image.defined, symbol) < 0 and not gs_has(imports, symbol) {
