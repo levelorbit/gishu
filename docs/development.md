@@ -7,10 +7,10 @@ Hellfire 0.7.0-unstable is in development. A host runs the compiler. A target ru
 | Host and target | System requirements |
 | --- | --- |
 | `macos-arm64` | Apple Silicon, macOS 14 or later, the system loader and `libSystem`. Unicode operations can also load `libicucore`. |
-| `linux-x64` | x86-64 Linux, `/lib64/ld-linux-x86-64.so.2`, glibc 2.34 or later, `/proc/self/exe` and `/dev/null`. Non-ASCII case conversion and normalization need a system `libicuuc.so.NN` with matching versioned symbols. Hellfire looks for versions 99 down to 60. |
-| `windows-x64` | Windows 11 with x64 execution, `KERNEL32.dll`, `SHELL32.dll` and `msvcrt.dll`. Unicode operations can also use the system `icu.dll`. |
+| `linux-x64` | x86-64 Linux, `/lib64/ld-linux-x86-64.so.2`, glibc 2.34 or later, `/proc/self/exe` and `/dev/null`. Non-ASCII case conversion and normalization need `libicuuc.so.NN`. Hellfire searches versions 99 down to 60 and accepts unversioned symbols or symbols with the matching version suffix. |
+| `windows-x64` | Windows 11 with x64 execution, `KERNEL32.dll`, `SHELL32.dll` and `msvcrt.dll`. Non-ASCII case folding and normalization need the system `icu.dll`. Uppercase and lowercase conversion can fall back to Windows language services. |
 
-For `run`, `call`, probes and timing, allow child processes and execution in the temporary directory. On Unix, set `TMPDIR` if the default directory is mounted `noexec`. On Windows, use a writable local temporary directory. Keep source files in UTF-8. The source inventory uses LF line endings.
+For `run`, `call`, probes and timing, allow child processes and execution in the temporary directory. On Unix, set `TMPDIR` if the default directory is mounted `noexec`. Linux uses `/tmp` unless `TMPDIR` is an absolute path. Live memory checks on Linux read `VmHWM` from `/proc/<pid>/status`. The final peak comes from `wait4`. On Windows, use a writable local temporary directory. Keep source files in UTF-8. The source inventory uses LF line endings.
 
 These are the intended system requirements. See [verification](verification.md) for the machines, versions and limitations actually tested. Linux ARM64, musl and other executable formats are outside this build.
 
@@ -81,7 +81,7 @@ Matching generations demonstrate reproducibility. A faulty seed can reproduce it
 
 The [offline suite](../tests/offline.sh) copies just the executable to an empty directory. It checks applications, diagnostics, documentation, simulation, self-rebuilds and cross-builds. It then builds the compiler’s internal tests from source. On Windows run `powershell.exe -NoProfile -File tests\offline.ps1 -Candidate .\hellfire.exe` from the source root.
 
-The development suite adds effects, provider isolation, atomic writes, size limits, measurements and object-format checks. Optional reference checks use LLVM, a C compiler and platform tools. The Apple reference suite also needs the verified 0.6 seed. Set `HELLFIRE_SEED` to its absolute path. `./hellfire reference` runs the older SDK-based driver for comparisons. Check the log for skipped tests.
+The development suite adds effects, provider isolation, atomic writes, size limits, measurements and object-format checks. Optional reference checks use LLVM, a C compiler and platform tools. For the Apple SDK reference suite, set `HELLFIRE_SEED` to the absolute path of the verified 0.6 compiler. On first use, `./hellfire reference call examples/add.hellfire add 19 23` builds the reference tools in `build/reference` and prints `42`. Run `./hellfire reference rebuild` after changing their source. Check the log for skipped tests.
 
 Exit status `0` means success, `1` means failure or no solution, `2` means invalid input and `3` means incomplete work or an unmet target. Add `--json` to commands that produce structured reports.
 
