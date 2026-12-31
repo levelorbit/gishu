@@ -1,0 +1,10 @@
+# Keep the compiler, runtime inventory and embedded source identical on Windows.
+*.hellfire text eol=lf
+*.s text eol=lf
+*.h text eol=lf
+*.c text eol=lf
+*.sh text eol=lf
+*.sha256 text eol=lf
+*.sources text eol=lf
+tools/independence_bench.json text eol=lf
+bootstrap/hellfirec -text

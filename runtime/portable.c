@@ -1,4 +1,5 @@
 /* Begin Hellfire runtime. This portion is licensed under Apache-2.0 WITH LLVM-exception. */
+#ifndef GI_NATIVE_X64
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -24,6 +25,7 @@
 #elif defined(__APPLE__) && defined(GI_RECURSION)
 #  include <pthread.h>
 #endif
+#endif
 
 #if defined(_M_X64) || defined(__x86_64__)
 #  include <emmintrin.h>
@@ -45,6 +47,17 @@
 #  define GI_NOINLINE __attribute__((noinline))
 #endif
 #define GI_LOCAL static GI_UNUSED
+#ifdef GI_NATIVE_X64
+/* Native code calls these directly. Keep the rest private so unused
+   specializations disappear when building the shared runtime. */
+#  define GI_ENTRY
+#else
+#  define GI_ENTRY GI_LOCAL
+#  define gi_malloc malloc
+#  define gi_calloc calloc
+#  define gi_realloc realloc
+#  define gi_free free
+#endif
 #if defined(__clang__)
 #  define GI_BOUNDARY __attribute__((minsize, noinline))
 #  define GI_COLD __attribute__((cold))
@@ -58,10 +71,12 @@
 #  define GI_API GI_LOCAL
 #endif
 
+#ifndef GI_NATIVE_X64
 typedef int64_t GiWord;
 typedef struct { GiWord refs, kind, length, capacity; } GiHeader;
 typedef struct { GiWord value, reference; } GiField;
 enum { GI_TEXT, GI_RECORD, GI_INTS, GI_REFS };
+#endif
 /* Closed programs with only single-word fields need no tagged layout.
    Libraries and programs calling host code accept either representation. */
 #ifdef GI_WORD_AGGREGATES
@@ -83,11 +98,13 @@ _Static_assert(sizeof(void *) == 8 && sizeof(GiHeader) == 32 && sizeof(GiField) 
 
 /* Built-in diagnostics are literals. Emit the newline in the same write.
    User-supplied messages keep their explicit byte count in gi_fail. */
+#ifndef GI_NATIVE_X64
 #define gi_fault(reason) gi_fault_line(reason "\n", sizeof(reason "\n") - 1)
 GI_LOCAL GI_COLD GI_NORETURN void gi_fault_line(const char *line, size_t count) {
     fwrite(line, 1, count, stderr);
     exit(1);
 }
+#endif
 
 #ifdef GI_RECURSION
 static GI_TLS uintptr_t gi_low;
@@ -113,11 +130,11 @@ GI_LOCAL void gi_leave(void) { --gi_depth; }
 #endif
 
 /* Keep the error message and its size out of each inlined arithmetic check. */
-GI_LOCAL GI_COLD GI_NOINLINE GI_NORETURN void gi_overflow(void) {
+GI_ENTRY GI_COLD GI_NOINLINE GI_NORETURN void gi_overflow(void) {
     gi_fault("Overflow");
 }
 
-GI_LOCAL GiWord gi_add(GiWord a, GiWord b) {
+GI_ENTRY GiWord gi_add(GiWord a, GiWord b) {
 #if defined(__clang__) || defined(__GNUC__)
     GiWord result;
     if (__builtin_add_overflow(a, b, &result)) gi_overflow();
@@ -128,7 +145,7 @@ GI_LOCAL GiWord gi_add(GiWord a, GiWord b) {
 #endif
 }
 
-GI_LOCAL GiWord gi_sub(GiWord a, GiWord b) {
+GI_ENTRY GiWord gi_sub(GiWord a, GiWord b) {
 #if defined(__clang__) || defined(__GNUC__)
     GiWord result;
     if (__builtin_sub_overflow(a, b, &result)) gi_overflow();
@@ -139,7 +156,7 @@ GI_LOCAL GiWord gi_sub(GiWord a, GiWord b) {
 #endif
 }
 
-GI_LOCAL GiWord gi_mul(GiWord a, GiWord b) {
+GI_ENTRY GiWord gi_mul(GiWord a, GiWord b) {
 #if defined(__clang__) || defined(__GNUC__)
     GiWord result;
     if (__builtin_mul_overflow(a, b, &result)) gi_overflow();
@@ -156,8 +173,8 @@ GI_LOCAL void gi_divisor(GiWord a, GiWord b) {
     if (!b) gi_fault("DivideByZero");
     if (b == -1 && a == INT64_MIN) gi_fault("Overflow");
 }
-GI_LOCAL GiWord gi_div(GiWord a, GiWord b) { gi_divisor(a, b); return a / b; }
-GI_LOCAL GiWord gi_mod(GiWord a, GiWord b) { gi_divisor(a, b); return a % b; }
+GI_ENTRY GiWord gi_div(GiWord a, GiWord b) { gi_divisor(a, b); return a / b; }
+GI_ENTRY GiWord gi_mod(GiWord a, GiWord b) { gi_divisor(a, b); return a % b; }
 
 /* ((x % n) + n) % n. Keep both checked operations even if the remainder
    already has the desired sign. The final division cannot fault. */
@@ -167,6 +184,7 @@ GI_LOCAL GiWord gi_mod_shift(GiWord x, GiWord n) {
     return n > 0 ? (r < 0 ? shifted : r) : (r > 0 ? shifted : r);
 }
 
+#ifndef GI_NATIVE_X64
 GI_LOCAL GiWord gi_word(const void *p) { return (GiWord)(uintptr_t)p; }
 GI_LOCAL GiHeader *gi_header(GiWord h) { return (GiHeader *)(uintptr_t)h; }
 GI_LOCAL unsigned char *gi_data(GiWord h) { return (unsigned char *)((uintptr_t)h + sizeof(GiHeader)); }
@@ -179,9 +197,10 @@ GI_LOCAL GI_COLD GI_NORETURN void gi_fail(GiWord message) {
     fputc('\n', stderr);
     exit(1);
 }
+#endif
 
 GI_LOCAL void *gi_memory(size_t bytes) {
-    void *p = malloc(bytes);
+    void *p = gi_malloc(bytes);
     if (!p) gi_fault("OutOfMemory");
     return p;
 }
@@ -205,12 +224,12 @@ GI_LOCAL GI_NOINLINE GiWord gi_alloc(GiWord kind, GiWord length, GiWord capacity
     return gi_word(p);
 }
 
-GI_LOCAL GiWord gi_sequence(GiWord kind, GiWord n) {
+GI_ENTRY GiWord gi_sequence(GiWord kind, GiWord n) {
     static const GiHeader empty[] = {
         {-1, GI_TEXT, 0, 0}, {-1, GI_RECORD, 0, 0},
         {-1, GI_INTS, 0, 0}, {-1, GI_REFS, 0, 0}
     };
-    return n ? gi_alloc(kind, n, n) : gi_word(&empty[kind]);
+    return n || GI_PRIVATE(kind) ? gi_alloc(kind, n, n) : gi_word(&empty[kind]);
 }
 
 GI_API GiWord gi_empty(void) { return gi_sequence(GI_RECORD, 0); }
@@ -341,7 +360,7 @@ GI_API GI_NOINLINE GiWord gi_drop(GiWord value) {
             pair->original->capacity = pair->capacity;
             pair->copy->capacity = h->length;
             head = gi_release_child(head, gi_words(gi_word(h))[pair->index]);
-            free(h);
+            gi_free(h);
             continue;
         }
 #endif
@@ -366,7 +385,7 @@ GI_API GI_NOINLINE GiWord gi_drop(GiWord value) {
 #ifdef GI_GROUPS
         if (h->capacity < 0) {
             GiHeader *block = gi_block(h);
-            if (!--block->refs) free(block);
+            if (!--block->refs) gi_free(block);
             continue;
         }
 #endif
@@ -374,7 +393,7 @@ GI_API GI_NOINLINE GiWord gi_drop(GiWord value) {
         /* Backing is always GI_SAVED and has no children. */
         if (h->kind == GI_PATCH) gi_drop(((GiPatch *)h)->backing);
 #endif
-        free(h);
+        gi_free(h);
     }
     return 0;
 }
@@ -401,7 +420,7 @@ GI_LOCAL GI_NOINLINE GiWord gi_unique(GiWord value, GiWord required) {
     }
 #endif
     if (h->refs == 1 && h->capacity >= 0) {
-        GiHeader *p = (GiHeader *)realloc(h, gi_size(h->kind, capacity));
+        GiHeader *p = (GiHeader *)gi_realloc(h, gi_size(h->kind, capacity));
         if (!p) gi_fault("OutOfMemory");
         p->capacity = capacity;
         return gi_word(p);
@@ -472,7 +491,7 @@ GI_LOCAL void gi_bound(GiWord base, GiWord index) {
     if ((uint64_t)index >= (uint64_t)gi_byte_count(base)) gi_fault("Bounds");
 }
 
-GI_LOCAL GiWord gi_at(GiWord base, GiWord index) {
+GI_ENTRY GiWord gi_at(GiWord base, GiWord index) {
     gi_bound(base, index);
 #ifdef GI_PATCHES
     if (gi_header(base)->kind == GI_PATCH) return gi_patch_read(gi_patch(base), index);
@@ -506,12 +525,12 @@ GI_LOCAL GiWord gi_compact_at(const unsigned char *data, GiWord count, GiWord in
     return result;
 }
 
-GI_LOCAL GiWord gi_reserve(GiWord base, GiWord capacity) {
+GI_ENTRY GiWord gi_reserve(GiWord base, GiWord capacity) {
     if (capacity < 0) gi_fault("Bounds");
     return capacity <= gi_header(base)->capacity ? base : gi_unique(base, capacity);
 }
 
-GI_LOCAL GiWord gi_put(GiWord base, GiWord index, GiWord item, GiWord reference) {
+GI_LOCAL GI_NOINLINE GiWord gi_put_general(GiWord base, GiWord index, GiWord item, GiWord reference) {
     gi_bound(base, index);
 #ifdef GI_PAIRS
     GiHeader *h = gi_header(base);
@@ -531,6 +550,16 @@ GI_LOCAL GiWord gi_put(GiWord base, GiWord index, GiWord item, GiWord reference)
     GiWord result = gi_unique(base, gi_byte_count(base));
     gi_replace(result, index, item, reference);
     return result;
+}
+
+/* Keep the copy and child ownership work off the stack of a scalar edit. */
+GI_ENTRY GiWord gi_put(GiWord base, GiWord index, GiWord item, GiWord reference) {
+    GiHeader *h = gi_header(base);
+    if (h->refs == 1 && h->kind == GI_INTS && (uint64_t)index < (uint64_t)h->length) {
+        gi_words(base)[index] = item;
+        return base;
+    }
+    return gi_put_general(base, index, item, reference);
 }
 
 #ifdef GI_PATCHES
@@ -587,17 +616,8 @@ GI_LOCAL int gi_can_append_in_place(GiWord base, GiWord n) {
     return gi_header(base)->refs == 1 && n < gi_header(base)->capacity;
 }
 
-GI_API GiWord gi_append(GiWord base, GiWord item, GiWord reference) {
+GI_LOCAL GI_NOINLINE GiWord gi_append_general(GiWord base, GiWord item, GiWord reference) {
     GiWord n = gi_byte_count(base);
-#ifdef GI_WORD_AGGREGATES
-    /* A nonempty list already has its element kind. With room for another
-       word, n + 1 fits both the allocation and the length field. */
-    if (n && gi_can_append_in_place(base, n)) {
-        gi_header(base)->length = n + 1;
-        gi_words(base)[n] = item;
-        return base;
-    }
-#endif
     GiWord length = gi_add(n, 1);
     GiWord result = gi_can_append_in_place(base, n) ? base : gi_unique(base, length);
     /* append([], value) can determine the element type only at this point.
@@ -609,6 +629,19 @@ GI_API GiWord gi_append(GiWord base, GiWord item, GiWord reference) {
     return result;
 }
 
+GI_API GiWord gi_append(GiWord base, GiWord item, GiWord reference) {
+    GiHeader *h = gi_header(base);
+    GiWord n = h->length;
+    /* A nonempty list already has its element kind. With room for another
+       word, n + 1 fits both the allocation and the length field. */
+    if (n && !GI_IS_TAGGED(h->kind) && gi_can_append_in_place(base, n)) {
+        h->length = n + 1;
+        gi_words(base)[n] = item;
+        return base;
+    }
+    return gi_append_general(base, item, reference);
+}
+
 GI_LOCAL int gi_flat_scalars(GiWord kind) {
 #ifdef GI_PATCHES
     if (kind == GI_SAVED) return 1;
@@ -616,7 +649,7 @@ GI_LOCAL int gi_flat_scalars(GiWord kind) {
     return kind == GI_INTS;
 }
 
-GI_LOCAL GiWord gi_text_equal(GiWord a, GiWord b) {
+GI_ENTRY GiWord gi_text_equal(GiWord a, GiWord b) {
     return a == b || (gi_byte_count(a) == gi_byte_count(b) &&
                       !memcmp(gi_data(a), gi_data(b), (size_t)gi_byte_count(a)));
 }
@@ -650,14 +683,14 @@ GI_LOCAL int gi_pair(GiPairs *q, GiWord a, GiWord b) {
         size_t previous = q->capacity;
         if (previous > SIZE_MAX / sizeof(GiPair) / 2) gi_fault("Overflow");
         q->capacity *= 2;
-        q->pending = (GiPair *)calloc(q->capacity, sizeof(GiPair));
+        q->pending = (GiPair *)gi_calloc(q->capacity, sizeof(GiPair));
         if (!q->pending) gi_fault("OutOfMemory");
         for (size_t i = 0; i < q->count; ++i) {
             q->pending[i].a = old[i].a;
             q->pending[i].b = old[i].b;
             q->pending[gi_bucket(q, old[i].a, old[i].b)].bucket = i + 1;
         }
-        if (previous > 8) free(old);
+        if (previous > 8) gi_free(old);
     }
     size_t bucket = gi_bucket(q, a, b);
     if (!q->pending[bucket].bucket) {
@@ -668,7 +701,7 @@ GI_LOCAL int gi_pair(GiPairs *q, GiWord a, GiWord b) {
     return 1;
 }
 
-GI_LOCAL GiWord gi_equal(GiWord a, GiWord b) {
+GI_ENTRY GiWord gi_equal(GiWord a, GiWord b) {
     if (a == b) return 1;
     GiPair first[8] = {{0}};
     GiPairs q = {first, 0, 8};
@@ -680,25 +713,31 @@ GI_LOCAL GiWord gi_equal(GiWord a, GiWord b) {
             equal = left || right ? gi_pair(&q, left, right) : gi_at(pair.a, i) == gi_at(pair.b, i);
         }
     }
-    if (q.pending != first) free(q.pending);
+    if (q.pending != first) gi_free(q.pending);
     return equal;
 }
 
 GI_LOCAL int gi_continuation(unsigned char c) { return (c & 192) == 128; }
 
-GI_LOCAL unsigned gi_decode(const unsigned char *p, size_t remaining, size_t *width) {
+GI_LOCAL unsigned gi_try_decode(const unsigned char *p, size_t remaining, size_t *width) {
     unsigned first = p[0];
     if (first < 128) { *width = 1; return first; }
     size_t n = first < 224 ? 2 : first < 240 ? 3 : 4;
-    if (first < 194 || first >= 245 || n > remaining) gi_fault("InvalidUtf8");
+    if (first < 194 || first >= 245 || n > remaining) return UINT_MAX;
     unsigned code = first & (127u >> n);
     for (size_t j = 1; j < n; ++j) {
-        if (!gi_continuation(p[j])) gi_fault("InvalidUtf8");
+        if (!gi_continuation(p[j])) return UINT_MAX;
         code = (code << 6) | (p[j] & 63u);
     }
     if ((n == 3 && code < 2048) || (n == 4 && code < 65536) ||
-        (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff) gi_fault("InvalidUtf8");
+        (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff) return UINT_MAX;
     *width = n;
+    return code;
+}
+
+GI_LOCAL unsigned gi_decode(const unsigned char *p, size_t remaining, size_t *width) {
+    unsigned code = gi_try_decode(p, remaining, width);
+    if (code == UINT_MAX) gi_fault("InvalidUtf8");
     return code;
 }
 
@@ -709,13 +748,18 @@ GI_LOCAL GiWord gi_bytes(const void *p, size_t count) {
     return value;
 }
 
-GI_LOCAL void gi_validate_utf8(const unsigned char *data, size_t count) {
+GI_ENTRY int gi_valid_utf8(const unsigned char *data, size_t count) {
     for (size_t i = 0; i < count;) {
         if (data[i] < 128) { ++i; continue; }
         size_t width;
-        gi_decode(data + i, count - i, &width);
+        if (gi_try_decode(data + i, count - i, &width) == UINT_MAX) return 0;
         i += width;
     }
+    return 1;
+}
+
+GI_LOCAL void gi_validate_utf8(const unsigned char *data, size_t count) {
+    if (!gi_valid_utf8(data, count)) gi_fault("InvalidUtf8");
 }
 
 GI_API GiWord gi_string(const char *p, size_t count) {
@@ -723,7 +767,7 @@ GI_API GiWord gi_string(const char *p, size_t count) {
     return gi_bytes(p, count);
 }
 
-GI_LOCAL GiWord gi_len(GiWord value) {
+GI_ENTRY GiWord gi_len(GiWord value) {
     GiWord n = gi_byte_count(value);
     const unsigned char *data = gi_data(value);
     GiWord length = 0;
@@ -731,7 +775,7 @@ GI_LOCAL GiWord gi_len(GiWord value) {
     return length;
 }
 
-GI_LOCAL GiWord gi_byte_at(GiWord text, GiWord index) {
+GI_ENTRY GiWord gi_byte_at(GiWord text, GiWord index) {
     gi_bound(text, index);
     return gi_data(text)[index];
 }
@@ -859,7 +903,7 @@ GI_LOCAL void gi_check_slice(GiWord value, GiWord start, GiWord end) {
     gi_boundary(value, end);
 }
 
-GI_LOCAL GiWord gi_slice(GiWord value, GiWord start, GiWord end) {
+GI_ENTRY GiWord gi_slice(GiWord value, GiWord start, GiWord end) {
     gi_check_slice(value, start, end);
     if (!start && end == gi_byte_count(value)) return gi_retain(value);
     return gi_bytes(gi_data(value) + start, (size_t)(end - start));
@@ -895,7 +939,7 @@ GI_LOCAL GiWord gi_pair_slice(GiWord table, GiWord start, GiWord end) {
     return out;
 }
 
-GI_LOCAL GiWord gi_concat(GiWord left, GiWord right) {
+GI_ENTRY GiWord gi_concat(GiWord left, GiWord right) {
     GiWord n = gi_byte_count(left), m = gi_byte_count(right);
     if (!m) return left;
     if (!n) {
@@ -910,7 +954,7 @@ GI_LOCAL GiWord gi_concat(GiWord left, GiWord right) {
     return out;
 }
 
-GI_LOCAL GiWord gi_add_slice(GiWord left, GiWord source, GiWord start, GiWord end) {
+GI_ENTRY GiWord gi_add_slice(GiWord left, GiWord source, GiWord start, GiWord end) {
     gi_check_slice(source, start, end);
     if (start == end) return left;
     if (!start && end == gi_byte_count(source)) return gi_concat(left, source);
@@ -940,13 +984,13 @@ GI_LOCAL size_t gi_decimal(char *end, GiWord value) {
     return (size_t)(end - cursor);
 }
 
-GI_LOCAL GiWord gi_text_int(GiWord value) {
+GI_ENTRY GiWord gi_text_int(GiWord value) {
     char digits[24];
     size_t n = gi_decimal(digits + sizeof digits, value);
     return gi_bytes(digits + sizeof digits - n, n);
 }
 
-GI_LOCAL GiWord gi_add_int(GiWord left, GiWord value) {
+GI_ENTRY GiWord gi_add_int(GiWord left, GiWord value) {
     char digits[24];
     size_t count = gi_decimal(digits + sizeof digits, value);
     GiWord n = gi_byte_count(left), length = gi_add(n, (GiWord)count);
@@ -1027,14 +1071,14 @@ GI_LOCAL GI_NOINLINE GiWord gi_build(GiWord prefix, const GiFragment *pieces, si
     return out;
 }
 
-GI_LOCAL GiWord gi_text_bool(GiWord value) {
+GI_ENTRY GiWord gi_text_bool(GiWord value) {
     static const struct { GiHeader h; char data[6]; } literals[] = {
         {{-1, GI_TEXT, 5, 5}, "false"}, {{-1, GI_TEXT, 4, 4}, "true"}
     };
     return gi_word(&literals[value != 0].h);
 }
 
-GI_LOCAL GiWord gi_text_repeat(GiWord value, GiWord count) {
+GI_ENTRY GiWord gi_text_repeat(GiWord value, GiWord count) {
     if (count < 0) gi_fault("Bounds");
     GiWord n = gi_byte_count(value);
     if (count == 1 || !n) return gi_retain(value);
@@ -1052,7 +1096,7 @@ GI_LOCAL GiWord gi_text_repeat(GiWord value, GiWord count) {
     return out;
 }
 
-GI_LOCAL GiWord gi_text_join(GiWord values, GiWord delimiter) {
+GI_ENTRY GiWord gi_text_join(GiWord values, GiWord delimiter) {
     GiWord count = gi_byte_count(values), separator = gi_byte_count(delimiter);
     if (!count) return gi_sequence(GI_TEXT, 0);
     if (count == 1) return gi_retain(gi_at(values, 0));
@@ -1082,7 +1126,7 @@ GI_LOCAL int gi_space(unsigned c) {
            c == 0x202f || c == 0x205f || c == 0x3000;
 }
 
-GI_LOCAL GiWord gi_text_trim(GiWord value) {
+GI_ENTRY GiWord gi_text_trim(GiWord value) {
     size_t first = 0, end = (size_t)gi_byte_count(value), width;
     const unsigned char *bytes = gi_data(value);
     while (first < end && gi_space(gi_decode(bytes + first, end - first, &width))) first += width;
@@ -1118,7 +1162,7 @@ GI_LOCAL GiWord gi_dispatch(const unsigned char *table, GiWord key) {
     return answer >= 32768 ? (GiWord)answer - 65536 : (GiWord)answer;
 }
 
-GI_LOCAL GiWord gi_scan(GiWord value, GiWord start, GiWord byte) {
+GI_ENTRY GiWord gi_scan(GiWord value, GiWord start, GiWord byte) {
     GiWord n = gi_byte_count(value);
     if (start < 0) gi_fault("Bounds");
     if (start >= n) return start;
@@ -1374,29 +1418,29 @@ GI_LOCAL GiWord gi_find_text(GiWord value, size_t start, const unsigned char *pa
 #endif
 }
 
-GI_LOCAL GiWord gi_text_find_from(GiWord value, GiWord part, GiWord start) {
+GI_ENTRY GiWord gi_text_find_from(GiWord value, GiWord part, GiWord start) {
     gi_boundary(value, start);
     GiWord at = gi_find_text(value, (size_t)start, gi_data(part), (size_t)gi_byte_count(part));
     return at < 0 ? -1 : at + start;
 }
 
-GI_LOCAL GiWord gi_text_matches_at(GiWord value, GiWord part, GiWord offset) {
+GI_ENTRY GiWord gi_text_matches_at(GiWord value, GiWord part, GiWord offset) {
     GiWord n = gi_byte_count(value), m = gi_byte_count(part);
     return offset >= 0 && offset <= n && m <= n - offset &&
            !memcmp(gi_data(value) + offset, gi_data(part), (size_t)m);
 }
 
-GI_LOCAL GiWord gi_contains(GiWord value, GiWord part) {
+GI_ENTRY GiWord gi_contains(GiWord value, GiWord part) {
     return gi_find_text(value, 0, gi_data(part), (size_t)gi_byte_count(part)) >= 0;
 }
 
-GI_LOCAL GiWord gi_fill(GiWord count, GiWord value) {
+GI_ENTRY GiWord gi_fill(GiWord count, GiWord value) {
     GiWord out = gi_sequence(GI_INTS, count > 0 ? count : 0);
     for (GiWord i = 0; i < count; ++i) gi_words(out)[i] = value;
     return out;
 }
 
-GI_LOCAL GiWord gi_range(GiWord count) {
+GI_ENTRY GiWord gi_range(GiWord count) {
     GiWord out = gi_sequence(GI_INTS, count > 0 ? count : 0);
     for (GiWord i = 0; i < count; ++i) gi_words(out)[i] = i;
     return out;
@@ -1454,7 +1498,7 @@ GI_LOCAL GI_NOINLINE GiWord gi_filter_count(GiWord values, GiWord query, GiWord 
     return gi_filter_scan(values, query, rows, 1);
 }
 
-GI_LOCAL GiWord gi_text_filter(GiWord values, GiWord query) {
+GI_ENTRY GiWord gi_text_filter(GiWord values, GiWord query) {
     return gi_filter_rows(values, query, 0);
 }
 
@@ -1469,7 +1513,7 @@ GI_LOCAL HMODULE gi_icu_library(void) {
 #endif
 
 #ifdef GI_CASEMAP
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(GI_LINUX_ICU)
 /* Use the system ICU when available, falling back to invariant NLS. */
 typedef void *(__cdecl *GiMapOpen)(const char *, uint32_t, int32_t *);
 typedef void (__cdecl *GiMapClose)(void *);
@@ -1477,6 +1521,7 @@ typedef int32_t (__cdecl *GiMapCase)(const void *, char *, int32_t, const char *
 static GiMapOpen gi_map_open;
 static GiMapClose gi_map_close;
 static GiMapCase gi_map_lower, gi_map_upper, gi_map_fold;
+#ifdef _WIN32
 static INIT_ONCE gi_icu_once = INIT_ONCE_STATIC_INIT;
 
 GI_LOCAL BOOL CALLBACK gi_load_icu(PINIT_ONCE once, PVOID parameter, PVOID *context) {
@@ -1504,15 +1549,16 @@ GI_LOCAL GiWord gi_nls(const char *data, int n, int upper) {
     wchar_t *mapped = (wchar_t *)gi_memory((size_t)count * sizeof(wchar_t));
     if (!LCMapStringEx(LOCALE_NAME_INVARIANT, flags, input, length, mapped, count, NULL, NULL, 0))
         gi_fault("UnicodeError");
-    free(input);
+    gi_free(input);
     int bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, mapped, count, NULL, 0, NULL, NULL);
     if (!bytes) gi_fault("UnicodeError");
     GiWord out = gi_sequence(GI_TEXT, bytes);
     if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, mapped, count, (char *)gi_data(out), bytes, NULL, NULL))
         gi_fault("UnicodeError");
-    free(mapped);
+    gi_free(mapped);
     return out;
 }
+#endif
 #else
 #  if defined(__APPLE__)
 /* The public macOS libicucore ABI uses unversioned C symbols. */
@@ -1536,14 +1582,16 @@ GI_LOCAL GiWord gi_unicode_case(GiWord value, int mode) {
     if (gi_byte_count(value) > INT32_MAX) gi_fault("Overflow");
     int32_t n = (int32_t)gi_byte_count(value);
     const char *input = (const char *)gi_data(value);
-#if defined(_WIN32)
+#if defined(GI_LINUX_ICU)
+    gi_linux_icu();
+#elif defined(_WIN32)
     if (!InitOnceExecuteOnce(&gi_icu_once, gi_load_icu, NULL, NULL) ||
         !gi_map_open || !gi_map_close || !gi_map_lower || !gi_map_upper || (mode == 2 && !gi_map_fold)) {
         if (mode == 2) gi_fault("UnicodeError");
         return gi_nls(input, n, mode);
     }
 #endif
-#if defined(__APPLE__) || defined(_WIN32)
+#if defined(__APPLE__) || defined(_WIN32) || defined(GI_LINUX_ICU)
     int32_t error = 0;
 #else
     UErrorCode error = U_ZERO_ERROR;
@@ -1585,13 +1633,13 @@ GI_LOCAL GiWord gi_case(GiWord value, int mode) {
     return out;
 }
 
-GI_LOCAL GiWord gi_text_upper(GiWord value) { return gi_case(value, 1); }
-GI_LOCAL GiWord gi_text_lower(GiWord value) { return gi_case(value, 0); }
-GI_LOCAL GiWord gi_text_fold(GiWord value) { return gi_case(value, 2); }
+GI_ENTRY GiWord gi_text_upper(GiWord value) { return gi_case(value, 1); }
+GI_ENTRY GiWord gi_text_lower(GiWord value) { return gi_case(value, 0); }
+GI_ENTRY GiWord gi_text_fold(GiWord value) { return gi_case(value, 2); }
 #endif
 
 #ifdef GI_NORMALIZE
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || defined(GI_LINUX_ICU)
 typedef int32_t GiUnicodeError;
 typedef uint16_t GiUnit;
 typedef struct UNormalizer2 GiNormalizer;
@@ -1603,13 +1651,14 @@ typedef UChar GiUnit;
 typedef UNormalizer2 GiNormalizer;
 #endif
 typedef const GiNormalizer *(*GiNormalForm)(GiUnicodeError *);
-#if defined(_WIN32)
-static INIT_ONCE gi_normal_once = INIT_ONCE_STATIC_INIT;
+#if defined(_WIN32) || defined(GI_LINUX_ICU)
 static GiNormalForm gi_forms[4];
 static GiUnit *(*gi_from_utf8)(GiUnit *, int32_t, int32_t *, const char *, int32_t, GiUnicodeError *);
 static char *(*gi_to_utf8)(char *, int32_t, int32_t *, const GiUnit *, int32_t, GiUnicodeError *);
 static int32_t (*gi_transform)(const GiNormalizer *, const GiUnit *, int32_t, GiUnit *, int32_t, GiUnicodeError *);
 
+#ifdef _WIN32
+static INIT_ONCE gi_normal_once = INIT_ONCE_STATIC_INIT;
 GI_LOCAL BOOL CALLBACK gi_load_normalize(PINIT_ONCE once, PVOID parameter, PVOID *context) {
     (void)once; (void)parameter; (void)context;
     HMODULE library = gi_icu_library();
@@ -1624,6 +1673,7 @@ GI_LOCAL BOOL CALLBACK gi_load_normalize(PINIT_ONCE once, PVOID parameter, PVOID
     }
     return TRUE;
 }
+#endif
 #else
 #  if defined(__APPLE__)
 extern const GiNormalizer *unorm2_getNFCInstance(GiUnicodeError *);
@@ -1648,7 +1698,9 @@ GI_LOCAL GiWord gi_normalize(GiWord value, int form) {
     while (i < length && data[i] < 128) ++i;
     if (i == length) return gi_retain(value);
     if (length > INT32_MAX) gi_fault("Overflow");
-#if defined(_WIN32)
+#if defined(GI_LINUX_ICU)
+    gi_linux_icu();
+#elif defined(_WIN32)
     if (!InitOnceExecuteOnce(&gi_normal_once, gi_load_normalize, NULL, NULL) ||
         !gi_forms[form] || !gi_transform || !gi_from_utf8 || !gi_to_utf8) gi_fault("UnicodeError");
 #endif
@@ -1667,10 +1719,10 @@ GI_LOCAL GiWord gi_normalize(GiWord value, int form) {
         size = gi_transform(norm, input, units, mapped, capacity, &error);
         if (size < 0) gi_fault("Overflow");
         if (error != 15 || size <= capacity) break;
-        free(mapped);
+        gi_free(mapped);
         capacity = size;
     }
-    free(input);
+    gi_free(input);
     if (error > 0 || size > capacity) gi_fault("UnicodeError");
     for (;;) {
         error = 0;
@@ -1682,17 +1734,17 @@ GI_LOCAL GiWord gi_normalize(GiWord value, int form) {
             n = bytes;
             continue;
         }
-        free(mapped);
+        gi_free(mapped);
         if (error > 0 || bytes > n) gi_fault("UnicodeError");
         gi_header(out)->length = bytes;
         return out;
     }
 }
 
-GI_LOCAL GiWord gi_text_nfc(GiWord value) { return gi_normalize(value, 0); }
-GI_LOCAL GiWord gi_text_nfd(GiWord value) { return gi_normalize(value, 1); }
-GI_LOCAL GiWord gi_text_nfkc(GiWord value) { return gi_normalize(value, 2); }
-GI_LOCAL GiWord gi_text_nfkd(GiWord value) { return gi_normalize(value, 3); }
+GI_ENTRY GiWord gi_text_nfc(GiWord value) { return gi_normalize(value, 0); }
+GI_ENTRY GiWord gi_text_nfd(GiWord value) { return gi_normalize(value, 1); }
+GI_ENTRY GiWord gi_text_nfkc(GiWord value) { return gi_normalize(value, 2); }
+GI_ENTRY GiWord gi_text_nfkd(GiWord value) { return gi_normalize(value, 3); }
 #endif
 
 #ifdef GI_CLI
@@ -1700,9 +1752,11 @@ typedef struct { int count; char **values; } GiArgs;
 
 GI_LOCAL GiArgs gi_cli(int argc, char **argv) {
 #if defined(_WIN32)
+#  ifndef GI_NATIVE_X64
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);
+#  endif
     wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!wide) gi_fault("ReadError");
     argv = (char **)gi_memory(sizeof(char *) * ((size_t)argc + 1));
@@ -1722,14 +1776,14 @@ GI_LOCAL GiArgs gi_cli(int argc, char **argv) {
 
 GI_LOCAL void gi_cli_done(GiArgs args) {
 #if defined(_WIN32)
-    for (int i = 0; i < args.count; ++i) free(args.values[i]);
-    free(args.values);
+    for (int i = 0; i < args.count; ++i) gi_free(args.values[i]);
+    gi_free(args.values);
 #else
     (void)args;
 #endif
 }
 
-GI_LOCAL GiWord gi_arg_int(const char *arg) {
+GI_ENTRY GiWord gi_arg_int(const char *arg) {
     int negative = *arg == '-';
     const unsigned char *p = (const unsigned char *)arg + negative;
     uint64_t value = 0, limit = (uint64_t)INT64_MAX + (unsigned)negative;
@@ -1743,12 +1797,13 @@ GI_LOCAL GiWord gi_arg_int(const char *arg) {
     return negative ? -(GiWord)value : (GiWord)value;
 }
 
-GI_LOCAL GiWord gi_arg_bool(const char *arg) {
+GI_ENTRY GiWord gi_arg_bool(const char *arg) {
     if (!strcmp(arg, "true")) return 1;
     if (!strcmp(arg, "false")) return 0;
     gi_fault("Expected Bool");
 }
 
+#ifndef GI_NATIVE_X64
 GI_LOCAL GiWord gi_arg_text(const char *arg) {
     if (strcmp(arg, "-")) return gi_string(arg, strlen(arg));
     size_t size = 0, capacity = 0;
@@ -1760,7 +1815,7 @@ GI_LOCAL GiWord gi_arg_text(const char *arg) {
             if (byte == EOF) break;
             if (capacity > INT64_MAX / 2) gi_fault("Overflow");
             capacity = capacity ? capacity * 2 : 4096;
-            text = (GiHeader *)realloc(text, sizeof *text + capacity);
+            text = (GiHeader *)gi_realloc(text, sizeof *text + capacity);
             if (!text) gi_fault("OutOfMemory");
             ((unsigned char *)(text + 1))[size++] = (unsigned char)byte;
         }
@@ -1772,7 +1827,7 @@ GI_LOCAL GiWord gi_arg_text(const char *arg) {
     if (!text) return gi_sequence(GI_TEXT, 0);
     gi_validate_utf8((const unsigned char *)(text + 1), size);
     if (size < capacity) {
-        GiHeader *fit = (GiHeader *)realloc(text, sizeof *text + size);
+        GiHeader *fit = (GiHeader *)gi_realloc(text, sizeof *text + size);
         if (fit) text = fit;
     }
     *text = (GiHeader){1, GI_TEXT, (GiWord)size, (GiWord)size};
@@ -1784,19 +1839,20 @@ GI_LOCAL int gi_write_line(const void *p, size_t n) {
         gi_fault("WriteError");
     return 0;
 }
+#endif
 
-GI_LOCAL int gi_print_int(GiWord value) {
+GI_ENTRY int gi_print_int(GiWord value) {
     char digits[24];
     size_t n = gi_decimal(digits + sizeof digits, value);
     return gi_write_line(digits + sizeof digits - n, n);
 }
 
-GI_LOCAL int gi_print_text(GiWord value) {
+GI_ENTRY int gi_print_text(GiWord value) {
     int result = gi_write_line(gi_data(value), (size_t)gi_byte_count(value));
     gi_drop(value);
     return result;
 }
 
-GI_LOCAL int gi_print_bool(GiWord value) { return gi_print_text(gi_text_bool(value)); }
+GI_ENTRY int gi_print_bool(GiWord value) { return gi_print_text(gi_text_bool(value)); }
 #endif
 /* End Hellfire runtime. */
