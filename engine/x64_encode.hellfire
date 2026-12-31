@@ -95,7 +95,7 @@ fn x64_immediate(reg: Int, n: Int) -> List<Int> {
     return link_u64([72 + reg / 8, 184 + reg % 8], n)
 }
 
-fn x64_source(arg: X64Arg, reg: Int, places: List<Int>) -> List<Int> {
+fn x64_source(abi: X64ABI, arg: X64Arg, reg: Int, places: List<Int>) -> List<Int> {
     if arg.slot == -1 {
         return x64_immediate(reg, arg.number)
     }
@@ -105,6 +105,9 @@ fn x64_source(arg: X64Arg, reg: Int, places: List<Int>) -> List<Int> {
     place = places[arg.slot]
     if place > 0 {
         return x64_move(reg, place)
+    }
+    if place == 0 {
+        return x64_memory(139, reg, 5, 16 + x64_stack(abi, arg.slot))
     }
     return x64_memory(139, reg, 5, place * 8)
 }
@@ -180,6 +183,7 @@ fn x64_signs(code: List<X64Op>, slots: Int, parameters: Int) -> List<Int> {
 fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
     var code = ops
     var slots = count
+    var inputs = count
     var outgoing = abi.shadow
     var division = false
     var loops = false
@@ -192,6 +196,9 @@ fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
         item = code[i]
         if item.dst >= slots {
             set slots = item.dst + 1
+        }
+        if item.dst < inputs and item.dst >= len(abi.registers) {
+            set inputs = item.dst
         }
         divides = item.op == "/" or item.op == "%"
         if divides or item.name == "multiple" or item.name == "nonmultiple" {
@@ -224,6 +231,7 @@ fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
     if division {
         set signs = x64_signs(code, slots, count)
     }
+    allocated = loops or not calls
     var forward = check_fill(len(code), 0)
     var spill = check_fill(len(code), 0)
     var needed = check_fill(slots, 0)
@@ -257,7 +265,7 @@ fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
             slot = item.args[j].slot
             if slot >= 0 {
                 set needed = put(needed, slot, epoch)
-                if readback[slot] == 0 {
+                if readback[slot] == 0 and (allocated or slot < len(abi.registers) or slot >= inputs) {
                     set slots = slots + 1
                     set readback = put(readback, slot, -slots)
                 }
@@ -267,13 +275,12 @@ fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
     }
     var saved: List<Int> = []
     var constants: List<X64Arg> = []
-    allocated = loops or not calls
     if allocated {
         var usage = X64Weights([], [])
         if loops {
             set usage = x64_loop_weights(code, readback, signs)
         }
-        homes = x64_registers(abi, count, readback, calls, reserve_rdx, usage)
+        homes = x64_registers(abi, inputs, readback, calls, reserve_rdx, usage)
         set constants = homes.constants
         set saved = homes.saved
         set slots = homes.slots
@@ -684,8 +691,8 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
                     set reg = abi.registers[j]
                 }
             }
-            if arg.slot < 0 or layout.places[arg.slot] != reg {
-                var part = x64_source(arg, reg, layout.places)
+            if arg.slot < 0 or reg == 0 or layout.places[arg.slot] != reg {
+                var part = x64_source(abi, arg, reg, layout.places)
                 if arg.slot == -2 {
                     set fixups = append(fixups, x64_fix(len(data) + 3, ".str." + text(arg.number)))
                 }

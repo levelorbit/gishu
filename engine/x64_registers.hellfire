@@ -88,7 +88,7 @@ fn x64_loop_weights(code: List<X64Op>, places: List<Int>, signs: List<Int>) -> X
     return X64Weights(weights, constants)
 }
 
-fn x64_registers(abi: X64ABI, count: Int, stack: List<Int>, calls: Bool, reserve_rdx: Bool, usage: X64Weights) -> X64Homes {
+fn x64_registers(abi: X64ABI, inputs: Int, stack: List<Int>, calls: Bool, reserve_rdx: Bool, usage: X64Weights) -> X64Homes {
     weights = usage.locals
     var places = stack
     var available: List<Int> = []
@@ -99,7 +99,7 @@ fn x64_registers(abi: X64ABI, count: Int, stack: List<Int>, calls: Bool, reserve
     while not calls and i < len(abi.registers) {
         reg = abi.registers[i]
         if reg > 2 or reg == 2 and not reserve_rdx {
-            if i >= count or stack[i] == 0 {
+            if i >= inputs or stack[i] == 0 {
                 set available = append(available, reg)
             } else {
                 set places = put(places, i, reg)
@@ -157,6 +157,8 @@ fn x64_registers(abi: X64ABI, count: Int, stack: List<Int>, calls: Bool, reserve
             if i < volatile {
                 set places = put(places, j, available[i])
                 set i = i + 1
+            } else if j >= len(abi.registers) and j < inputs {
+                set places = put(places, j, 0)
             } else {
                 set slots = slots + 1
                 set places = put(places, j, -slots)

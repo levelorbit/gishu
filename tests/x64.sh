@@ -20,6 +20,10 @@ fn sparse(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int
     return mix(h, a) + mix(h, e)
 }
 
+fn relay(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int, h: Int) -> Int {
+    return sparse(a, b, c, d, e, f, g, h)
+}
+
 fn read_byte(s: Text, i: Int) -> Int {
     return byte_at(s, i)
 }
@@ -63,7 +67,7 @@ fn main(s: Text, n: Int, mode: Int) -> Text fails(Rejected) {
     if mode == 3 { return text(mix(n, 1)) }
     if mode == 6 { return text(live(5, n, 7, 3, 11, 2, 4, 9, 13)) }
     if mode == 7 { return text(live(n, -1, 7, 3, 11, 2, 4, 9, 13)) }
-    if mode == 8 { return text(sparse(1, 2, 3, 4, 5, 6, 7, n)) }
+    if mode == 8 { return text(relay(1, 2, 3, 4, 5, 6, 7, n)) }
     var items: List<Text> = []
     var i = 0
     while i < 3 {
@@ -161,6 +165,7 @@ for target in linux-x64 windows-x64; do
         # A stack argument stays live across both calls despite gaps in the parameter list.
         expect 360 x 8 8
         expect -966 x -31 8
+        reject Overflow 9223372036854775807 8
         program="$chains"
         expect 64000 3 á true
         expect 96000 3 á false
