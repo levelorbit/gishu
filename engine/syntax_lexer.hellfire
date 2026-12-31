@@ -13,7 +13,7 @@ fn syn_width(c: Int) -> Int {
 
 fn syn_bad_token(source: Text, start: Int, after: Int, code: Text, message: Text, recover: Bool) -> Int {
     if not recover {
-        file = File(source, [0], [slice(source, start, after)], [start])
+        file = File(source, [token_code(0, start, true)], [slice(source, start, after)], [start])
         fail(syn_error(file, 0, 1, code, message))
     }
     var i = start
@@ -178,13 +178,12 @@ fn syn_tokens(source: Text, allow_dot: Bool, recover: Bool) -> File {
             } else {
                 var prior = -1
                 if len(recent) > 0 {
-                    slot = token_slot(source, start, i, c, len(recent))
-                    at = recent[slot]
                     width = i - start
-                    if at >= 0 and (width == 1 or byte_count(spellings[at]) == width and native_prefix_at(source, start, spellings[at])) {
-                        set prior = at
-                    } else {
+                    slot = token_slot(source, start, i, width, c, len(recent))
+                    set prior = recent[slot]
+                    if prior < 0 or width != 1 and (byte_count(spellings[prior]) != width or not native_prefix_at(source, start, spellings[prior])) {
                         set recent = put(recent, slot, len(spellings))
+                        set prior = -1
                     }
                 }
                 if prior < 0 {
