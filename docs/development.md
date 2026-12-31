@@ -89,7 +89,43 @@ Exit status `0` means success, `1` means failure or no solution, `2` means inval
 
 Run [benchmark.sh](../tools/benchmark.sh) for process measurements and in-process function trials. It writes raw observations and a CSV summary to a fresh directory. Two scenarios check the workload choices and the exported rows on both simulation backends. They recompute the latency percentiles from measured samples. If a scenario fails or the backends disagree, replay the saved `summary.hellfire` with `hellfire verify`.
 
-Use [the Python harness](../tools/independence_bench.py) with `--baseline` for a paired comparison against a working 0.6 checkout. On Windows use [the PowerShell harness](../tools/independence_bench.ps1). See [verification](verification.md) for the comparison method and regressions.
+### Repeat the comparison
+
+Use a working 0.6.0 checkout at `1358cd2` and the [verified release ZIP](development.md#bootstrap). Set `BASELINE` to the checkout and `PACKAGE` to the ZIP. Run from the 0.7 source root on a physical Mac with no added load. The load flag records a label. It does not generate or measure load.
+
+```sh
+for run in 1 2
+do
+  python3 tools/independence_bench.py --baseline "$BASELINE" --package "$PACKAGE" \
+    --candidate ./build/hellfire --source . --checkout --breakdown \
+    --execution physical --load idle --builds 24 --runs 501 --emits 24 \
+    --rebuilds 12 --function-rounds 3 --function-trials 12 \
+    --cross-target linux-x64 --cross-target windows-x64 --output "mac-$run.json"
+done
+python3 tools/independence_gate.py mac-1.json mac-2.json --output changes.json
+```
+
+The [reported runs](verification.md#paired-mac-results) also rotated in an earlier standalone compiler. To include one, add `--checkpoint FILE`, `--checkpoint-source DIR` and `--checkpoint-manifest FILE` to each measurement. The trusted JSON manifest names the `revision` and maps target names to compiler hashes under `sha256`. This adds rebuilds on a shared source tree.
+
+Keep reports from different hosts, execution modes and load conditions separate. The gate uses paired sign tests with a Holm correction. Exit 1 flags a regression or size increase. Exit 2 indicates invalid or incomplete evidence. Inspect individual inputs and tail counts even when the gate passes.
+
+### Compare x64 applications with C
+
+Generate the [eight workloads](../tools/independence_bench.json) on the Mac. The [reference builder](../tools/reference_apps.py) uses 0.6 to emit C and 0.7 to emit objects for independent callers.
+
+```sh
+python3 tools/reference_apps.py --baseline "$BASELINE" \
+  --candidate ./build/hellfire --output reference
+```
+
+Copy `reference` and the source tree to a Linux development machine with GCC and MinGW. Build the controls in fresh directories. The builder repeats each build and checks the hashes.
+
+```sh
+python3 tools/reference_apps.py --sources reference --target linux-x64 --output linux
+python3 tools/reference_apps.py --sources reference --target windows-x64 --output windows
+```
+
+Run the controls on their target. Supply the control directory and frozen checkout to the [Python harness](../tools/independence_bench.py) with `--controls` and `--fixtures`, or to [PowerShell](../tools/independence_bench.ps1) with `-Controls` and `-Fixtures`. For Linux peak RSS, compile [linux_meter.c](../tools/linux_meter.c) and pass its path through `--linux-meter`. These reference tools are optional for users.
 
 ## Stage a private build
 
