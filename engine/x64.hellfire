@@ -117,6 +117,30 @@ fn x64_unwind_slot(rows: List<X64Unwind>, slots: List<Int>, bytes: List<Int>) ->
     return slot
 }
 
+fn x64_external_lists(program: Program, roots: List<Int>, marked: List<Int>) -> Bool {
+    var i = 0
+    while i < len(roots) {
+        id = roots[i]
+        d = program.definitions[id]
+        if d.body == d.end {
+            if d.result != "Text" and not scalar(d.result) {
+                return true
+            }
+        } else if marked[id] != 0 {
+            var j = 0
+            while j < len(d.fields) {
+                kind = d.fields[j].kind
+                if kind != "Text" and not scalar(kind) {
+                    return true
+                }
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    return false
+}
+
 fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subject: Text, mode: Text, text_helpers: Bool) -> LinkUnit {
     var program = source
     multi = gs_starts(entry, "!")
@@ -145,7 +169,7 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
         }
     }
     marked = native_mark(program, exports)
-    abi = x64_abi(windows)
+    abi = x64_abi(windows, not multi and x64_external_lists(program, roots, marked))
     plan = x64_plan(program, roots, marked)
     pool = plan.pool
     var symbols = pool.symbols

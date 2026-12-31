@@ -38,7 +38,9 @@ for target in linux-x64 windows-x64; do
         "$clang" "$@" -std=c17 -O2 -ffreestanding -fno-stack-protector \
             -ffunction-sections -fdata-sections -fno-ident -fno-jump-tables -fno-addrsig \
             -Wall -Wextra -Werror -c "$root/tests/xhost.c" -o "$caller"
-        PATH="$work/empty" "$work/link.exe" "$target" "$caller" "$work/$pass-$binary"
+        lists="$work/$pass-$target-lists.o"
+        PATH="$work/empty" "$compiler" build "$root/tests/xhost_lists.hellfire" --target "$target" --library -o "$lists"
+        PATH="$work/empty" "$work/link.exe" "$target" "$caller" "$work/$pass-$binary" "$lists"
     done
     cmp "$work/first-$binary" "$work/second-$binary"
     mv "$work/first-$binary" "$work/$binary"

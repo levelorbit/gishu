@@ -1,6 +1,7 @@
 record X64ABI {
     registers: List<Int>,
-    shadow: Int
+    shadow: Int,
+    external_lists: Bool
 }
 
 record X64Frame {
@@ -27,11 +28,11 @@ record X64Branch {
     opcode: Int
 }
 
-fn x64_abi(windows: Bool) -> X64ABI {
+fn x64_abi(windows: Bool, external_lists: Bool) -> X64ABI {
     if windows {
-        return X64ABI([1, 2, 8, 9], 32)
+        return X64ABI([1, 2, 8, 9], 32, external_lists)
     }
-    return X64ABI([7, 6, 2, 1, 8, 9], 0)
+    return X64ABI([7, 6, 2, 1, 8, 9], 0, external_lists)
 }
 
 fn x64_stack(abi: X64ABI, index: Int) -> Int {
@@ -73,6 +74,18 @@ fn x64_indexed(dst: Int, base: Int, index: Int, width: Int, write: Bool) -> List
         return [rex + 8, 137, modrm, sib + 192, 32]
     }
     return [rex + 8, 139, modrm, sib + 192, 32]
+}
+
+fn x64_list_read(abi: X64ABI, dst: Int, base: Int, index: Int, scratch: Int) -> List<Int> {
+    if not abi.external_lists {
+        return x64_indexed(dst, base, index, 8, false)
+    }
+    var data = x64_move(scratch, index)
+    set data = link_append(data, x64_memory(131, 7, base, 8))
+    twice = x64_pair(1, scratch, scratch)
+    set data = link_append(data, [1, 117, len(twice)])
+    set data = link_append(data, twice)
+    return link_append(data, x64_indexed(dst, base, scratch, 8, false))
 }
 
 fn x64_immediate(reg: Int, n: Int) -> List<Int> {
@@ -524,7 +537,9 @@ fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, layout: X64Layo
     if op == "probe" {
         regs = frame.abi.registers
         compare = x64_memory(59, regs[1], regs[0], 16)
-        return link_append(link_append([49, 192], compare), [115, 5])
+        load = x64_list_read(frame.abi, 0, regs[0], regs[1], regs[1])
+        checked = link_append(link_append([49, 192], compare), [115, len(load)])
+        return link_append(checked, load)
     }
     if op == "load" {
         return x64_memory(139, output, left, item.extra)
@@ -744,8 +759,6 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
                 } else {
                     set branches = append(branches, X64Branch(x64_max_pc(data, branches), fault.target, fault.site - labels[fault.target], fault.opcode))
                 }
-            } else if op == "probe" {
-                set target = "gi_at"
             } else if op == "guard" {
                 set target = "gi_stack"
             } else if op == "arity" {
@@ -771,7 +784,11 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
             }
         }
         if op == "index" or op == "bounded" {
-            set data = link_append(data, x64_indexed(output, left, right, item.extra, item.name == "write"))
+            if item.extra == 8 and item.name != "write" {
+                set data = link_append(data, x64_list_read(abi, output, left, right, 1))
+            } else {
+                set data = link_append(data, x64_indexed(output, left, right, item.extra, item.name == "write"))
+            }
         }
         if destination > 0 and destination != output or destination < 0 {
             var store: List<Int> = []

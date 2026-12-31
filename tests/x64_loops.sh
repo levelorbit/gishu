@@ -153,6 +153,28 @@ fn local_fill(n: Int, index: Int) -> Int {
     return values[index]
 }
 
+record Capture { cells: List<Int>, key: Int }
+
+fn history(n: Int, key: Int) -> Int {
+    var cells = [10, 20]
+    var rows: List<Capture> = []
+    var i = 0
+    while i < n {
+        set rows = append(rows, Capture(cells, key))
+        set cells = put(cells, key, 100 / (key + 1) + i)
+        set i = i + 1
+    }
+    var total = 0
+    set i = len(rows)
+    while i > 0 {
+        set i = i - 1
+        row = rows[i]
+        set total = total + cells[row.key] - row.cells[row.key]
+        set cells = row.cells
+    }
+    return total
+}
+
 fn snapshot(n: Int, index: Int) -> Int {
     var values = [1, 2, 3]
     copy = values
@@ -217,6 +239,7 @@ fn reset(limit: Int, seed: Int) -> Int {
 }
 
 fn main(mode: Int, n: Int, limit: Int) -> Int {
+    if mode == 31 { return history(n, limit) }
     if mode == 0 { return forward(n, limit) }
     if mode == 1 { return backward(n, limit) }
     if mode == 2 { return rewritten(n, limit) }
@@ -260,11 +283,12 @@ GI
 
 for target in linux-x64 windows-x64; do
     # Keep guards for modified or inclusive counters, and copy when a list may be shared.
-    for entry in forward backward balance skipped reset rewritten inclusive local_list local_range local_fill snapshot escaped strings; do
+    for entry in forward backward balance skipped reset rewritten inclusive local_list local_range local_fill snapshot escaped strings history; do
         case "$entry" in
             forward|backward|balance) symbol=gi_overflow; expected=no ;;
             rewritten|inclusive|skipped|reset) symbol=gi_overflow; expected=yes ;;
             snapshot|escaped|strings) symbol=gi_put; expected=yes ;;
+            history) symbol=gi_at; expected=no ;;
             *) symbol=gi_put; expected=no ;;
         esac
         obj="$box/$target-$entry.o"
@@ -365,6 +389,13 @@ reject Bounds 14 8 3
 reject Bounds 15 0 0
 reject Bounds 16 0 0
 reject DivideByZero 20 0 4
+# A missing snapshot cell is a placeholder until the program actually reads it.
+check 0 31 0 -1
+check 31 31 2 1
+check 92 31 3 0
+reject DivideByZero 31 1 -1
+reject Bounds 31 1 2
+reject Overflow 31 1 "$max"
 reject Overflow 2 0 1
 reject Overflow 3 "$max" "$max"
 reject Overflow 8 "$min" -1

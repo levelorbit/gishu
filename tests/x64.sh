@@ -209,7 +209,13 @@ EOF
         if [ "$entry" = read_byte ]; then
             load="movzbl 32(%$first,%$second), %eax"
         else
-            load="movq 32(%$first,%$second,8), %rax"
+            # Public lists may use a 16-byte tagged field or an 8-byte packed word.
+            load="movq %$second, %rcx
+    cmpq \$1, 8(%$first)
+    jne 2f
+    addq %rcx, %rcx
+2:
+    movq 32(%$first,%rcx,8), %rax"
         fi
         cat >"$stem.$entry.s" <<EOF
 .text

@@ -45,6 +45,26 @@ static void expect(GiWord value, const char *s) {
 }
 static GiWord one(const char *s) { return gi_append(gi_sequence(GI_REFS, 0), text(s), 1); }
 
+extern GiWord g_read_cell(GiWord, GiWord), g_read_label(GiWord, GiWord);
+extern GiWord g_sum_cells(GiWord), g_saved_cell(GiWord, GiWord);
+
+static void list_inputs(void) {
+    for (int tagged = 0; tagged < 2; ++tagged) {
+        GiWord cells = tagged ? gi_empty() : gi_sequence(GI_INTS, 0);
+        GiWord labels = tagged ? gi_empty() : gi_sequence(GI_REFS, 0);
+        cells = gi_append(gi_append(cells, 11, 0), 22, 0);
+        labels = gi_append(gi_append(labels, text("first"), 1), text("last"), 1);
+        check(g_read_cell(cells, 1) == 22);
+        check(g_sum_cells(cells) == 33);
+        check(g_saved_cell(cells, 1) == 22);
+        check(gi_at(cells, 1) == 22);
+        expect(g_read_label(labels, 1), "last");
+        check(matches(gi_at(labels, 1), "last"));
+        gi_drop(labels);
+        gi_drop(cells);
+    }
+}
+
 static void hashes(void) {
     expect(g_os_sha(text("")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     expect(g_os_sha(text("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -270,6 +290,7 @@ GiWord g_gs_tool(void) {
     g_os_context(text("context"));
     expect(g_os_current(), "context");
     g_os_context(text(""));
+    list_inputs();
     hashes();
     files();
     allocations();

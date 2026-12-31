@@ -1,0 +1,31 @@
+record Snapshot {
+    key: Int,
+    cells: List<Int>
+}
+
+fn read_cell(cells: List<Int>, index: Int) -> Int {
+    return cells[index]
+}
+
+fn sum_cells(cells: List<Int>) -> Int {
+    var sum = 0
+    var i = 0
+    while i < len(cells) {
+        set sum = sum + cells[i]
+        set i = i + 1
+    }
+    return sum
+}
+
+fn read_label(labels: List<Text>, index: Int) -> Text {
+    return labels[index]
+}
+
+fn saved_cell(input: List<Int>, key: Int) -> Int {
+    var cells = input
+    var history: List<Snapshot> = []
+    set history = append(history, Snapshot(key, cells))
+    set cells = put(cells, key, 0)
+    saved = history[0]
+    return saved.cells[saved.key]
+}
