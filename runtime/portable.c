@@ -1325,7 +1325,7 @@ GI_LOCAL GiWord gi_translate(GiWord left, GiWord source, GiWord limit,
    search keeps a matched prefix across periodic shifts without a heap table. */
 typedef struct { size_t split, period; } GiFactor;
 
-GI_LOCAL GiFactor gi_suffix(const unsigned char *part, size_t m, int reverse) {
+GI_LOCAL GI_BOUNDARY GiFactor gi_suffix(const unsigned char *part, size_t m, int reverse) {
     size_t left = 0, right = 1, common = 0, period = 1;
     while (right + common < m) {
         unsigned char a = part[left + common], b = part[right + common];
@@ -1381,45 +1381,54 @@ GI_LOCAL inline __m128i gi_equal_bytes(const unsigned char *p, __m128i byte) {
 
 /* The final 16 candidates can overlap a previous block. Only a membership
    query for up to eight bytes may combine blocks and skip positional results. */
-GI_LOCAL inline GiWord gi_find_block(const unsigned char *p, size_t limit,
-        const unsigned char *part, size_t m, __m128i begin, __m128i end, int any) {
-    size_t i = 0, tail = limit - 16;
-    if (any) {
-        for (;;) {
-            size_t j = i + 16 <= tail ? i + 16 : tail;
-            __m128i a = gi_equal_bytes(p + i, begin);
-            __m128i b = gi_equal_bytes(p + j, begin);
-            if (m > 1) {
-                a = _mm_and_si128(a, gi_equal_bytes(p + i + m - 1, end));
-                b = _mm_and_si128(b, gi_equal_bytes(p + j + m - 1, end));
-            }
-            if (_mm_movemask_epi8(_mm_or_si128(a, b))) {
-                if (m <= 2) return 0;
-                for (size_t k = 1; k < m - 1; ++k) {
-                    __m128i middle = _mm_set1_epi8((char)part[k]);
-                    a = _mm_and_si128(a, gi_equal_bytes(p + i + k, middle));
-                    b = _mm_and_si128(b, gi_equal_bytes(p + j + k, middle));
-                }
-                if (_mm_movemask_epi8(_mm_or_si128(a, b))) return 0;
-            }
-            if (j == tail) return -1;
-            i = j + 16 <= tail ? j + 16 : tail;
-        }
-    }
+GI_LOCAL inline int gi_match_block(const unsigned char *p, size_t limit,
+        const unsigned char *part, size_t m, __m128i begin, __m128i end) {
+    const unsigned char *tail = p + (limit - 16);
     for (;;) {
-        __m128i a = _mm_loadu_si128((const __m128i *)(const void *)(p + i));
-        __m128i b = _mm_loadu_si128((const __m128i *)(const void *)(p + i + m - 1));
-        __m128i hits = _mm_and_si128(_mm_cmpeq_epi8(a, begin), _mm_cmpeq_epi8(b, end));
-        unsigned mask = (unsigned)_mm_movemask_epi8(hits);
-        if (m <= 2 && mask) return (GiWord)(i + (size_t)gi_low_bit(mask));
+        const unsigned char *q = p + 16 <= tail ? p + 16 : tail;
+        __m128i a = gi_equal_bytes(p, begin);
+        __m128i b = gi_equal_bytes(q, begin);
+        if (m == 1) {
+            if (_mm_movemask_epi8(_mm_or_si128(a, b))) return 1;
+        } else {
+            a = _mm_and_si128(a, gi_equal_bytes(p + m - 1, end));
+            b = _mm_and_si128(b, gi_equal_bytes(q + m - 1, end));
+            if (_mm_movemask_epi8(_mm_or_si128(a, b))) {
+                if (m <= 2) return 1;
+                for (size_t k = 1; k < m - 1; ++k) {
+                    __m128i byte = _mm_set1_epi8((char)part[k]);
+                    a = _mm_and_si128(a, gi_equal_bytes(p + k, byte));
+                    b = _mm_and_si128(b, gi_equal_bytes(q + k, byte));
+                }
+                if (_mm_movemask_epi8(_mm_or_si128(a, b))) return 1;
+            }
+        }
+        if (q == tail) return 0;
+        p = q + 16 <= tail ? q + 16 : tail;
+    }
+}
+
+GI_LOCAL inline unsigned gi_block_mask(const unsigned char *base, size_t m,
+        __m128i begin, __m128i end) {
+    __m128i hits = _mm_and_si128(gi_equal_bytes(base, begin), gi_equal_bytes(base + m - 1, end));
+    return (unsigned)_mm_movemask_epi8(hits);
+}
+
+GI_LOCAL inline GiWord gi_find_block(const unsigned char *p, size_t limit,
+        const unsigned char *part, size_t m, __m128i begin, __m128i end, size_t i, size_t skip) {
+    size_t tail = limit + skip - 16;
+    const unsigned char *base = (const unsigned char *)((uintptr_t)(p + i) - skip);
+    unsigned mask = gi_block_mask(base, m, begin, end) >> skip;
+    for (;;) {
         while (mask) {
             size_t at = i + (size_t)gi_low_bit(mask);
             const unsigned char *q = p + at;
-            if (!memcmp(q + 1, part + 1, m - 2)) return (GiWord)at;
+            if (m <= 2 || !memcmp(q + 1, part + 1, m - 2)) return (GiWord)at;
             mask &= mask - 1;
         }
         if (i == tail) return -1;
         i = i + 16 <= tail ? i + 16 : tail;
+        mask = gi_block_mask(p + i, m, begin, end);
     }
 }
 #endif
@@ -1436,17 +1445,7 @@ GI_LOCAL GiWord gi_find_text(GiWord value, size_t start, const unsigned char *pa
     unsigned char first = part[0], last = part[m - 1];
 #if defined(_M_X64) || defined(__x86_64__)
     __m128i begin = _mm_set1_epi8((char)first), end = _mm_set1_epi8((char)last);
-    if (limit >= 16) return gi_find_block(p, limit, part, m, begin, end, 0);
-    size_t skip = 16 - limit;
-    const unsigned char *base = (const unsigned char *)((uintptr_t)p - skip);
-    __m128i hits = _mm_and_si128(gi_equal_bytes(base, begin), gi_equal_bytes(base + m - 1, end));
-    unsigned mask = (unsigned)_mm_movemask_epi8(hits) >> skip;
-    while (mask) {
-        size_t index = (size_t)gi_low_bit(mask);
-        if (m <= 2 || !memcmp(p + index + 1, part + 1, m - 2)) return (GiWord)index;
-        mask &= mask - 1;
-    }
-    return -1;
+    return gi_find_block(p, limit, part, m, begin, end, 0, limit < 16 ? 16 - limit : 0);
 #elif defined(__aarch64__) && !defined(__AARCH64EB__)
     uint8x16_t begin = vdupq_n_u8(first), end = vdupq_n_u8(last);
     size_t skip = limit < 16 ? 16 - limit : 0;
@@ -1478,12 +1477,10 @@ GI_LOCAL GiWord gi_find_text(GiWord value, size_t start, const unsigned char *pa
 GI_ENTRY GiWord gi_text_find_from(GiWord value, GiWord part, GiWord start) {
     gi_boundary(value, start);
 #ifdef GI_NATIVE_X64
-    GiWord remaining = gi_byte_count(value) - start;
-    if (gi_byte_count(part) == 1 && remaining >= 16) {
+    GiWord n = gi_byte_count(value);
+    if (gi_byte_count(part) == 1 && n - start >= 16) {
         __m128i key = _mm_set1_epi8((char)gi_data(part)[0]);
-        GiWord at = gi_find_block(gi_data(value) + start, (size_t)remaining,
-                                  gi_data(part), 1, key, key, 0);
-        return at < 0 ? -1 : at + start;
+        return gi_find_block(gi_data(value), (size_t)n, gi_data(part), 1, key, key, (size_t)start, 0);
     }
 #endif
     GiWord at = gi_find_text(value, (size_t)start, gi_data(part), (size_t)gi_byte_count(part));
@@ -1512,14 +1509,20 @@ GI_ENTRY GiWord gi_range(GiWord count) {
     return out;
 }
 
+#ifdef GI_NATIVE_X64
+__attribute__((always_inline))
+#endif
 GI_LOCAL inline GiWord gi_filter_scan(GiWord values, GiWord query, GiWord rows, int count_only) {
     GiWord n = gi_byte_count(rows ? rows : values);
     const unsigned char *key = gi_data(query);
     size_t width = (size_t)gi_byte_count(query);
     if (!rows && !width) return count_only ? n : gi_range(n);
 #if defined(_M_X64) || defined(__x86_64__)
-    __m128i begin = _mm_set1_epi8((char)(width ? key[0] : 0));
-    __m128i end = _mm_set1_epi8((char)(width ? key[width - 1] : 0));
+    __m128i begin = _mm_setzero_si128(), end = begin;
+    if (width) {
+        begin = _mm_set1_epi8((char)key[0]);
+        end = _mm_set1_epi8((char)key[width - 1]);
+    }
 #endif
     const GiWord *dense = !rows && gi_header(values)->kind == GI_REFS ? gi_words(values) : NULL;
     GiWord small[128], count = 0, out = 0;
@@ -1530,7 +1533,7 @@ GI_LOCAL inline GiWord gi_filter_scan(GiWord values, GiWord query, GiWord rows, 
         if (length < width) continue;
 #if defined(_M_X64) || defined(__x86_64__)
         if (width && width <= 8 && length - width >= 15) {
-            if (gi_find_block(gi_data(item), length - width + 1, key, width, begin, end, 1) < 0) continue;
+            if (!gi_match_block(gi_data(item), length - width + 1, key, width, begin, end)) continue;
         } else
 #endif
         if (gi_find_text(item, 0, key, width) < 0) continue;
@@ -1556,7 +1559,7 @@ GI_LOCAL inline GiWord gi_filter_scan(GiWord values, GiWord query, GiWord rows, 
     return out;
 }
 
-GI_LOCAL GI_NOINLINE GiWord gi_filter_rows(GiWord values, GiWord query, GiWord rows) {
+GI_LOCAL GiWord gi_filter_rows(GiWord values, GiWord query, GiWord rows) {
     return gi_filter_scan(values, query, rows, 0);
 }
 
@@ -1564,7 +1567,7 @@ GI_ENTRY GI_NOINLINE GiWord gi_filter_count(GiWord values, GiWord query, GiWord 
     return gi_filter_scan(values, query, rows, 1);
 }
 
-GI_ENTRY GiWord gi_text_filter(GiWord values, GiWord query) {
+GI_ENTRY GI_NOINLINE GiWord gi_text_filter(GiWord values, GiWord query) {
     return gi_filter_rows(values, query, 0);
 }
 

@@ -48,9 +48,12 @@ int main(int argc, char **argv) {
                 if (gi_find_text(value, start, key, m) != result) return 1;
 #if defined(_M_X64) || defined(__x86_64__)
                 if (m && m <= 8 && n >= m + 15) {
-                    GiWord hit = gi_find_block(p, n - m + 1, key, m,
-                        _mm_set1_epi8((char)key[0]), _mm_set1_epi8((char)key[m - 1]), 1);
-                    if ((hit >= 0) != (result >= 0)) return 2;
+                    int hit = gi_match_block(p, n - m + 1, key, m,
+                        _mm_set1_epi8((char)key[0]), _mm_set1_epi8((char)key[m - 1]));
+                    if (hit != (result >= 0)) return 2;
+                    GiWord absolute = gi_find_block(p - start, n - m + 1 + start, key, m,
+                        _mm_set1_epi8((char)key[0]), _mm_set1_epi8((char)key[m - 1]), start, 0);
+                    if (absolute != (result < 0 ? -1 : result + (GiWord)start)) return 7;
                 }
 #endif
             }

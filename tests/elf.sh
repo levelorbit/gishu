@@ -98,4 +98,6 @@ if ./sum 9223372036854775807 1 0 0 0 0 0 0 >log 2>&1; then
     exit 1
 fi
 grep -q Overflow log
+"$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -pedantic "$root/tests/byte_search.c" -o byte-search
+test "$(./byte-search)" = match
 echo 'PASS  ELF64 reference link, System V ABI, executable startup and results.'
