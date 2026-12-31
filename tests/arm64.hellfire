@@ -45,6 +45,12 @@ fn qa_arm_object() -> Bool {
 }
 
 fn qa_arm_hosted() -> Bool {
+    sharing = analyze(scan("fn helper() -> Text { return \"🌱\" } fn first(n: Int) -> Text { if n == 0 { return \"🌱\" } return helper() } fn second(n: Int) -> Text { if n == 0 { return \"other\" } return \"🌱\" }"))
+    assembly = compile_native(sharing, "!first,second")
+    shared = arm_native_layout(assembly)
+    if len(shared.constants.labels.labels) != 2 or len(shared.code.exports) != 2 or arm_named_label(shared.code, "_g_helper") < 0 or native_has(assembly, ".globl _g_helper") {
+        fail("EncoderFailed  Pool literals across public and private functions without exporting helpers")
+    }
     program = analyze(scan("fn main() -> Text { return \"🌱\" }"))
     bytes = arm_native_object(compile_native(program, "main"))
     data = qa_arm_u32(bytes, 232)

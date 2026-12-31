@@ -37,60 +37,34 @@ fn native_address(data: Text, destination: Int) -> Text {
     return code + native_literal_load(name, "x" + text(site)) + ir_move(destination, site)
 }
 
-fn native_intern(assembly: Text) -> Text {
-    prefix = ".section __TEXT,__const\n.p2align 3\n"
-    var buckets: List<Int> = []
-    var literals: List<NativeLiteral> = []
-    var code = ""
-    var kept = 0
-    var i = native_character(assembly, 0, 46)
-    while i < byte_count(assembly) {
-        if native_prefix_at(assembly, i, prefix) {
-            first = i + byte_count(prefix)
-            end = native_character(assembly, first, 58)
-            name = slice(assembly, first, end)
-            var next_line = end + 2
-            while next_line < byte_count(assembly) and not native_prefix_at(assembly, next_line, ".text\n") {
-                set next_line = native_character(assembly, next_line, 10) + 1
-            }
-            reg = slice(assembly, next_line + 11, native_character(assembly, next_line + 11, 44))
-            load = native_literal_load(name, reg)
-            if not native_prefix_at(assembly, next_line + 6, load) {
-                fail("InternalError  Unexpected literal reference")
-            }
-            data = slice(assembly, end + 2, next_line)
-            if len(buckets) == 0 {
-                set buckets = check_fill(257 + byte_count(assembly) / 1024, -1)
-            }
-            bucket = check_hash(data, len(buckets))
-            var prior = buckets[bucket]
-            while prior >= 0 and literals[prior].data != data {
-                set prior = literals[prior].prior
-            }
-            after = next_line + 6 + byte_count(load)
-            if prior < 0 {
-                set literals = append(literals, NativeLiteral(name, data, buckets[bucket]))
-                set buckets = put(buckets, bucket, len(literals) - 1)
-            } else {
-                set code = code + slice(assembly, kept, i)
-                set code = code + native_literal_load(literals[prior].name, reg)
-                set kept = after
-            }
-            set i = after
-        } else {
-            set i = i + 1
-        }
-        set i = native_character(assembly, i, 46)
+record NativeLiteralReference {
+    name: Text,
+    data: Text,
+    reg: Text,
+    after: Int
+}
+
+fn native_literal_reference(body: Text, first: Int) -> NativeLiteralReference {
+    end = native_character(body, first, 58)
+    name = slice(body, first, end)
+    var next_line = end + 2
+    while next_line < byte_count(body) and not native_prefix_at(body, next_line, ".text\n") {
+        set next_line = native_character(body, next_line, 10) + 1
     }
-    if kept == 0 {
-        return assembly
+    reg = slice(body, next_line + 11, native_character(body, next_line + 11, 44))
+    load = native_literal_load(name, reg)
+    if not native_prefix_at(body, next_line + 6, load) {
+        fail("InternalError  Unexpected literal reference")
     }
-    return code + slice(assembly, kept, byte_count(assembly))
+    return NativeLiteralReference(name, slice(body, end + 2, next_line), reg, next_line + 6 + byte_count(load))
 }
 
 fn native_header(name: Text) -> Text {
-    symbol = "_g_" + name
-    return ".p2align 2\n.globl " + symbol + "\n" + symbol + ":\n"
+    return "_g_" + name + ":\n"
+}
+
+fn native_export(name: Text) -> Text {
+    return ".p2align 2\n.globl _g_" + name + "\n"
 }
 
 fn native_order(graph: List<List<Int>>) -> List<Int> {
@@ -208,7 +182,7 @@ fn native_shape(d: Definition, body: Text, exposed: Bool) -> Text {
         }
         set i = i + 1
     }
-    if exposed and lines <= 6 {
+    if exposed and lines <= 4 {
         return ""
     }
     shape = native_signature(d) + text(lines) + ":"
@@ -334,7 +308,7 @@ fn native_mark(program: Program, roots: List<Int>) -> List<Int> {
     return seen
 }
 
-fn native_closed(program: Program, bodies: List<Text>, exports: Text) -> Text {
+fn native_closed(program: Program, bodies: List<Text>, exports: Text, driver: Text) -> Text {
     var todo: List<Int> = []
     if exports == "" {
         while len(todo) < len(bodies) {
@@ -346,7 +320,10 @@ fn native_closed(program: Program, bodies: List<Text>, exports: Text) -> Text {
     var seen = native_mark(program, todo)
     count = len(todo)
     canonical = native_aliases(program, bodies, seen)
-    var code = ""
+    prefix = ".section __TEXT,__const\n.p2align 3\n"
+    var buckets: List<Int> = []
+    var literals: List<NativeLiteral> = []
+    var code = [".subsections_via_symbols\n.text\n"]
     var i = 0
     scan_calls = count != len(bodies) or canonical != todo
     while i < len(todo) {
@@ -356,15 +333,38 @@ fn native_closed(program: Program, bodies: List<Text>, exports: Text) -> Text {
             name = program.definitions[canonical[original]].name
             set body = native_header(program.definitions[original].name) + "b _g_" + name + "\n"
         }
+        if body != "" {
+            if i < count {
+                set code = append(code, native_export(program.definitions[original].name))
+            } else {
+                set code = append(code, ".p2align 2\n")
+            }
+        }
         var line = 0
         var kept = 0
-        while scan_calls and line < byte_count(body) {
-            end = native_character(body, line, 10)
+        while line < byte_count(body) {
+            var end = native_character(body, line, 10)
             op = byte_at(body, line)
-            if i >= count and op == 46 and native_prefix_at(body, line, ".globl ") {
-                set code = code + slice(body, kept, line)
-                set kept = end + 1
-            } else if op == 98 and line + 2 < end and byte_at(body, line + 1) != 46 {
+            if op == 46 and native_prefix_at(body, line, prefix) {
+                ref = native_literal_reference(body, line + byte_count(prefix))
+                if len(buckets) == 0 {
+                    set buckets = check_fill(257 + len(bodies), -1)
+                }
+                bucket = check_hash(ref.data, len(buckets))
+                var prior = buckets[bucket]
+                while prior >= 0 and literals[prior].data != ref.data {
+                    set prior = literals[prior].prior
+                }
+                if prior < 0 {
+                    set literals = append(literals, NativeLiteral(ref.name, ref.data, buckets[bucket]))
+                    set buckets = put(buckets, bucket, len(literals) - 1)
+                } else {
+                    set code = append(code, slice(body, kept, line))
+                    set code = append(code, native_literal_load(literals[prior].name, ref.reg))
+                    set kept = ref.after
+                }
+                set end = ref.after - 1
+            } else if scan_calls and op == 98 and line + 2 < end and byte_at(body, line + 1) != 46 {
                 var target = line + 2
                 if byte_at(body, line + 1) == 108 {
                     set target = line + 3
@@ -379,8 +379,8 @@ fn native_closed(program: Program, bodies: List<Text>, exports: Text) -> Text {
                             set todo = append(todo, id)
                         }
                         if id != callee {
-                            set code = code + slice(body, kept, first)
-                            set code = code + program.definitions[id].name
+                            set code = append(code, slice(body, kept, first))
+                            set code = append(code, program.definitions[id].name)
                             set kept = end
                         }
                     }
@@ -388,10 +388,10 @@ fn native_closed(program: Program, bodies: List<Text>, exports: Text) -> Text {
             }
             set line = end + 1
         }
-        set code = code + slice(body, kept, byte_count(body))
+        set code = append(code, slice(body, kept, byte_count(body)))
         set i = i + 1
     }
-    return code
+    return text_join(append(code, driver), "")
 }
 
 fn native_library(program: Program, entry: Text) -> Text {
@@ -404,20 +404,17 @@ fn native_library(program: Program, entry: Text) -> Text {
         fail("MissingEntry  Choose an export with a Hellfire body.")
     }
     bodies = native_selected(unit, entry, false)
-    return native_intern(".subsections_via_symbols\n.text\n" + native_closed(unit, bodies, entry))
+    return native_closed(unit, bodies, entry, "")
 }
 
 fn native_assemble(program: Program, entry: Text, bodies: List<Text>) -> Text {
-    var code = ".subsections_via_symbols\n.text\n"
     if byte_count(entry) > 1 and byte_at(entry, 0) == 33 {
-        set code = code + native_closed(program, bodies, slice(entry, 1, byte_count(entry)))
-    } else if entry != "" and entry != "!" {
-        driver = entry_code(program, entry)
-        set code = code + native_closed(program, bodies, entry) + driver
-    } else {
-        set code = code + native_closed(program, bodies, "")
+        return native_closed(program, bodies, slice(entry, 1, byte_count(entry)), "")
     }
-    return native_intern(code)
+    if entry != "" and entry != "!" {
+        return native_closed(program, bodies, entry, entry_code(program, entry))
+    }
+    return native_closed(program, bodies, "", "")
 }
 
 fn native_same_result(program: Program, left: IrTerm, right: IrTerm, first: Int, second: Int) -> Bool {

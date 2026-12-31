@@ -2308,7 +2308,7 @@ fn bare_assembly(program: Program, root_name: Text) -> Text {
         if not supported or d.body == d.end or native_has(code, "bl _gi_") or native_has(code, ".section") {
             fail(diagnostic(program.file, d.start + 1, "BareUnsupported  '" + d.name + "' requires a hosted operation or a non-scalar interface"))
         }
-        set out = out + code
+        set out = out + native_export(d.name) + code
         set i = i + 1
     }
     if native_has(out, "b _gi_overflow") {

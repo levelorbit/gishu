@@ -30,7 +30,7 @@ fn app_record_reuse(program: Program, entry: Text, assembly: Text) -> Text {
     if root < 0 or len(program.definitions[root].fields) > 8 or not app_record_loop(program, root) {
         return ""
     }
-    header = native_header(program.definitions[root].name)
+    header = native_export(entry) + native_header(entry)
     start = text_find(assembly, header)
     if start < 0 or site < start + byte_count(header) {
         return ""

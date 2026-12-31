@@ -290,8 +290,7 @@ fn reg_function(program: Program, d: Definition, guard: Bool, inline: Bool, stoc
     if body.slot < 0 or byte_count(body.code) > 65536 {
         return stock
     }
-    symbol = "_g_" + d.name
-    var code = ".p2align 2\n.globl " + symbol + "\n" + symbol + ":\n"
+    var code = native_header(d.name)
     if guard {
         set code = code + "cmp sp, x28\nb.hs 1f\nb _gi_stack\n1:\n"
     }
