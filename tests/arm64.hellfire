@@ -95,7 +95,29 @@ fn qa_arm_hosted() -> Bool {
     return true
 }
 
+fn qa_arm_exports() -> Bool {
+    source = "fn root() -> Int { return left() + right() } fn other() -> Int { return 7 } "
+    branches = "fn left() -> Int { return leaf() } fn right() -> Int { return leaf() + 1 } "
+    tail = "fn leaf() -> Int { return left() } fn dead() -> Int { return 11 }"
+    program = analyze_file(scan(source + branches + tail), true)
+    bodies = ["_g_root:\nbl _g_left\nbl _g_right\nret\n", "_g_other:\nret\n", "_g_left:\nb _g_leaf\n", "_g_right:\nbl _g_leaf\nret\n", "_g_leaf:\nb _g_left\n", "_g_dead:\nret\n"]
+    assembly = native_closed(program, bodies, "root,other", "")
+    first = text_find(assembly, "_g_root:")
+    second = text_find(assembly, "_g_other:")
+    left = text_find(assembly, "_g_left:")
+    leaf = text_find(assembly, "_g_leaf:")
+    right = text_find(assembly, "_g_right:")
+    if first < 0 or second <= first or left <= second or leaf <= left or right <= leaf {
+        fail("EncoderFailed  Keep ARM64 exports first and each newly reached helper near its caller")
+    }
+    if text_find(assembly, "_g_dead:") >= 0 or text_find_from(assembly, "_g_leaf:", leaf + 1) >= 0 or assembly != native_closed(program, bodies, "root,other", "") {
+        fail("EncoderFailed  Emit each reachable ARM64 helper exactly once in a stable order")
+    }
+    return true
+}
+
 fn gs_encoder_tests() -> Text {
+    exports = qa_arm_exports()
     source = "\n  .text\r\n  start: \n\n  b last \r\nret\nlast:\n  ret"
     layout = arm_layout(source)
     if layout.lines != [4, 5, 7] or arm_row(layout.rows, layout.lines[2]) != ArmLine("ret", 8) or arm_named_label(layout, "last") != 1 {

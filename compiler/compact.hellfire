@@ -326,8 +326,19 @@ fn native_closed(program: Program, bodies: List<Text>, exports: Text, driver: Te
     var code = ".subsections_via_symbols\n.text\n"
     var i = 0
     scan_calls = count != len(bodies) or canonical != todo
-    while i < len(todo) {
-        original = todo[i]
+    var links: List<Int> = []
+    var pending = -1
+    if exports != "" and count > 1 {
+        set links = check_fill(len(bodies), -1)
+    }
+    while i < len(todo) or pending >= 0 {
+        var original = pending
+        if i < len(todo) {
+            set original = todo[i]
+        } else {
+            set pending = links[original]
+        }
+        var tail = -1
         var body = bodies[original]
         if canonical[original] != original {
             name = program.definitions[canonical[original]].name
@@ -376,7 +387,18 @@ fn native_closed(program: Program, bodies: List<Text>, exports: Text, driver: Te
                         id = canonical[callee]
                         if seen[id] == 0 {
                             set seen = put(seen, id, 1)
-                            set todo = append(todo, id)
+                            if len(links) > 0 {
+                                if tail < 0 {
+                                    set links = put(links, id, pending)
+                                    set pending = id
+                                } else {
+                                    set links = put(links, id, links[tail])
+                                    set links = put(links, tail, id)
+                                }
+                                set tail = id
+                            } else {
+                                set todo = append(todo, id)
+                            }
                         }
                         if id != callee {
                             set code = code + slice(body, kept, first)
