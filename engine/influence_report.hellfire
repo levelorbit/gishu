@@ -120,6 +120,7 @@ fn inf_lint_keys(audit: InfAudit, peer: Program, items: List<InfLint>) -> List<T
     var lines: List<IrStatement> = []
     var previous = -1
     var owner = ""
+    var permission_slot = 0
     var i = 0
     while i < len(items) {
         item = items[i]
@@ -127,12 +128,20 @@ fn inf_lint_keys(audit: InfAudit, peer: Program, items: List<InfLint>) -> List<T
         if id != previous {
             set owner = inf_lint_owner(program, peer, program.definitions[id])
             set lines = []
+            set permission_slot = 0
             set previous = id
         }
         if item.issue.code == "DuplicateFunction" {
             body = inf_body_key(program, program.definitions[id], audit.summaries[id].result, [])
             set keys = append(keys, "DuplicateFunction|" + body.exact)
-        } else if owner != "" {
+        } else if owner != "" and item.issue.code == "RedundantEffect" {
+            permissions = program.definitions[id].contract.allows
+            while permissions[permission_slot].site != item.issue.start {
+                set permission_slot = permission_slot + 1
+            }
+            permission = permissions[permission_slot]
+            set keys = append(keys, "RedundantEffect|" + permission.tag + "|" + permission.name + "|" + owner)
+        } else if owner != "" and not effect_blocking(item) {
             relative = item.issue.start - program.definitions[id].start
             set keys = append(keys, item.issue.code + "|" + text(item.proven) + "|" + text(relative) + "|" + owner)
         } else {

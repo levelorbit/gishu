@@ -154,6 +154,31 @@ expect 0 docs redundant.hellfire --json
 has '"code":"RedundantEffect"'
 has '"blocking":false'
 
+printf '%s\n' 'fn main() -> Int uses(clock) { return 7 }' >prior.hellfire
+for clause in 'uses(filesystem)' 'fails(clock)'; do
+    sed "s/uses(clock)/$clause/" prior.hellfire >changed.hellfire
+    expect 1 check changed.hellfire --against prior.hellfire --strict --json
+    has '"introduced":1'
+    has '"blocking":true,"new":true'
+done
+sed 's/main/renamed/' prior.hellfire >renamed.hellfire
+expect 0 check renamed.hellfire --against prior.hellfire --library --strict --json
+has '"introduced":0'
+sed 's/uses(clock)/uses(clock, filesystem)/' allowed.hellfire >prior.hellfire
+sed 's/clock, filesystem/filesystem, clock/' prior.hellfire >changed.hellfire
+expect 0 check changed.hellfire --against prior.hellfire --strict --json
+has '"code":"RedundantEffect"'
+has '"blocking":false,"new":false'
+printf '%s\n' 'fn main() -> Int uses(clock, filesystem) fails(clock, Disk) { return 7 }' >prior.hellfire
+sed 's/clock, filesystem/filesystem, clock/; s/clock, Disk/Disk, clock/' prior.hellfire >changed.hellfire
+expect 0 check changed.hellfire --against prior.hellfire --strict --json
+has '"introduced":0'
+printf '%s\n' 'host fn oracle() -> Int uses(clock)' 'fn main() -> Int pure { return oracle() }' >prior.hellfire
+sed 's/clock/network/' prior.hellfire >changed.hellfire
+expect 1 check changed.hellfire --against prior.hellfire --library --json
+has '"code":"UndeclaredEffect"'
+has '"introduced":1'
+
 printf '%s\n' 'host fn os_now(x: Bool) -> Int' >bad.hellfire
 expect 2 check bad.hellfire --json
 has '"code":"HostSignature"'
