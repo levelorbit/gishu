@@ -1,3 +1,5 @@
+expected_workload = [source_id, "exact_limit", "[]"]
+
 fn at_rank(bounds: List<Int>, rank: Int) -> Bool pure {
     return bounds[0] < rank and rank <= bounds[1]
 }
@@ -7,10 +9,11 @@ fn correct_summary(ranks: List<List<Int>>) -> Bool pure {
 }
 
 scenario measured_exact_limit {
-    expect simulation == ["0", "", "PASS", "exact_limit", "[]"]
+    expect simulation == ["0", "", "PASS", "scenario"]
+    expect simulated_workload == expected_workload
     expect draws == 2
     expect remaining == 10
-    expect measured_workload == [source_id, "exact_limit", "[]"]
+    expect measured_workload == expected_workload
     expect measured_result == ["0", "", "PASS", "null"]
     expect measured_counts == [1000, 1000]
     expect measured_samples[0] == measured_samples[1]
@@ -19,7 +22,7 @@ scenario measured_exact_limit {
 }
 
 scenario rejected_zero_budget {
-    expect limited_workload == [source_id, "exact_limit", "[]"]
+    expect limited_workload == expected_workload
     expect limited_result == ["1", "", "FAIL", "0"]
     expect limited_counts == [1000, 1000]
     expect limited_samples[0] == limited_samples[1]

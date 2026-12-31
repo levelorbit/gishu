@@ -45,7 +45,8 @@ fn simulation_bench(cli: Text, work: Text) -> Text {
     committed = j_get(report, "committed")
     workload = j_get(report, "workload")
     var out = "source_id = " + j_quote(gs_id(os_read(source))) + "\n"
-    set out = out + "simulation = " + gs_strings([text(run.status), run.err, j_str(j_get(report, "status")), j_str(j_get(workload, "name")), j_get(workload, "inputs")]) + "\n"
+    set out = out + "simulation = " + gs_strings([text(run.status), run.err, j_str(j_get(report, "status")), j_str(j_get(workload, "kind"))]) + "\n"
+    set out = out + "simulated_workload = " + gs_strings([j_str(j_get(report, "program_id")), j_str(j_get(workload, "name")), j_get(workload, "inputs")]) + "\n"
     set out = out + "draws = " + text(j_num(j_get(committed, "tick"))) + "\n"
     set out = out + "remaining = " + text(j_num(j_get(j_get(committed, "values"), "charge"))) + "\n"
     set out = out + simulation_bench_trial(cli, source, work + "/bench", "measured", false)
