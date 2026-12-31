@@ -170,7 +170,7 @@ fn exp_json(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
         set out = out + ",\"selected_speedup\":null"
     }
     set out = out + ",\"requested_warmups\":20,\"requested_samples\":1000,\"latency\":\"p99_ns\",\"throughput\":\"paths_per_second\",\"memory\":\"peak_process_bytes\",\"binary_size\":\"executable_bytes\""
-    set out = out + ",\"machine\":" + j_quote(os_info(false)) + ",\"os\":" + j_quote("macOS " + os_info(true)) + ",\"compiler\":\"Hellfire " + gs_version() + "\""
+    set out = out + ",\"machine\":" + j_quote(os_info(false)) + ",\"os\":" + j_quote(gs_operating_system()) + ",\"compiler\":\"Hellfire " + gs_version() + "\""
     set out = out + ",\"workload_failure\":" + gs_issue(unit.file, trial.failure) + ",\"stopped_by\":" + gs_optional(exp_stop(trial))
     return out + ",\"frontier\":" + gs_ints(result.frontier) + ",\"candidates\":" + j_join(candidates) + "}"
 }
@@ -325,7 +325,7 @@ fn exp_text(unit: Unit, d: Decl, trial: Experiment, result: ExpResult) -> Text {
     } else {
         set out = out + exp_round_notice(trial.rounds)
     }
-    set out = out + "   " + os_info(false) + " · macOS " + os_info(true)
+    set out = out + "   " + os_info(false) + " · " + gs_operating_system()
     set out = out + "\n\n  " + exp_pad("Implementation", 23) + exp_pad("Mean ns", 13) + exp_pad("p99 ns", 13) + exp_pad("Runs/s", 14) + exp_pad("Peak bytes", 15) + exp_pad("File bytes", 15) + "Speedup"
     var i = 0
     while i < len(trial.candidates) {

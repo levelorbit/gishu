@@ -129,6 +129,24 @@ The [guarded model](../examples/guarded.hellfire) passes 10,050 assignments. The
 
 Traces contain source and inputs. Packaged models embed the combined source and the filename supplied to the build. Use relative paths and review these files before sharing them.
 
+### Test and time the same scenario
+
+In [the guarded model](../examples/guarded.hellfire), `exact_limit` draws 40 units and then 50. Its expectations check that 10 units remain, none are usable and the initial charge is still 100.
+
+```sh
+./hellfire simulate examples/guarded.hellfire --scenario exact_limit
+./hellfire verify examples/guarded.hellfire --scenario exact_limit
+./hellfire bench examples/guarded.hellfire --scenario exact_limit --samples "$demo/latencies.json"
+```
+
+`simulate` shows each step. `verify` checks every assignment in this scenario. There’s just one because the draws are fixed. Run `verify` without `--scenario` to include the model’s other scenarios and their choices.
+
+`bench` measures elapsed time on the machine running Hellfire. After 20 warm-ups, it records 1,000 runs with tracing off. Each run includes initialization, steps, outputs and checks. Compilation and console rendering are excluded. The charge is a simulated quantity. The times in the samples file are measured nanoseconds.
+
+For a regression check, repeat the same command with the same backend, inputs, host and load. Add `--p99-under 1ms` to require the 99th percentile to stay strictly below one millisecond. Choose a budget from your own measurements. `--p99-under 0ms` deliberately fails with exit status 1.
+
+To explore other outcomes, run `./hellfire explore examples/battery.hellfire --depth 2`. The unguarded model’s `requests` plan finds a draw that breaks the reserve invariant and exits with status 1. The result covers the events and bounds in the report. Keep independent checks for OS behavior, generated instructions and performance on each target.
+
 ## Search for a solution
 
 [The puzzle](../examples/cube.hellfire) is a 2×2×2 cube with one fixed corner. Moves 0 through 5 mean R, R′, U, U′, F and F′.

@@ -35,9 +35,16 @@ fn standalone_help() -> Int {
     set usage = usage + "  Source variants include series, stream, memo, adaptive, lookup, unpack, indexed,\n"
     set usage = usage + "  postings, fused, specialize, capacity, compact and snapshots.\n"
     set usage = usage + "  ARM64 also supports register, inline, reuse, chunks64 and chunks512.\n\n"
-    set usage = usage + "Models and tools\n"
-    set usage = usage + "  simulate  verify  explore  solve  replay  shrink  explain  probe\n"
-    set usage = usage + "  trace     report  bench    fmt    lsp\n"
+    set usage = usage + "Simulation\n"
+    set usage = usage + "  hellfire simulate FILE --scenario NAME    Show one execution.\n"
+    set usage = usage + "  hellfire verify FILE [--scenario NAME]    Check scenario expectations.\n"
+    set usage = usage + "  hellfire bench FILE --scenario NAME       Time the same scenario on this host.\n"
+    set usage = usage + "  Add --inputs VALUES for choices in simulate or bench.\n"
+    set usage = usage + "  Use --samples FILE to save measured nanoseconds with bench.\n"
+    set usage = usage + "  Use --p99-under 1ms to fail if p99 reaches the budget.\n"
+    set usage = usage + "  hellfire explore FILE --depth N           Search bounded event sequences.\n\n"
+    set usage = usage + "Other tools\n"
+    set usage = usage + "  solve  replay  shrink  explain  probe  trace  report  fmt  lsp\n"
     return os_print(1, usage)
 }
 

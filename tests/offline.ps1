@@ -89,6 +89,7 @@ try {
     Test-Process 0 'Built' $tool @('build','--std',$calculator,'--against',$calculator,'--no-new-hosts','--max-growth','0','-o','calculator.exe')
     Test-Process 0 '42' '.\calculator.exe' @('6 * 7')
     Test-Process 0 'windows-x64' $tool @('--version')
+    Test-Process 0 'hellfire bench FILE --scenario NAME' $tool @('--help')
     Test-Process 0 'Built' $tool @('build',$add,'--entry','add','-o','my sum.exe')
     Test-Process 0 '42' '.\my sum.exe' @('19','23')
     Test-Process 0 '"result":42' $tool @('call',$add,'add','19','23','--json')
@@ -152,6 +153,7 @@ try {
     $model = [IO.File]::ReadAllText((Join-Path $root 'examples\guarded.hellfire')) +
         "`noptimize standalone { minimize binary_size preserve behavior }`n"
     [IO.File]::WriteAllText((Join-Path $scratch 'model.hellfire'), $model, $utf8)
+    Test-Process 0 '"os":"Windows x64"' $tool @('bench','model.hellfire','--scenario','exact_limit','--json')
     $measure = @('--scenario','declined_requests','--inputs','71','--json')
     Test-Process 0 '"backend":"specialized"' $tool (@('optimize','model.hellfire','--specialize','--save-builds','trials') + $measure)
     $report = Get-Content -Raw 'trials\report.json' | ConvertFrom-Json
@@ -163,6 +165,7 @@ try {
     Test-Process 0 'Built' $tool @('build','trials\candidate-4.hellfire','-o','specialized.exe')
     Assert-Identical '.\trials\candidate-4.exe' '.\specialized.exe'
     Test-Process 0 'Built' $tool @('build','model.hellfire','--profile','simulate','-o','model.exe')
+    Test-Process 0 '"flags":"simulate, windows-x64,' '.\model.exe' @('bench','--scenario','exact_limit','--json')
     Test-Process 0 '"samples":1000' '.\model.exe' (@('optimize') + $measure)
     Test-LanguageServer
     Test-Process 0 'Built' $tool @('rebuild','--root',$root,'-o','stage1.exe')

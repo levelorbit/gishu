@@ -5,6 +5,14 @@ record GsStats {
     maximum: Int
 }
 
+fn gs_operating_system() -> Text {
+    info = os_info(true)
+    if os_target() == "macos-arm64" {
+        return "macOS " + info
+    }
+    return info
+}
+
 fn gs_stats(samples: List<Int>) -> GsStats {
     if len(samples) != 1000 {
         fail("MissingSamples  Expected 1000 observations, got " + text(len(samples)) + ".")
@@ -99,11 +107,16 @@ fn gs_bench(unit: Unit, args: GsArgs) -> GsOutput {
     }
     peak = os_peak()
     machine = os_info(false)
-    platform = "macOS " + os_info(true) + " arm64"
+    var platform = gs_operating_system()
+    var build = os_target()
+    if build == "macos-arm64" {
+        set platform = platform + " arm64"
+        set build = "arm64, dead_strip"
+    }
     includes = "fresh initialization, choices, steps, outputs and checks"
     excludes = "compilation, console rendering, external delivery and tracing"
     compiler = "Hellfire " + gs_version()
-    flags = "simulate, arm64, dead_strip, arena scopes " + text(pooled) + "/1000"
+    flags = "simulate, " + build + ", arena scopes " + text(pooled) + "/1000"
     mode = "warmed, single worker"
     var out = ""
     if args.json {

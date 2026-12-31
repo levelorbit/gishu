@@ -24,7 +24,21 @@ failure() {
         exit 1
     fi
 }
-offline ./hellfire --version
+header=$(offline ./hellfire --version)
+printf '%s\n' "$header"
+offline ./hellfire --help >out
+grep -Fq 'hellfire bench FILE --scenario NAME' out
+offline ./hellfire bench "$root/examples/guarded.hellfire" --scenario exact_limit --json >out
+grep -Fq '"samples":1000' out
+case "${header##* }" in
+    macos-arm64)
+        grep -Fq '"os":"macOS ' out
+        grep -Fq '"flags":"simulate, arm64, dead_strip,' out ;;
+    linux-x64)
+        grep -Fq '"os":"Linux ' out
+        grep -Fq '"flags":"simulate, linux-x64,' out ;;
+    *) exit 1 ;;
+esac
 printf 'fn main(a: Int, b: Int) -> Int pure { return a + b }\n' >app.hellfire
 offline ./hellfire build app.hellfire -o 'my app'
 test "$(offline './my app' 20 22)" = 42
