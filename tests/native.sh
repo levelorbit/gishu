@@ -8,6 +8,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 suite="$sandbox/Hellfire Native"
 mkdir -p "$suite/build"
+cp "$root/hellfire" "$suite/checkout"
 cp "$root/tools/reference.sh" "$suite/hellfire"
 cp -R "$root/README.md" "$root/LICENSE" "$root/docs" "$root/editors" "$root/std" "$root/compiler" \
     "$root/runtime" "$root/engine" "$root/tools" "$root/examples" "$root/tests" "$suite"
@@ -60,7 +61,24 @@ program() {
     equal "$1" ./hellfire run "$sandbox/program.hellfire"
 }
 
+# The checkout's reference driver must verify its own seed and keep the
+# standalone compiler and the installed SDK compiler intact.
+cp build/hellfirec "$sandbox/verified"
+printf '%s\n' '#!/bin/sh' 'touch used-invalid-seed' 'exit 1' >build/hellfire
+chmod +x build/hellfire
+if HELLFIRE_SEED="$suite/build/hellfire" ./checkout reference call examples/add.hellfire add 19 23 >"$sandbox/out" 2>"$sandbox/err"; then
+    failed "Reference driver accepted an invalid seed"
+fi
+[ ! -e used-invalid-seed ] || failed "Reference driver ran an unverified seed"
+equal 42 env HELLFIRE_SEED="$sandbox/verified" ./checkout reference call examples/add.hellfire add 19 23
+reject 'Refusing to overwrite the standalone compiler' ./checkout reference build examples/add.hellfire --entry add -o build/hellfire
+cmp "$sandbox/verified" build/hellfirec || failed "Reference bootstrap changed the installed compiler"
+[ ! -e used-invalid-seed ] || failed "Reference driver invoked the standalone compiler"
+passed
+
 LC_ALL=C ./hellfire rebuild
+cmp build/hellfirec build/reference/hellfirec || failed "Reference compilers differ"
+cmp build/hellfire-engine build/reference/hellfire-engine || failed "Reference engines differ"
 passed
 LC_ALL=C; export LC_ALL
 version=$(./hellfire --version | awk '{ print $2 }')

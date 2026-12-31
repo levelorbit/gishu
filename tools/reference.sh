@@ -1,17 +1,24 @@
 #!/bin/sh
 set -eu
 
-root=$(dirname "$(realpath "$0")")
-if [ "${0##*/}" = reference.sh ]; then root=$(dirname "$root"); fi
-compiler="$root/build/hellfirec"
+driver=$(realpath "$0")
+root=$(dirname "$driver")
+if [ "${0##*/}" = reference.sh ]; then
+    root=$(dirname "$root")
+    build="$root/build/reference"
+else
+    # tests/native.sh installs this script as hellfire in an isolated checkout.
+    build="$root/build"
+fi
+compiler="$build/hellfirec"
 bootstrap_compiler="$root/bootstrap/hellfirec"
-encoder="$root/build/hellfire-asm"
-planner="$root/build/hellfire-plan"
+encoder="$build/hellfire-asm"
+planner="$build/hellfire-plan"
 source_code=
 work=
 output_tmp=
 version=0.7.0-unstable
-engine="$root/build/hellfire-engine"
+engine="$build/hellfire-engine"
 
 finish() {
     if [ -n "$work" ]; then rm -rf "$work"; fi
@@ -163,7 +170,7 @@ runtime() {
     [ ! -d "$rt" ] || return 0
     mkdir "$rt"
     cp "$root/runtime/"*.s "$rt/"
-    cache="$root/build/runtime-arm64-macos14"
+    cache="$build/runtime-arm64-macos14"
     set -- host.o values.o service.o darwin.o arena.o trial.o measure.o account.o clock.o io.o pooled.o gs_tool.o gs_embedded.o
     if [ -x "$encoder" ] && [ ! -L "$cache" ] && [ -f "$cache/SHA256SUMS" ] &&
         (cd "$cache" || exit 1
@@ -272,7 +279,7 @@ build_engine() {
 
 require_engine() {
     if [ ! -x "$engine" ]; then
-        if [ -x "$compiler" ]; then "$root/hellfire" rebuild >&2; else "$root/hellfire" bootstrap >&2; fi
+        if [ -x "$compiler" ]; then "$driver" rebuild >&2; else "$driver" bootstrap >&2; fi
     fi
 }
 
@@ -373,7 +380,7 @@ size_report() (
         if [ "$prove" = yes ]; then set -- "$@" --prove; fi
         old=$work/before.json
         # ld embeds the output basename in its ad hoc signature.
-        HELLFIRE_SIZE_STD=$old_std HELLFIRE_SIZE_NAME=${target##*/} "$root/hellfire" "$@" >"$old" || { cat "$old" >&2; die "Cannot measure $against."; }
+        HELLFIRE_SIZE_STD=$old_std HELLFIRE_SIZE_NAME=${target##*/} "$driver" "$@" >"$old" || { cat "$old" >&2; die "Cannot measure $against."; }
     fi
     bytes=$(stat -f '%z' "$target")
     set -- @size "$map_file" "$bytes" "$max_bytes" "$max_code" "$max_growth" "$old" "$json" "$shown" "$against" \
@@ -436,7 +443,18 @@ check_route() {
 }
 
 bootstrap() {
-    if [ "$1" = bootstrap ]; then
+    mkdir -p "$build"
+    work=$(mktemp -d "$build/boot.XXXXXXXX")
+    if [ "$1" = bootstrap ] && [ "${0##*/}" = reference.sh ]; then
+        previous="$work/seed"
+        (
+            cd "$root"
+            . ./tools/verified-seed.sh
+            verified_seed "$previous" "${HELLFIRE_SEED:-}"
+        )
+        encoder=""
+        printf 'Seed     Hellfire 0.6.0-unstable\n'
+    elif [ "$1" = bootstrap ]; then
         previous=$bootstrap_compiler
         [ -f "$previous" ] && [ -x "$previous" ] && [ ! -L "$previous" ] ||
             die "Missing or non-executable bootstrap/hellfirec."
@@ -446,12 +464,13 @@ bootstrap() {
         encoder=""
         printf 'Seed     Hellfire 0.3.0-unstable\n'
     else
+        if [ ! -x "$compiler" ] && [ "${0##*/}" = reference.sh ]; then
+            die "Run ./hellfire reference bootstrap to build the SDK reference tools."
+        fi
         [ -x "$compiler" ] || die "Run hellfire bootstrap once to build the first compiler."
         previous=$compiler
         printf 'Seed     Installed Hellfire compiler\n'
     fi
-    mkdir -p "$root/build"
-    work=$(mktemp -d "$root/build/boot.XXXXXXXX")
     toolchain
     runtime
     for stage in 1 2 3; do mkdir "$work/stage$stage"; done
@@ -478,7 +497,7 @@ bootstrap() {
         mv -f "$work/hellfire-plan" "$planner"
     fi
     mv -f "$previous" "$compiler"
-    mv -f "$encoder" "$root/build/hellfire-asm"
+    mv -f "$encoder" "$build/hellfire-asm"
     mv -f "$work/hellfire-engine" "$engine"
     printf 'PASS     Identical assembly and native binaries at stages 2 and 3. add(2, 3) = 5.\n'
 }
@@ -583,7 +602,7 @@ check_build() {
     if [ -f "$work/no-alloc" ]; then
         while IFS= read -r name; do set -- "$@" --no-alloc "$name"; done <"$work/no-alloc"
     fi
-    "$root/hellfire" "$@" >"$work/check.txt" || { status=$?; cat "$work/check.txt" >&2; exit "$status"; }
+    "$driver" "$@" >"$work/check.txt" || { status=$?; cat "$work/check.txt" >&2; exit "$status"; }
 }
 
 compile_source() {
@@ -1223,7 +1242,9 @@ case "$action" in
             [ ! -L "$output" ] && [ ! -d "$output" ] || die "Refusing to overwrite $output"
             if [ -e "$output" ]; then
                 [ "$output" -ef "$input" ] && die "Output would overwrite the source."
+                [ "$output" -ef "$root/build/hellfire" ] && die "Refusing to overwrite the standalone compiler."
                 [ "$output" -ef "$compiler" ] && die "Use hellfire rebuild to replace the compiler."
+                [ "$output" -ef "$root/build/hellfirec" ] && die "Refusing to overwrite the installed compiler."
                 [ "$output" -ef "$bootstrap_compiler" ] && die "Refusing to overwrite the bootstrap compiler."
                 [ "$output" -ef "$engine" ] && die "Use hellfire rebuild to replace the engine."
                 [ "$output" -ef "$planner" ] && die "Use hellfire rebuild to replace the planner."
@@ -1244,7 +1265,7 @@ if [ "$variant" = reuse ] && [ -z "$entry" ]; then
 fi
 if { [ "$platform" = windows-x64 ] || [ "$as_library" = yes ]; } && [ -n "$plan" ]; then die "This target needs native source."; fi
 if [ "$#" -gt 0 ] && [ "$1" = -- ]; then shift; fi
-[ -x "$compiler" ] || { "$root/hellfire" bootstrap >&2; }
+[ -x "$compiler" ] || { "$driver" bootstrap >&2; }
 compile_source "$@"
 if [ "$mode" = package ]; then package; fi
 case "$action" in
@@ -1266,7 +1287,7 @@ case "$action" in
             runtime
             assemble_program "$work/unit.s" "$target"
         elif [ "$profile" = bare ]; then
-            if [ ! -x "$encoder" ]; then "$root/hellfire" rebuild >&2; fi
+            if [ ! -x "$encoder" ]; then "$driver" rebuild >&2; fi
             "$encoder" "$work/unit.s" "$target" "${format:-object}" >/dev/null
         else
             toolchain
