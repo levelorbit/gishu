@@ -30,6 +30,10 @@ fn pe_references(source: LinkSource, index: LinkIndex) -> PeReferences {
                 set at = at - len(bytes)
                 set bytes = unit.rodata
             }
+            if at >= len(bytes) {
+                set at = at - len(bytes)
+                set bytes = source.suffix
+            }
             if data.section != 2 or data.offset < 0 or data.offset % 4 != 0 or at + 4 > len(bytes) {
                 fail("InvalidUnwind  Invalid Windows unwind record for '" + key + "'.")
             }

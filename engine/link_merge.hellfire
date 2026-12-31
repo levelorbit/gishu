@@ -39,42 +39,55 @@ record LinkSource {
     instructions: List<Int>,
     literals: List<Int>,
     width: Int,
-    arm_sites: List<Int>
+    arm_sites: List<Int>,
+    suffix: List<Int>
 }
 
 fn link_raw(unit: LinkUnit) -> LinkSource {
-    return LinkSource(unit, [], [], 1, [])
+    return LinkSource(unit, [], [], 1, [], [])
 }
 
 fn link_x64_source(unit: LinkUnit) -> LinkSource {
     tail = LinkUnit([], [], unit.data, unit.bss, unit.symbols, unit.fixups)
-    return LinkSource(tail, unit.code, unit.rodata, 1, [])
+    return LinkSource(tail, unit.code, unit.rodata, 1, [], [])
 }
 
 fn link_code_size(input: LinkSource) -> Int {
     return len(input.unit.code) + input.width * len(input.instructions)
 }
 
-fn link_rodata_size(input: LinkSource) -> Int {
+fn link_suffix_offset(input: LinkSource) -> Int {
     return len(input.unit.rodata) + input.width * len(input.literals)
 }
 
+fn link_rodata_size(input: LinkSource) -> Int {
+    return link_suffix_offset(input) + len(input.suffix)
+}
+
 fn link_merge(units: List<LinkUnit>) -> LinkUnit {
-    return link_assemble(units, 0, 0)
+    return link_assemble(units, 0, 0, 0)
 }
 
 fn link_after(app: LinkSource, parts: List<LinkUnit>) -> LinkSource {
-    var units = [app.unit]
+    var first = app.unit
+    if len(app.suffix) > 0 {
+        set first = LinkUnit(first.code, link_append(first.rodata, app.suffix), first.data, first.bss, first.symbols, first.fixups)
+    }
+    var units = [first]
     var i = 0
     while i < len(parts) {
         set units = append(units, parts[i])
         set i = i + 1
     }
-    unit = link_assemble(units, app.width * len(app.instructions), app.width * len(app.literals))
-    return LinkSource(unit, app.instructions, app.literals, app.width, arm_link_sites(app, unit))
+    var suffix: List<Int> = []
+    if len(parts) > 0 {
+        set suffix = parts[len(parts) - 1].rodata
+    }
+    unit = link_assemble(units, app.width * len(app.instructions), app.width * len(app.literals), len(suffix))
+    return LinkSource(unit, app.instructions, app.literals, app.width, arm_link_sites(app, unit), suffix)
 }
 
-fn link_assemble(units: List<LinkUnit>, code_start: Int, rodata_start: Int) -> LinkUnit {
+fn link_assemble(units: List<LinkUnit>, code_start: Int, rodata_start: Int, suffix_size: Int) -> LinkUnit {
     var symbol_count = 0
     var fixup_count = 0
     var i = 0
@@ -147,7 +160,7 @@ fn link_assemble(units: List<LinkUnit>, code_start: Int, rodata_start: Int) -> L
         set i = i + 1
     }
     code = link_contents(units, bases, 1, code_start, ends[1])
-    rodata = link_contents(units, bases, 2, rodata_start, ends[2])
+    rodata = link_contents(units, bases, 2, rodata_start, ends[2] - suffix_size)
     data = link_contents(units, bases, 3, 0, ends[3])
     return LinkUnit(code, rodata, data, ends[4], link_imports(symbols, fixes), fixes)
 }
@@ -167,6 +180,9 @@ fn link_contents(units: List<LinkUnit>, bases: List<List<Int>>, section: Int, st
             at = bases[i][section]
             while start + len(bytes) < at {
                 set bytes = append(bytes, 0)
+            }
+            if at == end {
+                return bytes
             }
             var j = 0
             while j < len(part) {

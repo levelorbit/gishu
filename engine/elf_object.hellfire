@@ -97,12 +97,14 @@ fn elf_file(source: LinkSource, parts: List<ElfSection>, offsets: List<Int>, ent
         row = [positions[i] + part.kind * 4294967296, part.flags, address, offset, part.size, part.link + part.info * 4294967296, part.alignment, part.stride]
         set entries = link_append(entries, elf_words(row))
         var prefix: List<Int> = []
+        var suffix: List<Int> = []
         if part.name == ".text" {
             set prefix = source.instructions
         } else if part.name == ".rodata" {
             set prefix = source.literals
+            set suffix = source.suffix
         }
-        if offset < len(bytes) or part.kind != 8 and part.size != len(part.bytes) + len(prefix) {
+        if offset < len(bytes) or part.kind != 8 and part.size != len(part.bytes) + len(prefix) + len(suffix) {
             fail("InvalidObject  Inconsistent ELF layout for " + part.name)
         }
         while len(bytes) < offset {
@@ -116,6 +118,11 @@ fn elf_file(source: LinkSource, parts: List<ElfSection>, offsets: List<Int>, ent
         set k = 0
         while k < len(part.bytes) {
             set bytes = append(bytes, part.bytes[k])
+            set k = k + 1
+        }
+        set k = 0
+        while k < len(suffix) {
+            set bytes = append(bytes, suffix[k])
             set k = k + 1
         }
         set i = i + 1

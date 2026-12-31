@@ -154,10 +154,10 @@ fn pe_image(source: LinkSource, refs: PeReferences, bases: List<Int>, entry: Int
     coff = pe_file_header(count, 0, 0, 240, 34)
     opt = pe_optional(sections, tables, entry, size, cursor, extent)
     header = link_append(link_append(link_append(signature, coff), opt), headers)
-    parts = [source.instructions, unit.code, tables.thunks, source.literals, unit.rodata, tables.imports, unit.data, reloc]
+    parts = [source.instructions, unit.code, tables.thunks, source.literals, unit.rodata, source.suffix, tables.imports, unit.data, reloc]
     starts = [
         files[1], files[1] + len(source.instructions), files[1] + link_code_size(source),
-        files[2], files[2] + len(source.literals), files[2] + link_align(link_rodata_size(source), 8),
+        files[2], files[2] + len(source.literals), files[2] + link_suffix_offset(source), files[2] + link_align(link_rodata_size(source), 8),
         files[3], files[6]
     ]
     return pe_emit(header, parts, starts, cursor, refs, files, bases, addresses)

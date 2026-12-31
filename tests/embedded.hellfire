@@ -51,5 +51,24 @@ fn qa_embedded_index() -> Bool {
     if link_read64(payload, 0) != len(payload) - 8 or payload[8] != 71 or payload[len(payload) - 1] != 42 {
         fail("BundleTest  Incorrect size prefix or resource bounds.")
     }
+    app = link_x64_source(LinkUnit([], [1, 2, 3], [], 0, [], []))
+    middle = LinkUnit([], [4, 5], [], 0, [], [])
+    pieces = [middle, bundle_unit(payload, os_target())]
+    measuring = os_meter_start()
+    merged = link_after(app, pieces)
+    copies = os_meter_stop()
+    if not measuring or copies < 1 or os_meter_bytes() >= len(payload) {
+        fail("BundleTest  Do not copy the bundle into the merged read-only section.")
+    }
+    if merged.suffix != payload or merged.unit.symbols[0].offset != 32 or link_rodata_size(merged) != 32 + len(payload) or merged.unit.rodata != link_pad(link_append(check_fill(13, 0), middle.rodata), 29) {
+        fail("BundleTest  Align the final bundle after application and runtime literals.")
+    }
+    if link_after(link_after(app, [middle]), [pieces[1]]) != merged {
+        fail("BundleTest  Preserve the previous suffix when linking another section.")
+    }
+    empty = link_after(app, [bundle_unit([], os_target())])
+    if link_rodata_size(empty) != 24 or empty.suffix != check_fill(8, 0) {
+        fail("BundleTest  Preserve the empty eight-byte bundle marker.")
+    }
     return true
 }

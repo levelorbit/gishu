@@ -242,8 +242,8 @@ fn macho_executable(source: LinkSource) -> NativeFile {
     layout = mach_layout(source, imports, header_size)
     edit = mach_edit(layout, imports)
     header = mach_header(layout, imports, edit, entry)
-    parts = [header, unit.code, mach_stubs(imports, layout), unit.rodata, mach_got(imports), unit.data, edit.bytes]
-    addresses = [0, header_size, layout.stubs, layout.bases[2], layout.got, layout.bases[3], layout.edit_file]
+    parts = [header, unit.code, mach_stubs(imports, layout), unit.rodata, source.suffix, mach_got(imports), unit.data, edit.bytes]
+    addresses = [0, header_size, layout.stubs, layout.bases[2], layout.bases[2] + link_suffix_offset(source), layout.got, layout.bases[3], layout.edit_file]
     size = edit.signature + edit.signature_size
     var output: List<Int> = []
     set output = reserve(output, size / 4)

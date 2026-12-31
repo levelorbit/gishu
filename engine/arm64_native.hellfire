@@ -371,7 +371,7 @@ fn arm_product(assembly: Text) -> LinkSource {
         }
         set i = i + 1
     }
-    return LinkSource(LinkUnit([], [], [], 0, symbols, []), encoded.words, image.constants.words, 4, encoded.pending)
+    return LinkSource(LinkUnit([], [], [], 0, symbols, []), encoded.words, image.constants.words, 4, encoded.pending, [])
 }
 
 fn arm_site_kind(site: Int) -> Text {
