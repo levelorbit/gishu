@@ -3,9 +3,12 @@ fn model_source_text(program: Program) -> Text {
     var selected = native_dependencies(program, roots)
     var marked = native_mark(program, selected)
     var i = 0
+    var parts: List<Text> = []
+    set parts = reserve(parts, len(program.definitions))
     var initials = check_fill(256, 0)
     while i < len(program.definitions) {
         d = program.definitions[i]
+        set parts = append(parts, "")
         if d.shape {
             set initials = put(initials, byte_at(d.name, 0), 1)
         }
@@ -15,33 +18,35 @@ fn model_source_text(program: Program) -> Text {
     while i < len(selected) {
         d = program.definitions[selected[i]]
         var k = d.start
+        var tokens: List<Text> = []
+        set tokens = reserve(tokens, (d.end - k) * 2 + 1)
+        if not d.shape and d.body == d.end {
+            set tokens = append(tokens, "host ")
+        }
+        var previous = false
         while k < d.end {
             token = word(program.file, k)
-            if initials[byte_at(token, 0)] != 0 {
+            c = byte_at(token, 0)
+            if initials[c] != 0 {
                 id = native_lookup(program, token)
                 if id >= 0 and marked[id] == 0 and program.definitions[id].shape {
                     set selected = append(selected, id)
                     set marked = put(marked, id, 1)
                 }
             }
+            word_token = letter(c) or digit(c)
+            if previous and word_token or c == 61 or c == 62 or c == 42 or c == 47 {
+                set tokens = append(tokens, " ")
+            }
+            set tokens = append(tokens, token)
+            set previous = word_token
             set k = k + 1
         }
+        set tokens = append(tokens, "\n")
+        set parts = put(parts, selected[i], text_join(tokens, ""))
         set i = i + 1
     }
-    var parts: List<Text> = []
-    set i = 0
-    while i < len(marked) {
-        if marked[i] != 0 {
-            d = program.definitions[i]
-            var first = d.start
-            if not d.shape and d.body == d.end {
-                set first = first - 1
-            }
-            set parts = append(parts, gs_span(program.file, first, d.end))
-        }
-        set i = i + 1
-    }
-    return text_join(parts, "\n") + "\nfn gs_error(message: Text) -> Int { return gs_cli_error(message, os_current()) }\n"
+    return text_join(parts, "") + "fn gs_error(message: Text) -> Int { return gs_cli_error(message, os_current()) }\n"
 }
 
 fn model_sources(program: Program) -> List<Int> {

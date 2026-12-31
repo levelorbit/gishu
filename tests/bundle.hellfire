@@ -15,6 +15,10 @@ fn qa_bundle_blocks() -> Bool {
     if bundle_bytes(packed, "binary") != bytes or bundle_bytes(packed, "small") != plain.bytes {
         fail("BundleTest  Lost binary bytes across the LZ4 history window.")
     }
+    boundary = link_text([], "prefixprefix tailfix tailABCDE123")
+    if bundle_lz4_decode(bundle_lz4_encode(boundary)) != boundary {
+        fail("BundleTest  Preserve matches extending back into literals.")
+    }
     sample = [25, 0, 0, 0, 31, 65, 1, 0, 0, 80, 66, 67, 68, 69, 70]
     if bundle_lz4_text(sample) != "AAAAAAAAAAAAAAAAAAAABCDEF" {
         fail("BundleTest  Overlapping LZ4 match with extended length.")
@@ -36,11 +40,13 @@ fn qa_bundle_sources() -> Bool {
     if att_runtime(source, false).code != [116, 2, 116, 0, 195] {
         fail("BundleTest  Expected distinct displacements for repeated x64 branches.")
     }
-    program = "record lower { id: Int } record local { id: Int } record Box { items: List<lower> } "
-    roots = "fn gs_launch(x: Box) -> Int { return len(x.items) } fn gs_cli_error() -> Int { return 1 }"
-    model = model_source_text(analyze(scan(program + roots)))
-    if gs_find(model, "record lower") < 0 or gs_find(model, "record local") >= 0 {
-        fail("BundleTest  Preserve transitive model records with shared initials.")
+    program = "record lower { id: Int } record local { id: Int } record host { id: Int } record Box { items: List<lower> } "
+    roots = "host fn os_current() -> Text fn gs_launch(x: Box) -> Int { var counts: List<Int> = [len(x.items)] return counts[0] + byte_count(os_current()) }"
+    error = " fn gs_cli_error(message: Text, context: Text) -> Int { return byte_count(message + \"a  b\" + context) }"
+    model = model_source_text(analyze_file(scan(program + roots + error), true))
+    rechecked = compile_native(analyze_file(scan(model), true), "!gs_launch,gs_error")
+    if gs_find(model, "record lower") < 0 or gs_find(model, "record local") >= 0 or gs_find(model, "record host") >= 0 or gs_find(model, "\"a  b\"") < 0 {
+        fail("BundleTest  Preserve model literals and transitive records with shared initials.")
     }
     return true
 }

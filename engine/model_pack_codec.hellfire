@@ -39,6 +39,10 @@ fn bundle_lz4_encode(data: List<Int>) -> List<Int> {
             }
         }
         if count > 0 or i == size {
+            while count > 0 and i > start and i > distance and data[i - 1] == data[i - distance - 1] {
+                set i = i - 1
+                set count = count + 1
+            }
             literals = i - start
             set out = append(out, ir_min(literals, 15) * 16 + ir_min(ir_max(0, count - 4), 15))
             var remaining = literals - 15
