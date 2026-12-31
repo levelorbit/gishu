@@ -1,7 +1,8 @@
 record File {
     source: Text,
-    tokens: List<Text>,
-    offsets: List<Int>
+    tokens: List<Int>,
+    spellings: List<Text>,
+    wide_offsets: List<Int>
 }
 
 record Binding {
@@ -203,19 +204,43 @@ fn token_cache(size: Int) -> List<Int> {
     if size < 512 {
         return []
     }
-    return check_fill(ir_min(4096, size / 16), -1)
+    return check_fill(128 + ir_min(8192, size / 16), -1)
 }
 
-fn token_slot(first: Int, last: Int, width: Int, count: Int) -> Int {
-    return (first * 131 + last * 31 + width % 4096) % count
+fn token_slot(source: Text, start: Int, after: Int, first: Int, count: Int) -> Int {
+    width = after - start
+    if width == 1 {
+        return first
+    }
+    return 128 + (first * 131 + byte_at(source, start + width / 2) * 17 + byte_at(source, after - 1) * 31 + width % 4096) % (count - 128)
+}
+
+fn token_code(spelling: Int, offset: Int, wide: Bool) -> Int {
+    if wide {
+        return spelling
+    }
+    return spelling * 1073741824 + offset
+}
+
+fn token_replacement(file: File, i: Int, spelling: Int) -> Int {
+    return token_code(spelling, token_start(file, i), len(file.wide_offsets) > 0)
 }
 
 fn scan(source: Text) -> File {
-    var tokens: List<Text> = []
-    var offsets: List<Int> = []
-    var i = 0
     size = byte_count(source)
+    wide = size >= 1073741824
+    var tokens: List<Int> = []
+    var spellings: List<Text> = []
+    var offsets: List<Int> = []
     var recent = token_cache(size)
+    if size > 0 {
+        capacity = ir_min(size / 4 + 1, 524288)
+        set tokens = reserve(tokens, capacity)
+        if len(recent) == 0 {
+            set spellings = reserve(spellings, capacity)
+        }
+    }
+    var i = 0
     while i < size {
         spaces = space_width(source, i)
         if spaces > 0 {
@@ -240,40 +265,52 @@ fn scan(source: Text) -> File {
             }
             var prior = -1
             if len(recent) > 0 {
-                width = i - start
-                slot = token_slot(first, byte_at(source, i - 1), width, len(recent))
+                slot = token_slot(source, start, i, first, len(recent))
                 at = recent[slot]
-                if at >= 0 and byte_count(tokens[at]) == width and native_prefix_at(source, start, tokens[at]) {
+                width = i - start
+                if at >= 0 and (width == 1 or byte_count(spellings[at]) == width and native_prefix_at(source, start, spellings[at])) {
                     set prior = at
                 } else {
-                    set recent = put(recent, slot, len(tokens))
+                    set recent = put(recent, slot, len(spellings))
                 }
             }
             if prior < 0 {
-                set tokens = append(tokens, slice(source, start, i))
-            } else {
-                set tokens = append(tokens, tokens[prior])
+                set prior = len(spellings)
+                set spellings = append(spellings, slice(source, start, i))
             }
-            set offsets = append(offsets, start)
+            set tokens = append(tokens, token_code(prior, start, wide))
+            if wide {
+                set offsets = append(offsets, start)
+            }
         }
     }
-    set tokens = append(tokens, "")
-    set offsets = append(offsets, size)
-    return File(source, tokens, offsets)
+    set tokens = append(tokens, token_code(len(spellings), size, wide))
+    if wide {
+        set offsets = append(offsets, size)
+    }
+    set spellings = append(spellings, "")
+    return File(source, tokens, spellings, offsets)
 }
 
 fn word(file: File, i: Int) -> Text {
     if i >= len(file.tokens) {
         return ""
     }
-    return file.tokens[i]
+    token = file.tokens[i]
+    if len(file.wide_offsets) > 0 {
+        return file.spellings[token]
+    }
+    return file.spellings[token / 1073741824]
 }
 
 fn token_start(file: File, i: Int) -> Int {
     if i >= len(file.tokens) {
         return byte_count(file.source)
     }
-    return file.offsets[i]
+    if len(file.wide_offsets) > 0 {
+        return file.wide_offsets[i]
+    }
+    return file.tokens[i] % 1073741824
 }
 
 fn diagnostic(file: File, i: Int, message: Text) -> Text {

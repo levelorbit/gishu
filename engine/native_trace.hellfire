@@ -83,7 +83,7 @@ fn gs_native_trace(source: Text, args: GsArgs) -> GsOutput {
         if outline {
             set problem = ex_problem("ConflictingInputs", "An outline does not take runtime inputs.")
         }
-        return gs_problem(args.file, source, gs_issue(File(source, [], []), problem), args.json)
+        return gs_problem(args.file, source, gs_issue(File(source, [], [], []), problem), args.json)
     }
     document = index_native_document(syn_scan(source, true), true)
     unit = document.unit

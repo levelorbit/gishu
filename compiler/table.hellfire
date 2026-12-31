@@ -84,7 +84,7 @@ fn native_table_uses(program: Program, selected: List<Int>, portable: Bool) -> L
         if d.end > d.body and (len(selected) == 0 or selected[i] == 2 or selected[i] == 1 and not provider) {
             var j = d.body + 1
             while j + 1 < d.end {
-                var spelling = file.tokens[j]
+                var spelling = word(file, j)
                 if spelling == "(" and word(file, j + 1) == ")" {
                     id = native_lookup(program, word(file, j - 1))
                     if id >= 0 {

@@ -13,7 +13,7 @@ fn syn_width(c: Int) -> Int {
 
 fn syn_bad_token(source: Text, start: Int, after: Int, code: Text, message: Text, recover: Bool) -> Int {
     if not recover {
-        file = File(source, [slice(source, start, after)], [start])
+        file = File(source, [0], [slice(source, start, after)], [start])
         fail(syn_error(file, 0, 1, code, message))
     }
     var i = start
@@ -137,11 +137,20 @@ fn syn_symbol_end(source: Text, i: Int, allow_dot: Bool, recover: Bool) -> Int {
 }
 
 fn syn_tokens(source: Text, allow_dot: Bool, recover: Bool) -> File {
-    var tokens: List<Text> = []
-    var offsets: List<Int> = []
-    var i = 0
     size = byte_count(source)
+    wide = size >= 1073741824
+    var tokens: List<Int> = []
+    var spellings: List<Text> = []
+    var offsets: List<Int> = []
     var recent = token_cache(size)
+    if size > 0 {
+        capacity = ir_min(size / 4 + 1, 524288)
+        set tokens = reserve(tokens, capacity)
+        if len(recent) == 0 {
+            set spellings = reserve(spellings, capacity)
+        }
+    }
+    var i = 0
     while i < size {
         spaces = space_width(source, i)
         if spaces > 0 {
@@ -169,27 +178,32 @@ fn syn_tokens(source: Text, allow_dot: Bool, recover: Bool) -> File {
             } else {
                 var prior = -1
                 if len(recent) > 0 {
-                    width = i - start
-                    slot = token_slot(c, byte_at(source, i - 1), width, len(recent))
+                    slot = token_slot(source, start, i, c, len(recent))
                     at = recent[slot]
-                    if at >= 0 and byte_count(tokens[at]) == width and native_prefix_at(source, start, tokens[at]) {
+                    width = i - start
+                    if at >= 0 and (width == 1 or byte_count(spellings[at]) == width and native_prefix_at(source, start, spellings[at])) {
                         set prior = at
                     } else {
-                        set recent = put(recent, slot, len(tokens))
+                        set recent = put(recent, slot, len(spellings))
                     }
                 }
                 if prior < 0 {
-                    set tokens = append(tokens, slice(source, start, i))
-                } else {
-                    set tokens = append(tokens, tokens[prior])
+                    set prior = len(spellings)
+                    set spellings = append(spellings, slice(source, start, i))
                 }
-                set offsets = append(offsets, start)
+                set tokens = append(tokens, token_code(prior, start, wide))
+                if wide {
+                    set offsets = append(offsets, start)
+                }
             }
         }
     }
-    set tokens = append(tokens, "")
-    set offsets = append(offsets, size)
-    return File(source, tokens, offsets)
+    set tokens = append(tokens, token_code(len(spellings), size, wide))
+    if wide {
+        set offsets = append(offsets, size)
+    }
+    set spellings = append(spellings, "")
+    return File(source, tokens, spellings, offsets)
 }
 
 fn syn_scan(source: Text, allow_dot: Bool) -> File {

@@ -117,7 +117,7 @@ fn index_lsp(source: Text, uri: Text, method: Text, params: Text, native: Bool) 
     }
     outline = method == "textDocument/documentSymbol" or method == "textDocument/foldingRange"
     var symbols = SynIndex([], [])
-    var unit = Unit(File("", [], []), [], [], [], [], ev_unprepared())
+    var unit = Unit(File("", [], [], []), [], [], [], [], ev_unprepared())
     if native {
         file = syn_scan(source, true)
         if index_is_semantic(method) {

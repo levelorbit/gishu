@@ -339,7 +339,7 @@ fn lower_globals(model: Model, closed: List<Closure>, fields: List<Binding>) -> 
     while i < len(model.unit.definitions) {
         item = model.unit.definitions[i]
         if item.shape {
-            set code = code + slice(file.source, file.offsets[item.start], file.offsets[item.end]) + "\n"
+            set code = code + slice(file.source, token_start(file, item.start), token_start(file, item.end)) + "\n"
         } else {
             captures = capture_set(model, item)
             params = columns(captures, true, false)

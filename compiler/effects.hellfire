@@ -89,6 +89,7 @@ fn effect_failure(file: File, site: Int) -> Effect {
 
 fn effect_lower(file: File, definitions: List<Definition>) -> File {
     var tokens = file.tokens
+    var spellings = file.spellings
     var i = 0
     while i < len(definitions) {
         failures = definitions[i].failures
@@ -96,14 +97,16 @@ fn effect_lower(file: File, definitions: List<Definition>) -> File {
         while j < len(failures) {
             item = failures[j]
             if item.tag == "failure" {
-                set tokens = put(tokens, item.site + 2, "\"" + item.name + "  \"")
-                set tokens = put(tokens, item.site + 3, "+")
+                set tokens = put(tokens, item.site + 2, token_replacement(file, item.site + 2, len(spellings)))
+                set spellings = append(spellings, "\"" + item.name + "  \"")
+                set tokens = put(tokens, item.site + 3, token_replacement(file, item.site + 3, len(spellings)))
+                set spellings = append(spellings, "+")
             }
             set j = j + 1
         }
         set i = i + 1
     }
-    return File(file.source, tokens, file.offsets)
+    return File(file.source, tokens, spellings, file.wide_offsets)
 }
 
 fn effect_builtin(name: Text) -> Bool {

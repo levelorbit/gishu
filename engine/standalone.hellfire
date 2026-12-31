@@ -198,7 +198,7 @@ fn standalone_save(args: GsArgs, target: Text, bytes: List<Int>, executable: Boo
     if not executable {
         limit = standalone_limit(args, "max-bytes")
         if limit >= 0 and len(bytes) > limit {
-            return gs_deliver(gs_problem(args.file, "", gs_issue(File("", [], []), Issue("Contract", "SizeLimit", "Object exceeds --max-bytes by " + text(len(bytes) - limit) + " bytes.", -1, -1, [])), args.json), args.json)
+            return gs_deliver(gs_problem(args.file, "", gs_issue(File("", [], [], []), Issue("Contract", "SizeLimit", "Object exceeds --max-bytes by " + text(len(bytes) - limit) + " bytes.", -1, -1, [])), args.json), args.json)
         }
     }
     saved = standalone_write(path, bytes, executable, target)

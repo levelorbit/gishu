@@ -43,7 +43,7 @@ fn sp_literals(unit: Unit, scene: Decl) -> List<Text> {
         if d.position == scene.position or reachable[i].height > 0 {
             var j = d.start
             while j < d.after {
-                raw = unit.file.tokens[j]
+                raw = word(unit.file, j)
                 if gs_starts(raw, "\"") {
                     literal = syn_decode(raw)
                     if not gs_has(values, literal) {

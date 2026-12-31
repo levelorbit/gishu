@@ -207,7 +207,7 @@ fn index_semantic(unit: Unit, symbols: SynIndex, native: Bool, params: Text, par
     while i < len(styles) {
         style = styles[i]
         if style.class >= 0 {
-            token = file.tokens[i]
+            token = word(file, i)
             token_offset = token_start(file, i)
             while row + 1 < len(lines.offsets) and lines.offsets[row + 1] <= token_offset {
                 set row = row + 1

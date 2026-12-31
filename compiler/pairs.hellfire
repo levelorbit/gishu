@@ -8,10 +8,10 @@ fn native_literal_layout(program: Program, selected: List<Int>, portable: Bool) 
         if not tables and (len(selected) == 0 or selected[i] != 0) and digit_table_slot(d) >= 0 and len(native_sorted_lookup(program, d)) > 0 {
             set tables = true
         }
-        if d.end > d.body and (len(selected) == 0 or selected[i] != 0) and file.offsets[d.end - 1] - file.offsets[d.body] >= 8194 {
+        if d.end > d.body and (len(selected) == 0 or selected[i] != 0) and token_start(file, d.end - 1) - token_start(file, d.body) >= 8194 {
             var j = d.body + 1
             while j + 1 < d.end {
-                token = file.tokens[j]
+                token = word(file, j)
                 if byte_count(token) >= 8194 and byte_at(token, 0) == 34 and native_pair_site(file, j) < 0 {
                     set raw = append(raw, token)
                 }

@@ -27,7 +27,7 @@ fn app_parts(file: File) -> AppParts {
     var rules: List<Decl> = []
     var model = false
     var found = false
-    var kept: List<Text> = []
+    var kept: List<Int> = []
     var offsets: List<Int> = []
     var first = 0
     while i + 1 < len(file.tokens) {
@@ -36,7 +36,9 @@ fn app_parts(file: File) -> AppParts {
             rule = syn_plan(file, i, syn_name(file, i + 1))
             while first < i {
                 set kept = append(kept, file.tokens[first])
-                set offsets = append(offsets, token_start(file, first))
+                if len(file.wide_offsets) > 0 {
+                    set offsets = append(offsets, file.wide_offsets[first])
+                }
                 set first = first + 1
             }
             set rules = append(rules, rule)
@@ -60,10 +62,12 @@ fn app_parts(file: File) -> AppParts {
     }
     while first < len(file.tokens) {
         set kept = append(kept, file.tokens[first])
-        set offsets = append(offsets, token_start(file, first))
+        if len(file.wide_offsets) > 0 {
+            set offsets = append(offsets, file.wide_offsets[first])
+        }
         set first = first + 1
     }
-    return AppParts(File(file.source, kept, offsets), rules, false)
+    return AppParts(File(file.source, kept, file.spellings, offsets), rules, false)
 }
 
 fn app_check(file: File, parts: AppParts) -> AppUnit {
