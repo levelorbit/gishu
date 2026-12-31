@@ -108,8 +108,8 @@ fn app_summary(file: File, parts: AppParts, args: GsArgs, report: Bool) -> GsOut
         if len(parts.rules) > 0 {
             set plans = gs_names(validated.rules, "plan")
         }
-        var data = "{\"status\":" + j_quote(status) + extra + ",\"program_id\":" + j_quote(gs_id(file.source)) + ",\"declarations\":" + text(len(program.definitions) + len(plans))
-        return GsOutput(result, data + ",\"scenarios\":[],\"plans\":" + gs_strings(plans) + ",\"lints\":" + findings.lints + ",\"types\":{" + text_join(types, ",") + "}}")
+        data = ["{\"status\":", j_quote(status), extra, ",\"program_id\":", j_quote(gs_id(file.source)), ",\"declarations\":", text(len(program.definitions) + len(plans)), ",\"scenarios\":[],\"plans\":", gs_strings(plans), ",\"lints\":", findings.lints, ",\"types\":{", text_join(types, ","), "}}\n"]
+        return GsOutput(result, text_join(data, ""))
     }
     if report {
         return GsOutput(result, "Formatting " + formatting + "   static checks " + static_status + "   " + gs_quantity(len(parts.rules), "optimization") + "\n" + args.file + extra + findings.lints)

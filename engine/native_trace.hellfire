@@ -76,14 +76,18 @@ fn nt_view(unit: Unit, symbols: SynIndex, name: Text) -> TrView {
     return TrView(name, kind, sym, local, slot, [], dependencies, dependents, writers, targets)
 }
 
+fn gs_native_inputs(source: Text, args: GsArgs) -> GsOutput {
+    var problem = ex_problem("StaticTraceOnly", "Native source tracing shows static references. Remove runtime inputs to inspect a declaration.")
+    if gs_flag(args, "outline") {
+        set problem = ex_problem("ConflictingInputs", "An outline does not take runtime inputs.")
+    }
+    return gs_problem(args.file, source, gs_issue(File(source, [], [], []), problem), args.json)
+}
+
 fn gs_native_trace(source: Text, args: GsArgs) -> GsOutput {
     outline = gs_flag(args, "outline")
     if gs_supplied(args) {
-        var problem = ex_problem("StaticTraceOnly", "Native source tracing shows static references. Remove runtime inputs to inspect a declaration.")
-        if outline {
-            set problem = ex_problem("ConflictingInputs", "An outline does not take runtime inputs.")
-        }
-        return gs_problem(args.file, source, gs_issue(File(source, [], [], []), problem), args.json)
+        return gs_native_inputs(source, args)
     }
     document = index_native_document(syn_scan(source, true), true)
     unit = document.unit

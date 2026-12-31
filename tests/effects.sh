@@ -36,6 +36,7 @@ absent() {
 month=$root/examples/effects.hellfire
 expect 0 fmt --check "$month"
 expect 0 check "$month" --strict --json
+[ "$(wc -l <out)" -eq 1 ] && [ ! -s err ] || failed "Expected one complete check response"
 has '"failures":["InvalidMonth"]'
 has '"path":["main","require_month"]'
 expect 0 run "$month" 6
@@ -46,6 +47,12 @@ has 'Expected a month from 1 to 12'
 expect 0 docs "$month"
 has 'valid_month(value: Int) -> Bool pure'
 has 'failure InvalidMonth via main -> require_month'
+expect 0 docs "$month" --json
+cp out outline
+expect 0 trace "$month" --outline --json
+cmp outline out || failed "Docs and the native outline must agree"
+expect 2 trace "$month" --outline --inputs 1 --json
+has '"code":"ConflictingInputs"'
 sed 's/-> Text fails(InvalidMonth)/-> Text pure/' "$month" >month.hellfire
 expect 1 check month.hellfire --json
 has '"code":"UndeclaredFailure"'

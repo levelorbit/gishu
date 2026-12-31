@@ -4,7 +4,10 @@ record IndexNative {
 }
 
 fn index_native_document(file: File, checked: Bool) -> IndexNative {
-    parts = app_parts(file)
+    return index_native_parts(file, app_parts(file), checked)
+}
+
+fn index_native_parts(file: File, parts: AppParts, checked: Bool) -> IndexNative {
     if not checked {
         return index_native_declarations(file, fmt_native_parse(file, parts.rules), parts.rules, false)
     }

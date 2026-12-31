@@ -125,8 +125,16 @@ fn standalone_service(args: GsArgs, source: Text) -> Int {
     if profile != "" and (not gs_has(["check", "call", "run", "explain"], parsed.action) or gs_flag(parsed, "backend")) {
         fail("UnsupportedProfile  Use the simulate profile for this command.")
     }
-    if parsed.action == "trace" and gs_flag(parsed, "outline") and inf_is_native(source) {
-        return gs_deliver(gs_native_trace(source, parsed), args.json)
+    if parsed.action == "trace" and gs_flag(parsed, "outline") {
+        scanned = syn_scan(source, true)
+        parts = app_parts(scanned)
+        if not parts.model {
+            if gs_supplied(parsed) {
+                return gs_deliver(gs_native_inputs(source, parsed), args.json)
+            }
+            document = index_native_parts(scanned, parts, true)
+            return gs_deliver(effect_document(document, parsed), args.json)
+        }
     }
     return gs_deliver(gs_source_command(parsed, profile, source), args.json)
 }
