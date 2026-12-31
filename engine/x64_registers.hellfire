@@ -1,0 +1,160 @@
+record X64Homes {
+    places: List<Int>,
+    slots: Int,
+    saved: List<Int>,
+    constants: List<X64Arg>
+}
+
+fn x64_place(places: List<Int>, arg: X64Arg) -> Int {
+    if arg.slot < 0 {
+        return 0
+    }
+    return places[arg.slot]
+}
+
+fn x64_pair(op: Int, dst: Int, src: Int) -> List<Int> {
+    return [72 + 4 * (src / 8) + dst / 8, op, 192 + src % 8 * 8 + dst % 8]
+}
+
+fn x64_move(dst: Int, src: Int) -> List<Int> {
+    if dst == src {
+        return []
+    }
+    return x64_pair(137, dst, src)
+}
+
+record X64Weights {
+    locals: List<Int>,
+    constants: List<Int>
+}
+
+fn x64_constant_reg(constants: List<X64Arg>, value: Int, fallback: Int) -> Int {
+    var i = 0
+    while i < len(constants) {
+        if constants[i].number == value {
+            return constants[i].slot
+        }
+        set i = i + 1
+    }
+    return fallback
+}
+
+fn x64_loop_weights(code: List<X64Op>, places: List<Int>, signs: List<Int>) -> X64Weights {
+    var constants: List<Int> = []
+    var changes = check_fill(len(code) + 1, 0)
+    var i = 0
+    while i < len(code) {
+        item = code[i]
+        if item.extra < 0 and x64_is_branch(item.op) {
+            start = i + 1 + item.extra
+            set changes = put(changes, start, changes[start] + 1)
+            set changes = put(changes, i + 1, changes[i + 1] - 1)
+        }
+        set i = i + 1
+    }
+    var weights = check_fill(len(places), 0)
+    var nesting = 0
+    set i = 0
+    while i < len(code) {
+        set nesting = nesting + changes[i]
+        if nesting > 0 {
+            item = code[i]
+            args = item.args
+            if len(constants) < 12 and (item.op == "%" or item.op == "/") and item.extra > 1 and ir_power(item.extra) == 0 {
+                set constants = append(constants, ir_reciprocal(item.extra).low_bits - 9223372036854775807 - 1)
+            }
+            if len(constants) < 12 and (item.name == "multiple" or item.name == "nonmultiple") and ir_power(args[1].number) == 0 {
+                divisor = args[1].number
+                var odd = divisor
+                while odd % 2 == 0 {
+                    set odd = odd / 2
+                }
+                set constants = append(constants, x64_odd_inverse(odd))
+                if x64_nonnegative(signs, args[0]) {
+                    set constants = append(constants, 9223372036854775807 / divisor)
+                }
+            }
+            var j = 0
+            while j < len(args) {
+                slot = args[j].slot
+                if slot >= 0 and places[slot] != 0 {
+                    set weights = put(weights, slot, weights[slot] + nesting)
+                }
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    return X64Weights(weights, constants)
+}
+
+fn x64_registers(abi: X64ABI, code: List<X64Op>, count: Int, stack: List<Int>, calls: Bool, signs: List<Int>) -> X64Homes {
+    usage = x64_loop_weights(code, stack, signs)
+    weights = usage.locals
+    var places = stack
+    var available: List<Int> = []
+    if not calls {
+        set available = [10, 11]
+    }
+    var i = 0
+    while not calls and i < len(abi.registers) {
+        reg = abi.registers[i]
+        if reg > 2 {
+            if i >= count or stack[i] == 0 {
+                set available = append(available, reg)
+            } else if weights[i] > 0 {
+                set places = put(places, i, reg)
+            }
+        }
+        set i = i + 1
+    }
+    volatile = len(available)
+    if abi.shadow != 0 {
+        set available = append(append(available, 7), 6)
+    }
+    set available = link_append(available, [3, 12, 13, 14, 15])
+    var saved: List<Int> = []
+    set i = 0
+    var constants: List<X64Arg> = []
+    var cursor = 0
+    var more = true
+    while more and i < len(available) {
+        var best = -1
+        var weight = 0
+        var j = 0
+        while j < len(weights) {
+            if weights[j] > weight and places[j] < 0 {
+                set best = j
+                set weight = weights[j]
+            }
+            set j = j + 1
+        }
+        if best >= 0 {
+            set places = put(places, best, available[i])
+        } else {
+            while cursor < len(usage.constants) and x64_constant_reg(constants, usage.constants[cursor], 0) > 0 {
+                set cursor = cursor + 1
+            }
+            if cursor < len(usage.constants) {
+                set constants = append(constants, X64Arg(available[i], usage.constants[cursor]))
+                set cursor = cursor + 1
+            } else {
+                set more = false
+            }
+        }
+        if more and i >= volatile {
+            set saved = append(saved, available[i])
+        }
+        set i = i + 1
+    }
+    var slots = len(saved)
+    set i = 0
+    while i < len(places) {
+        if places[i] < 0 {
+            set slots = slots + 1
+            set places = put(places, i, -slots)
+        }
+        set i = i + 1
+    }
+    return X64Homes(places, slots, saved, constants)
+}

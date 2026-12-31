@@ -1,0 +1,121 @@
+fn x64_uses(item: X64Op, slot: Int) -> Bool {
+    var i = 0
+    while i < len(item.args) {
+        if item.args[i].slot == slot {
+            return true
+        }
+        set i = i + 1
+    }
+    return false
+}
+
+fn x64_live_after(code: List<X64Op>, at: Int, slot: Int) -> Bool {
+    var paths = [at + 1]
+    if x64_is_branch(code[at].op) {
+        set paths = append(paths, at + 1 + code[at].extra)
+    }
+    var visited = 0
+    var path = 0
+    while path < len(paths) {
+        var i = paths[path]
+        var active = true
+        while active and i < len(code) {
+            item = code[i]
+            if visited >= 64 or x64_uses(item, slot) {
+                return true
+            }
+            if item.dst == slot or item.op == "return" {
+                set active = false
+            } else if x64_is_branch(item.op) {
+                target = i + 1 + item.extra
+                if not has_id(paths, target) {
+                    set paths = append(paths, target)
+                }
+                set active = item.op != "jump"
+            }
+            set visited = visited + 1
+            set i = i + 1
+        }
+        set path = path + 1
+    }
+    return false
+}
+
+fn x64_coalesce(code: List<X64Op>, incoming: List<Int>, at: Int) -> Int {
+    dst = code[at].dst
+    src = code[at].args[0].slot
+    var i = at
+    while i > 0 and incoming[i] == 0 and at - i < 64 {
+        set i = i - 1
+        item = code[i]
+        if x64_is_branch(item.op) or item.op == "return" or item.dst == dst {
+            return -1
+        }
+        if item.dst == src {
+            if not x64_live_after(code, at, src) {
+                return i
+            }
+            return -1
+        }
+        if x64_uses(item, dst) or x64_uses(item, src) {
+            return -1
+        }
+    }
+    return -1
+}
+
+fn x64_copies(ops: List<X64Op>, incoming: List<Int>) -> List<X64Op> {
+    var code = ops
+    var i = 0
+    while i < len(code) {
+        item = code[i]
+        if item.op == "copy" and item.args[0].slot >= 0 {
+            src = item.args[0]
+            var j = i + 1
+            var active = true
+            while active and j < len(code) and j - i <= 64 and (incoming[j] == 0 or incoming[j] > i + 1) {
+                user = code[j]
+                var args = user.args
+                var k = 0
+                while k < len(args) {
+                    if args[k].slot == item.dst {
+                        set args = put(args, k, src)
+                        set code = put(code, j, X64Op(user.op, user.dst, args, user.extra, user.name))
+                    }
+                    set k = k + 1
+                }
+                set active = user.dst != src.slot and user.dst != item.dst and user.op != "return"
+                set j = j + 1
+            }
+        }
+        set i = i + 1
+    }
+    skip = X64Op("skip", -1, [], 0, "")
+    while i > 0 {
+        set i = i - 1
+        item = code[i]
+        if item.op == "copy" and item.args[0].slot >= 0 {
+            if not x64_live_after(code, i, item.dst) {
+                set code = put(code, i, skip)
+            } else {
+                source = x64_coalesce(code, incoming, i)
+                if source >= 0 {
+                    def = code[source]
+                    set code = put(code, source, X64Op(def.op, item.dst, def.args, def.extra, def.name))
+                    set code = put(code, i, skip)
+                }
+            }
+        } else if (item.op == "true" or item.op == "false") and i > 0 and incoming[i] == 0 {
+            test = code[i - 1]
+            if comparison_operator(test.op) and item.args[0].slot == test.dst and not x64_live_after(code, i, test.dst) {
+                var condition = test
+                if item.op == "true" {
+                    set condition = X64Op(ir_inverse(test.op), test.dst, test.args, 0, test.name)
+                }
+                set code = put(code, i - 1, X64Op("branch", -1, test.args, item.extra + 1, x64_condition(condition)))
+                set code = put(code, i, skip)
+            }
+        }
+    }
+    return code
+}

@@ -17,14 +17,25 @@ fn x64_release(locals: List<X64Local>, floor: Int, moved: Int) -> List<X64Op> {
 
 fn x64_branch(scope: X64Scope, line: IrStatement) -> X64Block {
     test = x64_expression(scope, line.value, len(scope.locals), -1)
-    yes = x64_block(scope, line.yes, false)
-    no = x64_block(scope, line.no, false)
+    var yes = x64_block(scope, line.yes, false)
+    var no = x64_block(scope, line.no, false)
     var checked = test.code
     last = len(checked) - 1
     fuse = last >= 0 and comparison_operator(line.value.op) and checked[last].op == line.value.op
+    if fuse and line.op == "if" and len(no.code) > 0 {
+        branch_test = checked[last]
+        if branch_test.op == "==" and branch_test.name == "multiple" and branch_test.args[1].number > 2 {
+            saved = yes
+            set yes = no
+            set no = saved
+            set checked = put(checked, last, X64Op("!=", branch_test.dst, branch_test.args, 0, branch_test.name))
+        }
+    }
     var body = yes.code
     if not yes.terminal {
-        if line.op == "while" {
+        if line.op == "while" and fuse and last == 0 and checked[0].name == "" {
+            set body = x64_loop_back(checked[0], body)
+        } else if line.op == "while" {
             var back = -len(checked) - len(body) - 1
             if not fuse {
                 set back = back - 1
@@ -35,7 +46,7 @@ fn x64_branch(scope: X64Scope, line: IrStatement) -> X64Block {
         }
     }
     if fuse {
-        set checked = put(checked, last, X64Op("branch", -1, checked[last].args, len(body), line.value.op))
+        set checked = put(checked, last, X64Op("branch", -1, checked[last].args, len(body), x64_condition(checked[last])))
     } else {
         set checked = append(checked, x64_test(test.arg, false, len(body)))
     }
@@ -147,7 +158,7 @@ fn x64_block(outer: X64Scope, lines: List<IrStatement>, root: Bool) -> X64Block 
             set part = x64_progression(scope, lines, i)
             if len(part) == 0 {
                 branch = x64_branch(scope, line)
-                set part = branch.code
+                set part = x64_affine(scope, lines, i, branch.code)
                 set terminal = branch.terminal
             }
         } else if line.op == "edits" {

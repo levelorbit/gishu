@@ -39,10 +39,26 @@ fn report(a: Text, b: Int, c: Int, d: Text, e: Bool, f: Int, g: Int, h: Text, i:
     return text_join([a, text(b), text(c), d, text(e), text(f), text(g), h, i], "|")
 }
 
+fn live(initial: Int, divisor: Int, a: Int, b: Int, c: Int, d: Int, e: Int, f: Int, g: Int) -> Int {
+    var value = initial
+    var i = 0
+    while i < 11 {
+        old = value
+        if i % 3 == 0 { set value = value + a }
+        else if i % 4 == 0 { set value = b }
+        else { set value = mix(value, c) % 1009 - d }
+        set value = value + old % divisor + e * i - f + g
+        set i = i + 1
+    }
+    return value
+}
+
 fn main(s: Text, n: Int, mode: Int) -> Text fails(Rejected) {
     if mode == 1 { return text(-n) }
     if mode == 2 { return text(n / (mode - 2)) }
     if mode == 3 { return text(mix(n, 1)) }
+    if mode == 6 { return text(live(5, n, 7, 3, 11, 2, 4, 9, 13)) }
+    if mode == 7 { return text(live(n, -1, 7, 3, 11, 2, 4, 9, 13)) }
     var items: List<Text> = []
     var i = 0
     while i < 3 {
@@ -127,6 +143,13 @@ for target in linux-x64 windows-x64; do
         reject Overflow 9223372036854775806 3
         reject Overflow 9223372036854775807 4
         reject 'Rejected  value 42' 42 5
+        # Keep a snapshot and stack arguments live through joins, calls and signed division.
+        expect 965 x 17 6
+        expect 420 x -31 6
+        expect 675 x -1 6
+        reject DivideByZero 0 6
+        reject Overflow -9223372036854775808 7
+        reject Overflow 9223372036854775807 7
         program="$chains"
         expect 64000 3 á true
         expect 96000 3 á false

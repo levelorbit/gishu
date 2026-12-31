@@ -7,7 +7,8 @@ record X64Frame {
     abi: X64ABI,
     size: Int,
     prologue: List<Int>,
-    epilogue: List<Int>
+    epilogue: List<Int>,
+    pushes: List<Int>
 }
 
 record X64Machine {
@@ -32,10 +33,6 @@ fn x64_stack(abi: X64ABI, index: Int) -> Int {
     return abi.shadow + (index - len(abi.registers)) * 8
 }
 
-fn x64_displacement(slot: Int) -> Int {
-    return -8 - slot * 8
-}
-
 fn x64_memory(opcode: Int, reg: Int, base: Int, displacement: Int) -> List<Int> {
     var mode = 128
     if displacement == 0 and base % 8 != 5 {
@@ -55,6 +52,22 @@ fn x64_memory(opcode: Int, reg: Int, base: Int, displacement: Int) -> List<Int> 
         return link_u8(data, displacement)
     }
     return data
+}
+
+fn x64_indexed(dst: Int, base: Int, index: Int, width: Int, write: Bool) -> List<Int> {
+    rex = 64 + 4 * (dst / 8) + 2 * (index / 8) + base / 8
+    modrm = 68 + dst % 8 * 8
+    sib = index % 8 * 8 + base % 8
+    if width == 1 {
+        if rex == 64 {
+            return [15, 182, modrm, sib, 32]
+        }
+        return [rex, 15, 182, modrm, sib, 32]
+    }
+    if write {
+        return [rex + 8, 137, modrm, sib + 192, 32]
+    }
+    return [rex + 8, 139, modrm, sib + 192, 32]
 }
 
 fn x64_immediate(reg: Int, n: Int) -> List<Int> {
@@ -77,14 +90,18 @@ fn x64_immediate(reg: Int, n: Int) -> List<Int> {
     return link_u64([72 + reg / 8, 184 + reg % 8], n)
 }
 
-fn x64_source(arg: X64Arg, reg: Int) -> List<Int> {
+fn x64_source(arg: X64Arg, reg: Int, places: List<Int>) -> List<Int> {
     if arg.slot == -1 {
         return x64_immediate(reg, arg.number)
     }
     if arg.slot == -2 {
         return [72 + reg / 8 * 4, 141, reg % 8 * 8 + 5, 0, 0, 0, 0]
     }
-    return x64_memory(139, reg, 5, x64_displacement(arg.slot))
+    place = places[arg.slot]
+    if place > 0 {
+        return x64_move(reg, place)
+    }
+    return x64_memory(139, reg, 5, place * 8)
 }
 
 fn x64_stack_probe(size: Int) -> List<Int> {
@@ -97,11 +114,15 @@ fn x64_stack_probe(size: Int) -> List<Int> {
 }
 
 record X64Layout {
+    code: List<X64Op>,
+    looping: Bool,
     size: Int,
     forward: List<Int>,
     spill: List<Int>,
-    readback: List<Int>,
-    signs: List<Int>
+    places: List<Int>,
+    signs: List<Int>,
+    saved: List<Int>,
+    constants: List<X64Arg>
 }
 
 fn x64_is_branch(op: Text) -> Bool {
@@ -151,10 +172,14 @@ fn x64_signs(code: List<X64Op>, slots: Int, parameters: Int) -> List<Int> {
     return []
 }
 
-fn x64_layout(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Layout {
+fn x64_layout(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Layout {
+    var code = ops
     var slots = count
     var outgoing = abi.shadow
     var division = false
+    var loops = false
+    var copies = false
+    var calls = false
     var incoming = check_fill(len(code) + 1, 0)
     var i = 0
     while i < len(code) {
@@ -162,15 +187,28 @@ fn x64_layout(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Layout {
         if item.dst >= slots {
             set slots = item.dst + 1
         }
-        if item.op == "/" or item.op == "%" {
+        if item.op == "/" or item.op == "%" or item.name == "multiple" or item.name == "nonmultiple" {
             set division = true
         }
-        if item.op == "call" {
+        if not copies and (item.op == "copy" and item.args[0].slot >= 0 or (item.op == "true" or item.op == "false") and i > 0 and comparison_operator(code[i - 1].op)) {
+            set copies = true
+        }
+        if item.op == "call" or item.op == "probe" {
+            set calls = true
             set outgoing = ir_max(outgoing, x64_stack(abi, len(item.args)))
         } else if x64_is_branch(item.op) {
-            set incoming = put(incoming, i + 1 + item.extra, 1)
+            target = i + 1 + item.extra
+            if item.extra < 0 {
+                set loops = true
+                set incoming = put(incoming, target, -1)
+            } else if incoming[target] == 0 {
+                set incoming = put(incoming, target, i + 1)
+            }
         }
         set i = i + 1
+    }
+    if loops and copies {
+        set code = x64_copies(ops, incoming)
     }
     var signs: List<Int> = []
     if division {
@@ -206,20 +244,41 @@ fn x64_layout(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Layout {
             slot = item.args[j].slot
             if slot >= 0 {
                 set needed = put(needed, slot, epoch)
-                set readback = put(readback, slot, 1)
+                set readback = put(readback, slot, -slot - 1)
                 set slots = ir_max(slots, slot + 1)
             }
             set j = j + 1
         }
     }
-    return X64Layout(link_align(slots * 8 + outgoing, 16), forward, spill, readback, signs)
+    var saved: List<Int> = []
+    var constants: List<X64Arg> = []
+    if loops {
+        homes = x64_registers(abi, code, count, readback, calls, signs)
+        set constants = homes.constants
+        set saved = homes.saved
+        set slots = homes.slots
+        set readback = homes.places
+    }
+    return X64Layout(code, loops, link_align(slots * 8 + outgoing, 16), forward, spill, readback, signs, saved, constants)
 }
 
-fn x64_frame(abi: X64ABI, size: Int) -> X64Frame {
-    if size > 2147483647 {
+fn x64_frame(abi: X64ABI, bytes: Int, saved: List<Int>) -> X64Frame {
+    if bytes > 2147483647 {
         fail("FrameTooLarge  x64 stack offsets must fit in 32 bits.")
     }
+    size = bytes - len(saved) * 8
     var start = [85, 72, 137, 229]
+    var pushes = [1, 80]
+    var i = 0
+    while i < len(saved) {
+        reg = saved[i]
+        if reg > 7 {
+            set start = append(start, 65)
+        }
+        set start = append(start, 80 + reg % 8)
+        set pushes = append(append(pushes, len(start)), reg * 16)
+        set i = i + 1
+    }
     var end: List<Int> = []
     if size > 0 {
         if size >= 4096 and abi.shadow != 0 {
@@ -233,7 +292,15 @@ fn x64_frame(abi: X64ABI, size: Int) -> X64Frame {
             set end = link_u32([72, 129, 196], size)
         }
     }
-    return X64Frame(abi, size, start, append(append(end, 93), 195))
+    while i > 0 {
+        set i = i - 1
+        reg = saved[i]
+        if reg > 7 {
+            set end = append(end, 65)
+        }
+        set end = append(end, 88 + reg % 8)
+    }
+    return X64Frame(abi, size, start, append(append(end, 93), 195), pushes)
 }
 
 fn x64_unwind(frame: X64Frame) -> List<Int> {
@@ -242,17 +309,34 @@ fn x64_unwind(frame: X64Frame) -> List<Int> {
     }
     size = frame.size
     last = len(frame.prologue)
+    var data = [1, last, 0, 0, last]
     if size <= 128 {
-        return [1, last, 2, 0, last, (size / 8 - 1) * 16 + 2, 1, 80]
+        set data = append(data, (size / 8 - 1) * 16 + 2)
+    } else if size < 524288 {
+        set data = link_u16(append(data, 1), size / 8)
+    } else {
+        set data = link_u32(append(data, 17), size)
     }
-    if size < 524288 {
-        return link_append(link_u16([1, last, 3, 0, last, 1], size / 8), [1, 80, 0, 0])
+    var i = len(frame.pushes)
+    while i > 0 {
+        set i = i - 2
+        set data = append(append(data, frame.pushes[i]), frame.pushes[i + 1])
     }
-    return link_append(link_u32([1, last, 4, 0, last, 17], size), [1, 80])
+    set data = put(data, 2, (len(data) - 4) / 2)
+    if len(data) % 4 != 0 {
+        return append(append(data, 0), 0)
+    }
+    return data
 }
 
-fn x64_input(abi: X64ABI, i: Int) -> List<Int> {
-    offset = x64_displacement(i)
+fn x64_input(abi: X64ABI, i: Int, place: Int) -> List<Int> {
+    if place > 0 {
+        if i < len(abi.registers) {
+            return x64_move(place, abi.registers[i])
+        }
+        return x64_memory(139, place, 5, 16 + x64_stack(abi, i))
+    }
+    offset = place * 8
     if i < len(abi.registers) {
         return x64_memory(137, abi.registers[i], 5, offset)
     }
@@ -282,7 +366,20 @@ fn x64_cc(op: Text) -> Int {
     fail("InternalError  Unsupported x64 operation '" + op + "'.")
 }
 
+fn x64_scale(dst: Int, src: Int, n: Int) -> List<Int> {
+    rex = 72 + 4 * (dst / 8) + src / 8
+    pair = 192 + dst % 8 * 8 + src % 8
+    if n >= -128 and n <= 127 {
+        return [rex, 107, pair, link_low(n)]
+    }
+    return link_u32([rex, 105, pair], n)
+}
+
 fn x64_immediate_op(op: Text, n: Int) -> List<Int> {
+    return x64_immediate_reg(op, n, 0)
+}
+
+fn x64_immediate_reg(op: Text, n: Int, reg: Int) -> List<Int> {
     var extension = 248
     if op == "+" {
         set extension = 192
@@ -290,21 +387,16 @@ fn x64_immediate_op(op: Text, n: Int) -> List<Int> {
         set extension = 232
     } else if op == "and" {
         set extension = 224
-    } else if op == "*" {
-        if n >= -128 and n <= 127 {
-            return [72, 107, 192, link_low(n)]
-        }
-        return link_u32([72, 105, 192], n)
     } else if n == 0 {
-        return [72, 133, 192]
+        return x64_pair(133, reg, reg)
     }
     if n >= -128 and n <= 127 {
-        return [72, 131, extension, link_low(n)]
+        return [72 + reg / 8, 131, extension + reg % 8, link_low(n)]
     }
-    return link_u32([72, 129, extension], n)
+    return link_u32([72 + reg / 8, 129, extension + reg % 8], n)
 }
 
-fn x64_constant_division(op: Text, divisor: Int, unsigned: Bool) -> List<Int> {
+fn x64_constant_division(op: Text, divisor: Int, unsigned: Bool, output: Int, constants: List<X64Arg>) -> List<Int> {
     if divisor == 1 {
         if op == "/" {
             return []
@@ -326,16 +418,45 @@ fn x64_constant_division(op: Text, divisor: Int, unsigned: Bool) -> List<Int> {
         return link_append(link_append(bias, x64_immediate_op("and", divisor - 1)), [72, 41, 200])
     }
     reciprocal = ir_reciprocal(divisor)
-    load = link_u64([72, 137, 193, 72, 186], reciprocal.low_bits - 9223372036854775807 - 1)
-    var product = [72, 247, 234, 72, 1, 202, 72, 193, 250, reciprocal.shift, 72, 137, 200, 72, 193, 232, 63, 72, 1, 208]
+    var numerator = 1
+    var quotient = 0
+    var code: List<Int> = []
     if unsigned {
-        set product = [72, 247, 226, 72, 193, 234, reciprocal.shift, 72, 137, 208]
+        set quotient = 2
+        if output > 0 {
+            set numerator = output
+        }
     }
-    quotient = link_append(load, product)
+    if op == "%" or not unsigned {
+        set code = x64_move(numerator, 0)
+    }
+    bits = reciprocal.low_bits - 9223372036854775807 - 1
+    factor = x64_constant_reg(constants, bits, 2)
+    if factor == 2 {
+        set code = link_u64(append(append(code, 72), 186), bits)
+    }
+    if unsigned {
+        set code = link_append(code, [72 + factor / 8, 247, 224 + factor % 8, 72, 193, 234, reciprocal.shift])
+    } else {
+        set code = link_append(code, [72 + factor / 8, 247, 232 + factor % 8, 72, 1, 202, 72, 193, 250, reciprocal.shift, 72, 137, 200, 72, 193, 232, 63, 72, 1, 208])
+    }
     if op == "/" {
-        return quotient
+        return link_append(code, x64_move(output, quotient))
     }
-    return link_append(link_append(quotient, x64_immediate_op("*", divisor)), [72, 41, 193, 72, 137, 200])
+    var shift = ir_divisor_shift(divisor)
+    if shift != 0 {
+        var adjust = 41
+        if shift < 0 {
+            set shift = -shift
+            set adjust = 1
+        }
+        set code = link_append(code, x64_pair(adjust, numerator, quotient))
+        set code = link_append(code, [72, 193, 224 + quotient, shift])
+    } else {
+        set code = link_append(code, x64_scale(quotient, quotient, divisor))
+    }
+    set code = link_append(code, x64_pair(41, numerator, quotient))
+    return link_append(code, x64_move(output, numerator))
 }
 
 fn x64_immediate_rhs(item: X64Op) -> Bool {
@@ -347,16 +468,19 @@ fn x64_immediate_rhs(item: X64Op) -> Bool {
     return rhs >= -2147483648 and rhs < 2147483648 and (op == "+" or op == "-" or op == "*" or op == "branch" or comparison_operator(op))
 }
 
-fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, signs: List<Int>) -> List<Int> {
+fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, layout: X64Layout, left: Int, right: Int, output: Int) -> List<Int> {
     op = item.op
+    if item.name == "multiple" or item.name == "nonmultiple" {
+        return x64_multiple(item, layout, left)
+    }
     if op == "return" {
         return frame.epilogue
     }
-    if op == "copy" {
+    if op == "copy" or op == "skip" {
         return []
     }
     if op == "index" {
-        return [72, 59, 72, 16]
+        return x64_memory(59, right, left, 16)
     }
     if op == "probe" {
         regs = frame.abi.registers
@@ -364,10 +488,10 @@ fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, signs: List<Int
         return link_append(link_append([49, 192], compare), [115, 5])
     }
     if op == "load" {
-        return x64_memory(139, 0, 0, item.extra)
+        return x64_memory(139, output, left, item.extra)
     }
     if op == "store" {
-        return x64_memory(137, 1, 0, item.extra)
+        return x64_memory(137, right, left, item.extra)
     }
     if op == "jump" {
         return [233, 0, 0, 0, 0]
@@ -382,19 +506,22 @@ fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, signs: List<Int
         return [131, 240, 1]
     }
     if op == "/" or op == "%" {
-        return x64_constant_division(op, item.extra, x64_nonnegative(signs, item.args[0]))
+        return x64_constant_division(op, item.extra, x64_nonnegative(layout.signs, item.args[0]), output, layout.constants)
     }
-    if immediate_rhs and (op == "+" or op == "-" or op == "*") {
-        return x64_immediate_op(op, item.args[1].number)
+    if immediate_rhs and op == "*" {
+        return x64_scale(output, left, item.args[1].number)
+    }
+    if immediate_rhs and (op == "+" or op == "-") {
+        return x64_immediate_reg(op, item.args[1].number, left)
     }
     if op == "+" {
-        return [72, 1, 200]
+        return x64_pair(1, left, right)
     }
     if op == "-" {
-        return [72, 41, 200]
+        return x64_pair(41, left, right)
     }
     if op == "*" {
-        return [72, 15, 175, 193]
+        return [72 + 4 * (left / 8) + right / 8, 15, 175, 192 + left % 8 * 8 + right % 8]
     }
     if op == "neg" {
         return [72, 247, 216]
@@ -405,9 +532,9 @@ fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, signs: List<Int
     if op == "arity" {
         return append(append(link_u32([61], item.extra), 116), 5)
     }
-    var compare = [72, 57, 200]
+    var compare = x64_pair(57, left, right)
     if immediate_rhs {
-        set compare = x64_immediate_op(op, item.args[1].number)
+        set compare = x64_immediate_reg(op, item.args[1].number, left)
     }
     if op == "branch" {
         return link_append(compare, [15, 128 + x64_cc(ir_inverse(item.name)), 0, 0, 0, 0])
@@ -415,13 +542,26 @@ fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, signs: List<Int
     return link_append(compare, [15, 144 + x64_cc(op), 192, 15, 182, 192])
 }
 
+fn x64_dynamic_division(abi: X64ABI, divisor: Int, remainder: Bool) -> List<Int> {
+    var fast = [72, 153, 72 + divisor / 8, 247, 248 + divisor % 8]
+    if remainder {
+        set fast = link_append(fast, x64_move(0, 2))
+    }
+    slow = link_append(x64_move(abi.registers[1], divisor), x64_move(abi.registers[0], 0))
+    plus_one = x64_memory(141, 2, divisor, 1)
+    check = link_append(plus_one, [72, 131, 250, 1, 118, len(fast) + 2])
+    skip = [235, len(slow) + 5]
+    return link_append(link_append(check, fast), link_append(skip, slow))
+}
+
 fn x64_fix(offset: Int, name: Text) -> LinkFix {
     return LinkFix(1, offset, "rel32", name, -4)
 }
 
-fn x64_assemble(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Machine {
-    layout = x64_layout(abi, count, code)
-    frame = x64_frame(abi, layout.size)
+fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
+    layout = x64_layout(abi, count, x64_owned_edits(ops, count))
+    code = layout.code
+    frame = x64_frame(abi, layout.size, layout.saved)
     var data = frame.prologue
     var fixups: List<LinkFix> = []
     var labels: List<Int> = []
@@ -430,8 +570,8 @@ fn x64_assemble(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Machine {
     var bounds = -1
     var i = 0
     while i < count {
-        if layout.readback[i] != 0 {
-            input = x64_input(abi, i)
+        if layout.places[i] != 0 {
+            input = x64_input(abi, i, layout.places[i])
             var k = 0
             while k < len(input) {
                 set data = append(data, input[k])
@@ -441,50 +581,105 @@ fn x64_assemble(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Machine {
         set i = i + 1
     }
     set i = 0
+    while i < len(layout.constants) {
+        constant = layout.constants[i]
+        set data = link_append(data, x64_immediate(constant.slot, constant.number))
+        set i = i + 1
+    }
+    set i = 0
     while i < len(code) {
         item = code[i]
         op = item.op
         set labels = append(labels, len(data))
+        var destination = 0
+        if item.dst >= 0 and layout.spill[i] != 0 {
+            set destination = layout.places[item.dst]
+        }
         var j = layout.forward[i]
+        var left = 0
+        var right = 1
+        var output = 0
+        inline_division = layout.looping and op == "call" and (item.name == "gi_div" or item.name == "gi_mod") and item.args[1].slot >= 0
+        use_abi = op == "probe" or op == "call" and not inline_division
         immediate_rhs = x64_immediate_rhs(item)
-        if j == 1 and (op == "call" or op == "probe") {
+        if layout.looping and len(item.args) > 0 {
+            var from = 0
+            if j == 0 or layout.spill[i - 1] != 0 {
+                set from = x64_place(layout.places, item.args[0])
+                if from > 0 {
+                    set j = 0
+                }
+            }
+            arithmetic_op = op == "+" or op == "-" or op == "*"
+            memory_op = op == "index" or op == "load" or op == "store"
+            compare = op == "branch" or comparison_operator(op)
+            if len(item.args) > 1 and (inline_division or memory_op or arithmetic_op or compare) {
+                set right = ir_max(1, x64_place(layout.places, item.args[1]))
+            }
+            if memory_op or op == "*" and immediate_rhs {
+                set left = ir_max(0, from)
+                set output = ir_max(0, destination)
+            } else if arithmetic_op or op == "copy" {
+                if j == 0 and destination > 0 and (destination != right or from == right) {
+                    set left = destination
+                    set output = left
+                }
+            } else if compare and from > 0 {
+                if item.name != "multiple" and item.name != "nonmultiple" or ir_power(item.args[1].number) > 0 {
+                    set left = from
+                }
+            } else if (op == "%" or op == "/") and destination > 0 and item.extra > 1 and ir_power(item.extra) == 0 {
+                set output = destination
+            }
+        }
+        if j == 1 and use_abi {
             set data = append(data, 72)
             set data = append(data, 137)
             set data = append(data, 192 + abi.registers[0])
         }
         while j < len(item.args) and (not immediate_rhs or j != 1) {
             arg = item.args[j]
-            var reg = j
-            if op == "call" or op == "probe" {
+            var reg = left
+            if j == 1 {
+                set reg = right
+            } else if j == 2 and op == "index" {
+                set reg = ir_max(2, x64_place(layout.places, arg))
+                set output = reg
+            }
+            if use_abi {
                 set reg = 0
                 if j < len(abi.registers) {
                     set reg = abi.registers[j]
                 }
             }
-            var part = x64_source(arg, reg)
-            if arg.slot == -2 {
-                set fixups = append(fixups, x64_fix(len(data) + 3, ".str." + text(arg.number)))
-            }
-            if op == "call" and j >= len(abi.registers) {
-                set part = link_append(part, x64_memory(137, 0, 4, x64_stack(abi, j)))
-            }
-            var k = 0
-            while k < len(part) {
-                set data = append(data, part[k])
-                set k = k + 1
+            if arg.slot < 0 or layout.places[arg.slot] != reg {
+                var part = x64_source(arg, reg, layout.places)
+                if arg.slot == -2 {
+                    set fixups = append(fixups, x64_fix(len(data) + 3, ".str." + text(arg.number)))
+                }
+                if op == "call" and j >= len(abi.registers) {
+                    set part = link_append(part, x64_memory(137, 0, 4, x64_stack(abi, j)))
+                }
+                var k = 0
+                while k < len(part) {
+                    set data = append(data, part[k])
+                    set k = k + 1
+                }
             }
             set j = j + 1
         }
         var target = item.name
-        if op != "call" {
+        if inline_division {
+            set data = link_append(data, x64_dynamic_division(abi, right, item.name == "gi_mod"))
+        } else if op != "call" {
             set target = ""
-            body = x64_opcode(item, frame, immediate_rhs, layout.signs)
+            body = x64_opcode(item, frame, immediate_rhs, layout, left, right, output)
             set j = 0
             while j < len(body) {
                 set data = append(data, body[j])
                 set j = j + 1
             }
-            if op == "+" or op == "-" or op == "*" or op == "neg" or op == "index" {
+            if item.name != "safe" and (op == "+" or op == "-" or op == "*" or op == "neg") or op == "index" {
                 var fault = overflow
                 var passed = 113
                 var failed = 112
@@ -517,7 +712,11 @@ fn x64_assemble(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Machine {
             } else if op == "arity" {
                 set target = "gi_arity"
             } else if x64_is_branch(op) {
-                set branches = append(branches, X64Branch(len(data), i + 1 + item.extra))
+                var label = i + 1 + item.extra
+                while label < len(code) and code[label].op == "jump" and code[label].extra >= 0 {
+                    set label = label + 1 + code[label].extra
+                }
+                set branches = append(branches, X64Branch(len(data), label))
             }
         }
         if target != "" {
@@ -530,14 +729,15 @@ fn x64_assemble(abi: X64ABI, count: Int, code: List<X64Op>) -> X64Machine {
             }
         }
         if op == "index" {
-            if item.extra == 1 {
-                set data = link_append(data, [15, 182, 68, 8, 32])
-            } else {
-                set data = link_append(data, [72, 139, 68, 200, 32])
-            }
+            set data = link_append(data, x64_indexed(output, left, right, item.extra, item.name == "write"))
         }
-        if layout.spill[i] != 0 and layout.readback[item.dst] != 0 {
-            store = x64_memory(137, 0, 5, x64_displacement(item.dst))
+        if destination > 0 and destination != output or destination < 0 {
+            var store: List<Int> = []
+            if destination > 0 {
+                set store = x64_move(destination, output)
+            } else {
+                set store = x64_memory(137, output, 5, destination * 8)
+            }
             set j = 0
             while j < len(store) {
                 set data = append(data, store[j])

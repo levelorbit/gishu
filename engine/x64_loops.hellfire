@@ -1,0 +1,212 @@
+fn x64_comparison(scope: X64Scope, term: IrTerm, top: Int, move: Int) -> X64Value {
+    var residue = term.args[0]
+    var expected = term.args[1]
+    if residue.op != "%" {
+        set residue = term.args[1]
+        set expected = term.args[0]
+    }
+    if residue.op == "%" and cache_integer(expected, 0) and residue.args[0].op != "int" {
+        divisor = residue.args[1]
+        if divisor.op == "int" and divisor.number > 1 and divisor.number <= 2147483647 {
+            input = x64_expression(scope, residue.args[0], top + 1, -1)
+            test = X64Op(term.op, top, [input.arg, x64_imm(divisor.number)], 0, "multiple")
+            return X64Value(append(input.code, test), x64_slot(top), false, false, false)
+        }
+    }
+    return x64_apply(scope, term, top, move, [], false)
+}
+
+fn x64_condition(test: X64Op) -> Text {
+    if test.name == "multiple" {
+        if test.op == "==" {
+            return "multiple"
+        }
+        return "nonmultiple"
+    }
+    return test.op
+}
+
+fn x64_odd_inverse(odd: Int) -> Int {
+    var rest = 1
+    var result = 0
+    var bit = 1
+    var i = 0
+    while i < 63 {
+        if rest % 2 != 0 {
+            set result = result + bit
+            set rest = rest - odd
+        }
+        set rest = rest / 2
+        if i < 62 {
+            set bit = bit * 2
+        }
+        set i = i + 1
+    }
+    if rest % 2 != 0 {
+        return result - 9223372036854775807 - 1
+    }
+    return result
+}
+
+fn x64_multiple_code(divisor: Int, unsigned: Bool, constants: List<X64Arg>) -> List<Int> {
+    var odd = divisor
+    var shift = 0
+    while odd % 2 == 0 {
+        set odd = odd / 2
+        set shift = shift + 1
+    }
+    bound = 9223372036854775807 / divisor
+    inverse = x64_odd_inverse(odd)
+    factor = x64_constant_reg(constants, inverse, 1)
+    var data: List<Int> = []
+    if factor == 1 {
+        set data = x64_immediate(1, inverse)
+    }
+    set data = link_append(data, [72 + factor / 8, 15, 175, 192 + factor % 8])
+    var limit = 1
+    if unsigned {
+        set limit = x64_constant_reg(constants, bound, 1)
+        if limit == 1 {
+            set data = link_append(data, x64_immediate(1, bound))
+        }
+    } else {
+        set data = link_append(data, x64_immediate(1, bound * (divisor / odd)))
+        set data = link_append(data, [72, 1, 200])
+        if shift == 0 {
+            set data = link_append(data, [72, 1, 201])
+        } else if shift > 1 {
+            set data = link_append(data, [72, 193, 233, shift - 1])
+        }
+    }
+    if shift > 0 {
+        set data = link_append(data, [72, 193, 200, shift])
+    }
+    return link_append(data, x64_pair(57, 0, limit))
+}
+
+fn x64_multiple(item: X64Op, layout: X64Layout, left: Int) -> List<Int> {
+    divisor = item.args[1].number
+    var data: List<Int> = []
+    var cc = 4
+    if ir_power(divisor) > 0 {
+        if divisor <= 256 and left > 0 {
+            set data = [64 + left / 8, 246, 192 + left % 8, divisor - 1]
+        } else if left > 0 {
+            set data = link_u32([72 + left / 8, 247, 192 + left % 8], divisor - 1)
+        } else if divisor <= 256 {
+            set data = [168, divisor - 1]
+        } else {
+            set data = link_u32([72, 169], divisor - 1)
+        }
+    } else {
+        set data = x64_multiple_code(divisor, x64_nonnegative(layout.signs, item.args[0]), layout.constants)
+        set cc = 6
+    }
+    if item.op == "branch" {
+        if item.name == "multiple" {
+            set cc = cc + 1
+        }
+        return link_append(data, [15, 128 + cc, 0, 0, 0, 0])
+    }
+    if item.op == "!=" {
+        set cc = cc + 1
+    }
+    return link_append(data, [15, 144 + cc, 192, 15, 182, 192])
+}
+
+fn x64_induction(test: X64Op, body: List<X64Op>) -> Bool {
+    last = len(body) - 1
+    update_op = body[last]
+    if update_op.dst < 0 or update_op.op != "+" and update_op.op != "-" {
+        return false
+    }
+    var index = update_op.args[0]
+    var amount = update_op.args[1]
+    if update_op.op == "+" and index.slot == -1 {
+        set index = update_op.args[1]
+        set amount = update_op.args[0]
+    }
+    if index.slot != update_op.dst or amount.slot != -1 or amount.number != 1 and amount.number != -1 {
+        return false
+    }
+    up = (update_op.op == "+") == (amount.number == 1)
+    if test.op != "<" and test.op != ">" {
+        return false
+    }
+    var side = 0
+    if up != (test.op == "<") {
+        set side = 1
+    }
+    if test.args[side].slot != update_op.dst {
+        return false
+    }
+    var i = 0
+    while i < last {
+        if body[i].dst == update_op.dst {
+            return false
+        }
+        set i = i + 1
+    }
+    return true
+}
+
+fn x64_loop_back(test: X64Op, body: List<X64Op>) -> List<X64Op> {
+    var result = body
+    if len(body) > 0 and x64_induction(test, body) {
+        last = len(body) - 1
+        update_op = body[last]
+        set result = put(result, last, X64Op(update_op.op, update_op.dst, update_op.args, update_op.extra, "safe"))
+    }
+    var i = 0
+    while i < len(body) {
+        if x64_is_branch(body[i].op) {
+            return append(result, X64Op("branch", -1, test.args, -len(body) - 1, ir_inverse(test.op)))
+        }
+        set i = i + 1
+    }
+    return append(result, x64_jump(-len(body) - 2))
+}
+
+fn x64_affine(scope: X64Scope, lines: List<IrStatement>, at: Int, code: List<X64Op>) -> List<X64Op> {
+    last = len(code) - 1
+    if at == 0 or last < 4 or lines[at].op != "while" or code[0].op != "branch" or code[0].extra != last {
+        return code
+    }
+    start = lines[at - 1]
+    if (start.op != "var" and start.op != "set") or not cache_integer(start.value, 0) {
+        return code
+    }
+    advance = code[last - 1]
+    if advance.name != "safe" or advance.op != "+" or advance.args[1].slot != -1 or advance.args[1].number != 1 or advance.dst != x64_local(scope, start.target) {
+        return code
+    }
+    if not (code[0].name == "<" and code[0].args[0].slot == advance.dst or code[0].name == ">" and code[0].args[1].slot == advance.dst) {
+        return code
+    }
+    var i = 1
+    while i < last - 2 and code[i].op != "*" and not x64_is_branch(code[i].op) {
+        set i = i + 1
+    }
+    product = code[i]
+    sum_op = code[i + 1]
+    if product.op != "*" or product.dst < len(scope.locals) or product.args[0].slot != advance.dst or product.args[1].slot != -1 or product.args[1].number <= 0 {
+        return code
+    }
+    if sum_op.op != "+" or sum_op.args[0].slot != product.dst or sum_op.args[1].slot != -1 or sum_op.args[1].number < 0 {
+        return code
+    }
+    var slot = len(scope.locals)
+    var j = 1
+    while j < last {
+        if x64_is_branch(code[j].op) and (code[j].extra < 0 or j + 1 + code[j].extra >= last) or j > i + 1 and x64_uses(code[j], product.dst) {
+            return code
+        }
+        set slot = ir_max(slot, code[j].dst + 1)
+        set j = j + 1
+    }
+    weight = product.args[1]
+    init = sum_op.args[1].number - weight.number
+    var result = put(code, i, X64Op("+", slot, [x64_slot(slot), weight], 0, ""))
+    set result = put(result, i + 1, x64_copy(sum_op.dst, x64_slot(slot)))
+    return x64_merge([x64_copy(slot, x64_imm(init))], result)
+}

@@ -273,6 +273,9 @@ fn x64_expression(scope: X64Scope, term: IrTerm, top: Int, move: Int) -> X64Valu
     if op == "and" or op == "or" {
         return x64_logical(scope, term, top)
     }
+    if op == "==" or op == "!=" {
+        return x64_comparison(scope, term, top, move)
+    }
     if precedence(op) < 5 or precedence(term.args[0].op) < 5 {
         return x64_apply(scope, term, top, move, [], false)
     }

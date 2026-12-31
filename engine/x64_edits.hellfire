@@ -1,0 +1,55 @@
+fn x64_owned_edits(code: List<X64Op>, count: Int) -> List<X64Op> {
+    var slots = count
+    var edits: List<Int> = []
+    var i = 0
+    while i < len(code) {
+        item = code[i]
+        if item.op == "call" and item.name == "gi_put" and item.dst >= count and item.args[0].slot == item.dst and item.args[3].slot == -1 and item.args[3].number == 0 {
+            set edits = append(edits, i)
+            set slots = ir_max(slots, item.dst + 1)
+        }
+        set i = i + 1
+    }
+    if len(edits) == 0 {
+        return code
+    }
+    var owned = check_fill(slots, 0)
+    var pending = 0
+    set i = 0
+    while i < len(code) {
+        item = code[i]
+        edit = pending < len(edits) and edits[pending] == i
+        if edit {
+            set pending = pending + 1
+        } else if item.dst >= count and item.dst < slots and owned[item.dst] >= 0 {
+            if item.op == "call" and (item.name == "gi_fill" or item.name == "gi_range" or item.name == "gi_sequence" and item.args[0].slot == -1 and item.args[0].number == 2) {
+                set owned = put(owned, item.dst, 1)
+            } else {
+                set owned = put(owned, item.dst, -1)
+            }
+        }
+        var j = 0
+        if edit or item.op == "index" or item.op == "probe" or item.op == "load" or item.op == "store" or item.op == "return" or item.op == "call" and item.name == "gi_drop" {
+            set j = 1
+        }
+        while j < len(item.args) {
+            slot = item.args[j].slot
+            if slot >= count and slot < slots and owned[slot] >= 0 {
+                set owned = put(owned, slot, -1)
+            }
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    var result = code
+    set i = 0
+    while i < len(edits) {
+        at = edits[i]
+        item = code[at]
+        if owned[item.dst] == 1 {
+            set result = put(result, at, X64Op("index", -1, [item.args[0], item.args[1], item.args[2]], 8, "write"))
+        }
+        set i = i + 1
+    }
+    return result
+}
