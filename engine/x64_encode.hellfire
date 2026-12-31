@@ -590,6 +590,14 @@ fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, layout: X64Layo
     if op == "arity" {
         return append(append(link_u32([61], item.extra), 116), 5)
     }
+    if op == "branch" {
+        if item.name == "before_length" {
+            return append(x64_memory(59, left, right, 16), 125)
+        }
+        if item.name == "at_length" {
+            return append(x64_memory(59, left, right, 16), 124)
+        }
+    }
     var compare = x64_pair(57, left, right)
     if immediate_rhs {
         set compare = x64_immediate_reg(op, item.args[1].number, left)

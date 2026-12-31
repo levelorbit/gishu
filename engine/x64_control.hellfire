@@ -33,6 +33,19 @@ fn x64_branch(scope: X64Scope, line: IrStatement) -> X64Block {
     }
     var body = yes.code
     if not yes.terminal {
+        if line.op == "while" and fuse and last == 1 and checked[1].op == "<" {
+            size = checked[0]
+            guard = checked[1]
+            if size.op == "load" and size.extra == 16 and guard.args[1].slot == size.dst and guard.args[0].slot != size.dst {
+                args = [guard.args[0], size.args[0]]
+                enter = X64Op("branch", -1, args, len(body) + 1, "before_length")
+                back = X64Op("branch", -1, args, -len(body) - 1, "at_length")
+                if len(body) > 0 and body[len(body) - 1].dst == guard.args[0].slot {
+                    set body = x64_advance(guard, body)
+                }
+                return X64Block(append(x64_merge([enter], body), back), false)
+            }
+        }
         if line.op == "while" and fuse and last == 0 and checked[0].name == "" {
             set body = x64_loop_back(checked[0], body)
         } else if line.op == "while" {

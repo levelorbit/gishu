@@ -160,13 +160,17 @@ fn x64_induction(test: X64Op, body: List<X64Op>) -> Bool {
     return true
 }
 
-fn x64_loop_back(test: X64Op, body: List<X64Op>) -> List<X64Op> {
-    var result = body
-    if len(body) > 0 and x64_induction(test, body) {
-        last = len(body) - 1
-        update_op = body[last]
-        set result = put(result, last, X64Op(update_op.op, update_op.dst, update_op.args, update_op.extra, "safe"))
+fn x64_advance(test: X64Op, body: List<X64Op>) -> List<X64Op> {
+    if len(body) == 0 or not x64_induction(test, body) {
+        return body
     }
+    last = len(body) - 1
+    update_op = body[last]
+    return put(body, last, X64Op(update_op.op, update_op.dst, update_op.args, update_op.extra, "safe"))
+}
+
+fn x64_loop_back(test: X64Op, body: List<X64Op>) -> List<X64Op> {
+    result = x64_advance(test, body)
     var i = 0
     while i < len(body) {
         if x64_is_branch(body[i].op) {

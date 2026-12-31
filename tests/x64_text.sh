@@ -106,6 +106,18 @@ fn resize(n: Int) -> Int {
     }
     return result
 }
+fn grow(n: Int) -> Int {
+    var xs = [1]
+    var i = 0
+    var total = 0
+    while i < len(xs) {
+        set total = total + xs[i]
+        if i == 0 { set xs = append(xs, 2) }
+        if n > 0 { set i = n }
+        set i = i + 1
+    }
+    return total
+}
 fn jump(xs: List<Int>, n: Int) -> Int {
     var i = 0
     var result = 0
@@ -133,6 +145,7 @@ fn main(mode: Int, n: Int) -> Text {
     if mode == 12 { return text(jump([1, 2], n)) }
     if mode == 13 { return text(changed(items, "é")) }
     if mode == 14 { return chain(n) }
+    if mode == 16 { return text(grow(n)) }
     return text(n < 48 or n > 57)
 }
 GI
@@ -195,4 +208,6 @@ expect true 15 -9223372036854775808
 expect false 15 48
 expect false 15 57
 expect true 15 9223372036854775807
+expect 3 16 0
+reject Overflow 16 9223372036854775807
 printf 'PASS     x64 filter and slice lowering, bounds, aliasing and fault order, execution on %s\n' "$("$cli" --version | awk '{print $NF}')"
