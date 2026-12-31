@@ -6,7 +6,20 @@ fn simulation_bench_trial(cli: Text, source: Text, path: Text, name: Text, budge
     trial = simulation_capture(cli, args, "")
     report = j_parse(trial.out)
     raw = j_get(report, "raw_ns")
-    samples = tu_numbers(raw)
+    entries = j_array(raw)
+    var samples: List<Int> = []
+    var minimum = 0
+    var index = 0
+    while index < len(entries) {
+        if j_int(entries[index]) {
+            duration = j_num(entries[index])
+            if len(samples) == 0 or duration < minimum {
+                set minimum = duration
+            }
+            set samples = append(samples, duration)
+        }
+        set index = index + 1
+    }
     fields = ["p50_ns", "p95_ns", "p99_ns", "max_ns"]
     var ranks: List<Text> = []
     while len(ranks) < len(fields) {
@@ -32,7 +45,8 @@ fn simulation_bench_trial(cli: Text, source: Text, path: Text, name: Text, budge
     exported = j_parse(os_read(path + "-samples.json"))
     var out = name + "_result = " + gs_strings([text(trial.status), trial.err, j_str(j_get(report, "status")), j_get(report, "p99_under_ns")]) + "\n"
     set out = out + name + "_workload = " + gs_strings([j_str(j_get(report, "program_id")), j_str(j_get(report, "scenario")), j_get(report, "inputs")]) + "\n"
-    set out = out + name + "_counts = " + gs_ints([j_num(j_get(report, "samples")), len(samples)]) + "\n"
+    set out = out + name + "_counts = " + gs_ints([j_num(j_get(report, "samples")), len(entries), len(samples)]) + "\n"
+    set out = out + name + "_min_ns = " + text(minimum) + "\n"
     set out = out + name + "_samples = " + gs_strings([raw, exported]) + "\n"
     set out = out + name + "_ranks = " + j_join(ranks) + "\n"
     return out + name + "_p99_ns = " + text(j_num(j_get(report, "p99_ns"))) + "\n"

@@ -15,7 +15,8 @@ scenario measured_exact_limit {
     expect remaining == 10
     expect measured_workload == expected_workload
     expect measured_result == ["0", "", "PASS", "null"]
-    expect measured_counts == [1000, 1000]
+    expect measured_counts == [1000, 1000, 1000]
+    expect measured_min_ns >= 0
     expect measured_samples[0] == measured_samples[1]
     expect correct_summary(measured_ranks)
     expect measured_p99_ns > 0
@@ -24,7 +25,8 @@ scenario measured_exact_limit {
 scenario rejected_zero_budget {
     expect limited_workload == expected_workload
     expect limited_result == ["1", "", "FAIL", "0"]
-    expect limited_counts == [1000, 1000]
+    expect limited_counts == [1000, 1000, 1000]
+    expect limited_min_ns >= 0
     expect limited_samples[0] == limited_samples[1]
     expect correct_summary(limited_ranks)
     expect limited_p99_ns >= 0
