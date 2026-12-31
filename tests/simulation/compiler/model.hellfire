@@ -1,0 +1,63 @@
+minimum_int = -9223372036854775807 - 1
+maximum_int = 9223372036854775807
+
+fn runtime_fault(code: Text) -> List<Text> pure {
+    return ["1", "FAIL", "Execution", code, "", "", ""]
+}
+
+scenario static_checks {
+    choose sample in 0..7
+    code = ["TypeMismatch", "UnknownName", "ImmutableBinding", "TypeMismatch", "UnknownName", "ChainedComparison", "Unreachable", "IntegerOutOfRange"][sample]
+    expect rejections[sample] == ["2", "INVALID", "Static", code, "", "", ""]
+}
+
+scenario evaluation_order {
+    expect short_or == (true or (1 / 0 == 1))
+    expect short_and == (false and (minimum_int / -1 == 0))
+    expect minimum_product == minimum_int
+    expect faults[0] == runtime_fault("DivideByZero")
+    expect faults[1] == runtime_fault("Overflow")
+    expect faults[2] == runtime_fault("DivideByZero")
+}
+
+scenario signed_registers {
+    choose sample in 0..3
+    before = [6, -105, minimum_int, maximum_int][sample]
+    result = delayed_rows[sample]
+    expect result == [before / 13, before % 13, before / 16, before % 16]
+    expect result[0] * 13 + result[1] == before
+    expect result[2] * 16 + result[3] == before
+}
+
+scenario signed_divisors {
+    choose sample in 0..1
+    n = 1155 / [-11, 11][sample]
+    expect quotients[sample] == n / 13 + n % 16
+}
+
+scenario native_values {
+    expect reads == [195, 169, minimum_int, 7, 120, 98]
+    expect edited == 42
+    expect native_program == ["0", "28334867789", ""]
+}
+
+scenario invalid_reads {
+    choose sample in 0..6
+    expect bad_reads[sample] == runtime_fault("Bounds")
+}
+
+scenario invalid_edits {
+    choose sample in 0..1
+    expect bad_edits[sample] == runtime_fault("Bounds")
+}
+
+scenario bounds_provenance {
+    path = "[\"bounds_or_fault\",\"typed_bounds\"]"
+    expect bounds_calls[0] == ["1", "FAIL", "Execution", "Bounds", path, "static", ""]
+    expect bounds_calls[1] == runtime_fault("Bounds")
+    expect probe_exits == [1, 1, 0]
+    expect probe_errors == ["", "", ""]
+    expect bounds_ranges == [["0", "0", "Bounds", "Bounds", "null", path, "static"], ["1", "1", "Bounds", "Bounds", "null", "", ""]]
+    expect saved_ranges == [["1", "2", "Bounds", "Bounds", "null", "", ""]]
+    expect bounds_replay == ["true", "1", "Bounds", "", ""]
+}

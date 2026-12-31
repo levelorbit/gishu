@@ -1,0 +1,28 @@
+fn at_rank(bounds: List<Int>, rank: Int) -> Bool pure {
+    return bounds[0] < rank and rank <= bounds[1]
+}
+
+fn correct_summary(ranks: List<List<Int>>) -> Bool pure {
+    return at_rank(ranks[0], 500) and at_rank(ranks[1], 950) and at_rank(ranks[2], 990) and at_rank(ranks[3], 1000)
+}
+
+scenario measured_exact_limit {
+    expect simulation == ["0", "", "PASS", "exact_limit", "[]"]
+    expect draws == 2
+    expect remaining == 10
+    expect measured_workload == [source_id, "exact_limit", "[]"]
+    expect measured_result == ["0", "", "PASS", "null"]
+    expect measured_counts == [1000, 1000]
+    expect measured_samples[0] == measured_samples[1]
+    expect correct_summary(measured_ranks)
+    expect measured_p99_ns > 0
+}
+
+scenario rejected_zero_budget {
+    expect limited_workload == [source_id, "exact_limit", "[]"]
+    expect limited_result == ["1", "", "FAIL", "0"]
+    expect limited_counts == [1000, 1000]
+    expect limited_samples[0] == limited_samples[1]
+    expect correct_summary(limited_ranks)
+    expect limited_p99_ns >= 0
+}

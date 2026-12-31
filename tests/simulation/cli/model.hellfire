@@ -1,0 +1,78 @@
+scenario deterministic_services {
+    choose invocation in 0..1
+    expect test_exits[invocation] == 0
+    expect test_stdout[invocation] == "kept original\n"
+    expect test_stderr[invocation] == ""
+    expect real_notes[invocation] == "real file\n"
+}
+
+scenario clock_only {
+    expect test_exits[2] == 0
+    expect test_stdout[2] == "42\n"
+    expect test_stderr[2] == ""
+}
+
+scenario missing_provider {
+    choose omitted in 0..1
+    expected = ["main -> os_save", "main -> stamp -> os_now"]
+    expect omissions[omitted] == ["2", "MissingProvider", expected[omitted], ""]
+    expect real_notes[omitted + 2] == "real file\n"
+}
+
+scenario invalid_binding {
+    choose binding in 0..5
+    expected = ["DuplicateProvider", "InvalidProvider", "InvalidProvider", "InvalidProvider", "ProviderSignature", "ProviderSignature"]
+    expect bindings[binding] == ["2", expected[binding], "", ""]
+}
+
+scenario failed_atomic_save {
+    expect save_snapshots[0] == "real file\n"
+    expect save_exits[0] == 0
+    expect save_stderr[0] == ""
+    expect save_stdout[0] == "false\n"
+    expect save_snapshots[1] == save_snapshots[0]
+}
+
+scenario invalid_save_path {
+    expect save_exits[1] == 1
+    expect save_stderr[1] == ""
+    expect save_snapshots[2] == save_snapshots[1]
+    expect save_error == "FileError"
+    expect save_path == "main -> os_save"
+}
+
+scenario complete_replacement {
+    expect save_exits[2] == 0
+    expect save_stdout[1] == "true\n"
+    expect save_stderr[2] == ""
+    expect replacement_bytes == 3072
+    expect save_snapshots[3] == save_payload
+}
+
+scenario transitive_clock {
+    choose command in 0..1
+    choose finding in 0..1
+    codes = ["UndeclaredEffect", "UndeclaredFailure"]
+    kinds = ["service", "failure"]
+    names = ["clock", "ClockError"]
+    path = "main -> helper -> os_now"
+    report = clock_reports[command]
+    expect report[0] == ["1", "", "2", "2"]
+    expect report[1 + finding] == [codes[finding], "true", path]
+    expect report[3 + finding] == [kinds[finding], names[finding], path, "helper -> os_now -> os_now"]
+}
+
+scenario contract_before_substitution {
+    choose with_provider in 0..1
+    expected = ["main -> helper -> os_now", "hidden_clock -> indirect -> os_now"]
+    expect contract[with_provider] == ["1", "UndeclaredEffect", expected[with_provider], ""]
+}
+
+scenario named_failure {
+    expect month_exits == [0, 1]
+    expect month_stderr == ["", ""]
+    expect month_result == "month 6"
+    expect month_code == "InvalidMonth"
+    expect month_message == "InvalidMonth  Expected a month from 1 to 12"
+    expect month_path == "main -> require_month"
+}

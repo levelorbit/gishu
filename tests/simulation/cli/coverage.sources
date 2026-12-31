@@ -1,0 +1,10 @@
+deterministic_services 2 tests/providers.sh#repeat-declined-save
+clock_only 1 tests/providers.sh#stamp
+missing_provider 2 tests/providers.sh#missing-save,tests/providers.sh#missing-clock
+invalid_binding 6 tests/providers.sh#duplicate,tests/providers.sh#malformed,tests/providers.sh#non-host,tests/providers.sh#missing-function,tests/providers.sh#wrong-arguments,tests/providers.sh#host-replacement
+failed_atomic_save 1 tests/providers.sh#no-replace
+invalid_save_path 1 tests/providers.sh#embedded-nul
+complete_replacement 1 tests/providers.sh#complete-replacement
+transitive_clock 4 tests/effects.sh#pure-clock-check,tests/effects.sh#pure-clock-docs
+contract_before_substitution 2 tests/effects.sh#pure-clock-run,tests/providers.sh#hidden-clock-before-binding
+named_failure 1 tests/effects.sh#valid-month,tests/effects.sh#invalid-month

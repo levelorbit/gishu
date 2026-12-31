@@ -1,0 +1,31 @@
+record SimulationOutput {
+    status: Int,
+    out: Text,
+    err: Text
+}
+
+fn simulation_capture(cli: Text, args: List<Text>, input: Text) -> SimulationOutput {
+    request = os_temp()
+    out = os_temp()
+    err = os_temp()
+    if not os_save(request, input, false) {
+        fail("FileError  Cannot save simulation input.")
+    }
+    status = os_run_capture(cli, args, request, out, err)
+    if status < 0 {
+        fail("ExecutionError  Cannot run " + cli + " " + text_join(args, " "))
+    }
+    observed = SimulationOutput(status, os_read(out), os_read(err))
+    if not os_remove(request) or not os_remove(out) or not os_remove(err) {
+        fail("FileError  Cannot remove private simulation files.")
+    }
+    return observed
+}
+
+fn simulation_path(item: Text) -> Text {
+    path = j_get(item, "path")
+    if len(j_array(path)) == 0 {
+        return path
+    }
+    return text_join(gs_trace_names(path), " -> ")
+}

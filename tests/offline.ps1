@@ -192,7 +192,11 @@ try {
     $driver = Join-Path $scratch 'engine\standalone.hellfire'
     $code = [IO.File]::ReadAllText($driver).Replace('fn gs_tool(', 'fn gs_original_tool(')
     $code += [IO.File]::ReadAllText((Join-Path $root 'tests\embedded.hellfire'))
-    $calls = "fn gs_tool() -> Int {`n    if len(os_args()) > 0 { return gs_original_tool() }`n"
+    $simulation = Join-Path $root 'tests\simulation'
+    foreach ($file in Get-ChildItem -File "$simulation\*.hellfire", "$simulation\*\observe.hellfire") {
+        $code += [IO.File]::ReadAllText($file.FullName)
+    }
+    $calls = "fn qa_units() -> Int {`n"
     $calls += "    indexed = qa_embedded_index()`n"
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $root 'tests\unit.sources'))) {
         $name, $file = $line.Split(' ')
@@ -203,7 +207,7 @@ try {
     [IO.File]::WriteAllText($driver, $code + $calls, $utf8)
     Test-Process 0 'Built' '.\stage3.exe' @('rebuild','-o','units.exe')
     Set-Location $root
-    Test-Process 0 'PASS  Compiler unit tests' (Join-Path $scratch 'units.exe') @()
+    Test-Process 0 'PASS  Compiler unit tests' (Join-Path $scratch 'units.exe') @('@tests',$tool,$scratch)
 } finally {
     $env:PATH = $oldPath
     Set-Location $oldLocation

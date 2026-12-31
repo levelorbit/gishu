@@ -1,0 +1,29 @@
+fn simulation_coverage(path: Text, source: Text, raw: Text) -> Int {
+    report = j_parse(raw)
+    if j_str(j_get(report, "program_id")) != gs_id(source) or j_str(j_get(report, "status")) != "PASS" or j_get(report, "complete") != "true" {
+        fail("SimulationCoverage  Expected complete, passing verification of the model for " + path)
+    }
+    names = gs_names(syn_parse(source), "scenario")
+    results = j_array(j_get(report, "scenarios"))
+    rows = gs_split(gs_trim(os_read(path)), 10)
+    if len(names) == 0 or len(names) != len(results) or len(names) != len(rows) {
+        fail("SimulationCoverage  " + path + " must cover every scenario exactly once. Found " + text_join(names, ", "))
+    }
+    var i = 0
+    while i < len(rows) {
+        fields = gs_split(gs_trim(rows[i]), 32)
+        if len(fields) != 3 or gs_find(fields[2], "#") < 1 or gs_ends(fields[2], "#") {
+            fail("SimulationCoverage  Expected scenario, assignments and source#case at " + path + ":" + text(i + 1))
+        }
+        result = results[i]
+        if fields[0] != names[i] or j_str(j_get(result, "name")) != names[i] {
+            fail("SimulationCoverage  Expected " + names[i] + " at " + path + ":" + text(i + 1))
+        }
+        total = vr_count(fields[1])
+        if j_get(result, "sampled_inputs") != "" or j_str(j_get(result, "status")) != "PASS" or j_get(result, "total") != total or j_get(result, "covered") != total or j_get(result, "passed") != total or j_get(result, "failed") != "0" {
+            fail("SimulationCoverage  " + names[i] + " from " + fields[2] + " expected " + fields[1] + " passes. Got " + j_get(result, "passed") + " passed and " + j_get(result, "failed") + " failed.")
+        }
+        set i = i + 1
+    }
+    return len(names)
+}

@@ -1,0 +1,9 @@
+host fn os_now() -> Int
+
+fn helper() -> Int {
+    return os_now()
+}
+
+fn main() -> Int pure {
+    return helper()
+}

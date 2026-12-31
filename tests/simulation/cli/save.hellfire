@@ -1,0 +1,5 @@
+host fn os_save(path: Text, data: Text, replace: Bool) -> Bool
+
+fn main(path: Text, replace: Bool) -> Bool uses(filesystem) fails(FileError) {
+    return os_save(path, text_repeat("new", 1024), replace)
+}

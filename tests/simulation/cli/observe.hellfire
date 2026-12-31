@@ -1,0 +1,145 @@
+fn simulation_cli_issues(prefix: Text, outputs: List<SimulationOutput>) -> Text {
+    var rows: List<Text> = []
+    while len(rows) < len(outputs) {
+        reply = outputs[len(rows)]
+        issue = j_get(reply.out, "diagnostic")
+        set rows = append(rows, gs_strings([text(reply.status), j_str(j_get(issue, "code")), simulation_path(issue), reply.err]))
+    }
+    return prefix + " = " + j_join(rows) + "\n"
+}
+
+fn simulation_cli_fakes(path: Text) -> Text {
+    file = scan(os_read("examples/provider_fakes.hellfire"))
+    var tokens: List<Text> = []
+    var i = 0
+    while i + 1 < len(file.tokens) {
+        var token = word(file, i)
+        if token == "\"notes\"" {
+            set token = j_quote(path)
+        }
+        set tokens = append(tokens, token)
+        set i = i + 1
+    }
+    return text_join(tokens, " ")
+}
+
+fn simulation_cli_providers(cli: Text, work: Text) -> Text {
+    path = work + "/notes"
+    if not os_save(path, "real file\n", false) {
+        fail("FileError  Cannot prepare provider input.")
+    }
+    app = "examples/providers.hellfire"
+    fakes = simulation_cli_fakes(path)
+    options = ["run", "--with", "-", "--provide", "os_now=fixed_clock", "--provide", "os_read=stored", "--provide", "os_save=decline", app, path]
+    first = simulation_capture(cli, options, fakes)
+    once = os_read(path)
+    second = simulation_capture(cli, options, fakes)
+    twice = os_read(path)
+    clock = simulation_capture(cli, ["call", "--with", "-", "--provide", "os_now=fixed_clock", app, "stamp"], fakes)
+    missing_save = simulation_capture(cli, ["run", "--json", "--with", "-", "--provide", "os_now=fixed_clock", "--provide", "os_read=stored", app, path], fakes)
+    after_save = os_read(path)
+    missing_clock = simulation_capture(cli, ["run", "--json", "--with", "-", "--provide", "os_save=decline", "--provide", "os_read=stored", app, path], fakes)
+    after_clock = os_read(path)
+    var output = "test_exits = " + gs_ints([first.status, second.status, clock.status]) + "\n"
+    set output = output + "test_stdout = " + gs_strings([first.out, second.out, clock.out]) + "\n"
+    set output = output + "test_stderr = " + gs_strings([first.err, second.err, clock.err]) + "\n"
+    set output = output + "real_notes = " + gs_strings([once, twice, after_save, after_clock]) + "\n"
+    set output = output + simulation_cli_issues("omissions", [missing_save, missing_clock])
+    duplicate = simulation_capture(cli, ["call", "--json", "--with", "-", "--provide", "os_now=fixed_clock", "--provide", "os_now=fixed_clock", app, "stamp"], fakes)
+    var rejected = [duplicate]
+    bindings = ["os_now", "stamp=fixed_clock", "os_now=missing", "os_now=stored", "os_now=os_now"]
+    var i = 0
+    while i < len(bindings) {
+        set rejected = append(rejected, simulation_capture(cli, ["call", "--json", "--with", "-", "--provide", bindings[i], app, "stamp"], fakes))
+        set i = i + 1
+    }
+    return output + simulation_cli_issues("bindings", rejected)
+}
+
+fn simulation_cli_save(cli: Text, work: Text) -> Text {
+    path = work + "/original"
+    if not os_save(path, "real file\n", false) {
+        fail("FileError  Cannot prepare save input.")
+    }
+    app = "tests/simulation/cli/save.hellfire"
+    before = os_read(path)
+    denied = simulation_capture(cli, ["run", app, path, "false"], "")
+    after_denied = os_read(path)
+    invalid = simulation_capture(cli, ["run", app, "-", "true", "--json"], path + os_scalar(0) + "suffix")
+    after_invalid = os_read(path)
+    replaced = simulation_capture(cli, ["run", app, path, "true"], "")
+    after_replaced = os_read(path)
+    var output = "save_exits = " + gs_ints([denied.status, invalid.status, replaced.status]) + "\n"
+    set output = output + "save_stdout = " + gs_strings([denied.out, replaced.out]) + "\n"
+    set output = output + "save_stderr = " + gs_strings([denied.err, invalid.err, replaced.err]) + "\n"
+    set output = output + "save_snapshots = " + gs_strings([before, after_denied, after_invalid, after_replaced]) + "\n"
+    set output = output + "replacement_bytes = " + text(byte_count(after_replaced)) + "\n"
+    set output = output + "save_payload = " + j_quote(text_repeat("new", 1024)) + "\n"
+    problem = j_get(invalid.out, "diagnostic")
+    set output = output + "save_error = " + j_quote(j_str(j_get(problem, "code"))) + "\n"
+    return output + "save_path = " + j_quote(simulation_path(problem)) + "\n"
+}
+
+fn simulation_cli_clock(cli: Text) -> Text {
+    app = "tests/simulation/cli/clock.hellfire"
+    source = os_read(app)
+    reports = [simulation_capture(cli, ["check", app, "--json"], ""), simulation_capture(cli, ["docs", app, "--json"], "")]
+    var observations: List<Text> = []
+    while len(observations) < len(reports) {
+        reply = reports[len(observations)]
+        report = reply.out
+        findings = j_array(j_get(report, "lints"))
+        var summary = j_get(j_get(report, "effects"), "main")
+        outline = j_array(j_get(report, "outline"))
+        var i = 0
+        while i < len(outline) {
+            if j_str(j_get(outline[i], "title")) == "main" {
+                set summary = j_get(outline[i], "effects")
+            }
+            set i = i + 1
+        }
+        paths = j_array(j_get(summary, "paths"))
+        var rows = [gs_strings([text(reply.status), reply.err, text(len(findings)), text(len(paths))])]
+        set i = 0
+        while i < len(findings) {
+            item = findings[i]
+            set rows = append(rows, gs_strings([j_str(j_get(item, "code")), j_get(item, "blocking"), simulation_path(item)]))
+            set i = i + 1
+        }
+        set i = 0
+        while i < len(paths) {
+            item = paths[i]
+            spans = j_array(j_get(item, "spans"))
+            var labels: List<Text> = []
+            while len(labels) < len(spans) {
+                span = spans[len(labels)]
+                set labels = append(labels, slice(source, j_num(j_get(span, "start")), j_num(j_get(span, "end"))))
+            }
+            set rows = append(rows, gs_strings([j_str(j_get(item, "kind")), j_str(j_get(item, "name")), simulation_path(item), text_join(labels, " -> ")]))
+            set i = i + 1
+        }
+        set observations = append(observations, j_join(rows))
+    }
+    output = "clock_reports = " + j_join(observations) + "\n"
+    run = simulation_capture(cli, ["run", app, "--json"], "")
+    hidden = "host fn os_now() -> Int\nfn indirect() -> Int { return os_now() }\nfn hidden_clock() -> Int pure { return indirect() }\nfn answer() -> Int pure { return 73 }"
+    bound = simulation_capture(cli, ["call", "-", "hidden_clock", "--json", "--provide", "os_now=answer"], hidden)
+    return output + simulation_cli_issues("contract", [run, bound])
+}
+
+fn simulation_cli_month(cli: Text) -> Text {
+    app = "examples/effects.hellfire"
+    good = simulation_capture(cli, ["run", app, "6", "--json"], "")
+    bad = simulation_capture(cli, ["run", app, "13", "--json"], "")
+    problem = j_get(bad.out, "diagnostic")
+    var output = "month_exits = " + gs_ints([good.status, bad.status]) + "\n"
+    set output = output + "month_stderr = " + gs_strings([good.err, bad.err]) + "\n"
+    set output = output + "month_result = " + j_quote(j_str(j_get(good.out, "result"))) + "\n"
+    set output = output + "month_code = " + j_quote(j_str(j_get(problem, "code"))) + "\n"
+    set output = output + "month_message = " + j_quote(j_str(j_get(problem, "message"))) + "\n"
+    return output + "month_path = " + j_quote(simulation_path(problem)) + "\n"
+}
+
+fn simulation_cli(cli: Text, work: Text) -> Text {
+    return simulation_cli_providers(cli, work) + simulation_cli_save(cli, work) + simulation_cli_clock(cli) + simulation_cli_month(cli)
+}

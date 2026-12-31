@@ -1,0 +1,53 @@
+fn simulation_bench_trial(cli: Text, source: Text, path: Text, name: Text, budget: Bool) -> Text {
+    var args = ["bench", source, "--scenario", "exact_limit", "--json", "--samples", path + "-samples.json"]
+    if budget {
+        set args = append(append(args, "--p99-under"), "0ms")
+    }
+    trial = simulation_capture(cli, args, "")
+    report = j_parse(trial.out)
+    raw = j_get(report, "raw_ns")
+    samples = tu_numbers(raw)
+    fields = ["p50_ns", "p95_ns", "p99_ns", "max_ns"]
+    var ranks: List<Text> = []
+    while len(ranks) < len(fields) {
+        metric = j_get(report, fields[len(ranks)])
+        if not j_int(metric) {
+            fail("InvalidBenchmark  Missing " + fields[len(ranks)])
+        }
+        value = j_num(metric)
+        var below = 0
+        var through = 0
+        var i = 0
+        while i < len(samples) {
+            if samples[i] < value {
+                set below = below + 1
+            }
+            if samples[i] <= value {
+                set through = through + 1
+            }
+            set i = i + 1
+        }
+        set ranks = append(ranks, gs_ints([below, through]))
+    }
+    exported = j_parse(os_read(path + "-samples.json"))
+    var out = name + "_result = " + gs_strings([text(trial.status), trial.err, j_str(j_get(report, "status")), j_get(report, "p99_under_ns")]) + "\n"
+    set out = out + name + "_workload = " + gs_strings([j_str(j_get(report, "program_id")), j_str(j_get(report, "scenario")), j_get(report, "inputs")]) + "\n"
+    set out = out + name + "_counts = " + gs_ints([j_num(j_get(report, "samples")), len(samples)]) + "\n"
+    set out = out + name + "_samples = " + gs_strings([raw, exported]) + "\n"
+    set out = out + name + "_ranks = " + j_join(ranks) + "\n"
+    return out + name + "_p99_ns = " + text(j_num(j_get(report, "p99_ns"))) + "\n"
+}
+
+fn simulation_bench(cli: Text, work: Text) -> Text {
+    source = "examples/guarded.hellfire"
+    run = simulation_capture(cli, ["simulate", source, "--scenario", "exact_limit", "--json"], "")
+    report = j_parse(run.out)
+    committed = j_get(report, "committed")
+    workload = j_get(report, "workload")
+    var out = "source_id = " + j_quote(gs_id(os_read(source))) + "\n"
+    set out = out + "simulation = " + gs_strings([text(run.status), run.err, j_str(j_get(report, "status")), j_str(j_get(workload, "name")), j_get(workload, "inputs")]) + "\n"
+    set out = out + "draws = " + text(j_num(j_get(committed, "tick"))) + "\n"
+    set out = out + "remaining = " + text(j_num(j_get(j_get(committed, "values"), "charge"))) + "\n"
+    set out = out + simulation_bench_trial(cli, source, work + "/bench", "measured", false)
+    return out + simulation_bench_trial(cli, source, work + "/bench-zero", "limited", true)
+}

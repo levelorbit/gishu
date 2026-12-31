@@ -23,6 +23,7 @@ PATTERNS = (
     "runtime/*.c", "runtime/*.h", "runtime/*.s", "runtime/x64.sha256",
     "runtime/windows-x64/*.s", "runtime/linux-x64/*.s", "tools/compiler.sources",
     "tools/independence_bench.json", "tests/unit.sources",
+    "tests/simulation/**/*.hellfire", "tests/simulation/*/coverage.sources",
 ) + tuple(f"{folder}/*.{ext}" for folder in ("tests", "tools")
           for ext in ("hellfire", "c", "sh", "py", "ps1"))
 

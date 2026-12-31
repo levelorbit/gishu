@@ -1,0 +1,8 @@
+static_checks 8 tests/native.sh#invalid
+evaluation_order 1 tests/native.sh#short-circuit,tests/native.sh#fault
+signed_registers 4 tests/integer_paths.hellfire#delayed
+signed_divisors 2 tests/integer_paths.hellfire#quotient
+native_values 1 tests/integer_paths.hellfire#read_item,tests/integer_paths.hellfire#edit_item,tests/offline.sh#integer_paths
+invalid_reads 7 tests/offline.sh#read_item
+invalid_edits 2 tests/offline.sh#edit_item
+bounds_provenance 1 tests/offline.sh#bounds_or_fault

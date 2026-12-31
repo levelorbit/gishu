@@ -17,6 +17,14 @@ A separate Linux run used glibc 2.34 without ICU. Compilation, ASCII case foldin
 
 Physical x64 Linux and Windows machines remain untested. So does macOS 14. The macOS guest still had developer tools installed behind the sandbox. Translated timings describe these environments only.
 
+## Simulation coverage
+
+Run `./hellfire test` from the source checkout. The offline suite collects results from the compiler, CLI and native applications. It passes those observations to `hellfire verify` and compares the interpreter and bytecode reports. The [compiler](../tests/simulation/compiler/coverage.sources), [CLI](../tests/simulation/cli/coverage.sources) and [benchmark](../tests/simulation/bench/coverage.sources) lists connect scenarios to the original checks and record how many assignments must pass. The model files need the observations supplied by the suite.
+
+The benchmark check runs `exact_limit` from [guarded.hellfire](../examples/guarded.hellfire). It checks the simulated state, compares the measured samples with their export, checks the reported percentile ranks and requires a zero-millisecond budget to fail. The [guide](guide.md) shows how to run this scenario directly.
+
+The original checks still cover OS behavior such as hard links and cleanup after a failed write. Independent tools check generated code and binary formats. Timing, CPU use and peak memory require measurements on each host. A passing scenario alone cannot establish performance or complete coverage.
+
 ## Independent checks
 
 Apple’s assembler and linker, LLVM, GNU tools and independent C callers supplied reference results during development. The checks cover instruction bytes, relocations, object contents, calling conventions, Windows unwind information, macOS code signatures and application results. The [runtime comparison](../tests/x64_assembly.py) checks all eight x64 runtime objects against LLVM.

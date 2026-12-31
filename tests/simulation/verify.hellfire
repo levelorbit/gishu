@@ -1,0 +1,35 @@
+fn simulation_report(cli: Text, file: Text, source: Text, backend: Text) -> Text {
+    result = simulation_capture(cli, ["verify", "-", "--backend", backend, "--json"], source)
+    if result.status != 0 or result.err != "" {
+        fail("SimulationVerification  " + file + " (" + backend + ")\n" + result.err + result.out)
+    }
+    return result.out
+}
+
+fn simulation_verify(cli: Text, name: Text, observations: Text) -> Int {
+    folder = "tests/simulation/" + name
+    file = folder + "/model.hellfire"
+    source = observations + "\n" + os_read(file)
+    report = simulation_report(cli, file, source, "interpreter")
+    if report != simulation_report(cli, file, source, "bytecode") {
+        fail("SimulationVerification  Backends disagreed on " + file)
+    }
+    checked = simulation_coverage(folder + "/coverage.sources", source, report)
+    return os_print(1, "PASS  " + file + " on both backends (" + text(checked) + " scenarios)\n")
+}
+
+fn gs_tool() -> Int {
+    args = os_args()
+    if len(args) != 3 or args[0] != "@tests" {
+        return gs_original_tool()
+    }
+    cli = args[1]
+    work = args[2] + "/simulation"
+    if not os_mkdir(work) {
+        fail("FileError  Cannot create " + work)
+    }
+    compiler = simulation_verify(cli, "compiler", simulation_compiler(cli, work))
+    commands = simulation_verify(cli, "cli", simulation_cli(cli, work))
+    bench = simulation_verify(cli, "bench", simulation_bench(cli, work))
+    return qa_units()
+}

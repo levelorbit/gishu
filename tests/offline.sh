@@ -158,13 +158,12 @@ cp "$root/tools/compiler.sources" tools
 # Use the same compiler tests as the SDK comparison. Only the scratch
 # checkout gets a test entry, leaving the ordinary CLI for worker processes.
 sed 's/^fn gs_tool(/fn gs_original_tool(/' "$root/engine/standalone.hellfire" >engine/standalone.hellfire
-cat "$root/tests/embedded.hellfire" >>engine/standalone.hellfire
+cat "$root/tests/embedded.hellfire" "$root"/tests/simulation/*.hellfire "$root"/tests/simulation/*/observe.hellfire >>engine/standalone.hellfire
 while read -r entry file; do
     cat "$root/$file"
 done <"$root/tests/unit.sources" >>engine/standalone.hellfire
 {
-    echo 'fn gs_tool() -> Int {'
-    echo '    if len(os_args()) > 0 { return gs_original_tool() }'
+    echo 'fn qa_units() -> Int {'
     echo '    indexed = qa_embedded_index()'
     while read -r entry file; do
         printf '    ran_%s = os_print(1, %s() + "\\n")\n' "$entry" "$entry"
@@ -173,7 +172,7 @@ done <"$root/tests/unit.sources" >>engine/standalone.hellfire
     echo '}'
 } >>engine/standalone.hellfire
 offline ./third rebuild -o units
-(cd "$root" && offline "$scratch/units")
+(cd "$root" && offline "$scratch/units" @tests "$scratch/hellfire" "$scratch")
 cp "$root/engine/standalone.hellfire" engine/
 printf '\n' >>runtime/x64.c
 failure RuntimeMismatch rebuild -o first
