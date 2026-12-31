@@ -50,6 +50,16 @@ fn qa_pe_extended() -> Bool {
     if len(decoded.fixups) != 65536 or decoded.fixups[65535].offset != 65535 * 4 {
         fail("PeTest  COFF relocation count lost on read.")
     }
+    started = os_meter_start()
+    image = pe_executable(unit)
+    calls = os_meter_stop()
+    if not started or calls < 1 or os_meter_bytes() >= 16 * len(image) {
+        fail("PeTest  Patching relocations allocated a second image.")
+    }
+    start = qa_pe_offset(image, 4096)
+    if link_read32(image, start) != 4294967292 or link_read32(image, start + len(unit.code) - 4) != 4294967296 - len(unit.code) or unit.code[0] != 0 {
+        fail("PeTest  Dense relocations must preserve the input and patch both ends of the code.")
+    }
     return true
 }
 

@@ -152,26 +152,10 @@ fn pe_image(unit: LinkUnit, refs: PeReferences, bases: List<Int>, entry: Int, ta
     signature = link_append(dos, [80, 69, 0, 0])
     coff = pe_file_header(count, 0, 0, 240, 34)
     opt = pe_optional(sections, tables, entry, size, cursor, extent)
-    var out = reserve(link_append(link_append(link_append(signature, coff), opt), headers), cursor)
+    header = link_append(link_append(link_append(signature, coff), opt), headers)
     parts = [unit.code, tables.thunks, unit.rodata, tables.imports, unit.data, reloc]
     starts = [files[1], files[1] + len(unit.code), files[2], files[2] + link_align(len(unit.rodata), 8), files[3], files[6]]
-    set i = 0
-    while i < len(parts) {
-        while len(out) < starts[i] {
-            set out = append(out, 0)
-        }
-        part = parts[i]
-        var j = 0
-        while j < len(part) {
-            set out = append(out, part[j])
-            set j = j + 1
-        }
-        set i = i + 1
-    }
-    while len(out) < cursor {
-        set out = append(out, 0)
-    }
-    return pe_patch(out, refs, files, bases, addresses)
+    return pe_emit(header, parts, starts, cursor, refs, files, bases, addresses)
 }
 
 fn pe_executable(unit: LinkUnit) -> List<Int> {

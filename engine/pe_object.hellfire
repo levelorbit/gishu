@@ -75,9 +75,27 @@ fn pe_kind(kind: Text) -> Int {
     fail("UnsupportedRelocation  Unsupported AMD64 relocation '" + kind + "'.")
 }
 
-fn pe_patch(image: List<Int>, refs: PeReferences, files: List<Int>, bases: List<Int>, addresses: List<Int>) -> List<Int> {
-    var out = image
+fn pe_emit(header: List<Int>, parts: List<List<Int>>, starts: List<Int>, size: Int, refs: PeReferences, files: List<Int>, bases: List<Int>, addresses: List<Int>) -> List<Int> {
+    var out = reserve(header, size)
     var i = 0
+    while i < len(parts) {
+        if len(starts) > 0 {
+            while len(out) < starts[i] {
+                set out = append(out, 0)
+            }
+        }
+        part = parts[i]
+        var j = 0
+        while j < len(part) {
+            set out = append(out, part[j])
+            set j = j + 1
+        }
+        set i = i + 1
+    }
+    while len(out) < size {
+        set out = append(out, 0)
+    }
+    set i = 0
     while i < len(refs.fixes) {
         fix = refs.fixes[i]
         at = files[fix.section] + fix.offset
@@ -243,16 +261,5 @@ fn pe_object(unit: LinkUnit) -> List<Int> {
     }
     set blocks = append(blocks, table)
     header = pe_file_header(count, cursor, len(unit.symbols), 0, 0)
-    var out = reserve(link_append(header, headers), cursor + len(table))
-    set i = 0
-    while i < len(blocks) {
-        block_bytes = blocks[i]
-        var j = 0
-        while j < len(block_bytes) {
-            set out = append(out, block_bytes[j])
-            set j = j + 1
-        }
-        set i = i + 1
-    }
-    return pe_patch(out, refs, files, [], [])
+    return pe_emit(link_append(header, headers), blocks, [], cursor + len(table), refs, files, [], [])
 }
