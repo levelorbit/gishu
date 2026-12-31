@@ -35,6 +35,23 @@ fn standalone_binary(data: List<Int>, target: Text) -> Bool {
     return false
 }
 
+fn standalone_existing(path: Text, target: Text) -> Bool {
+    header = os_read_prefix(path, 512)
+    if target == "windows-x64" and len(header) == 512 {
+        magic = link_read16(header, 0)
+        var needed = 0
+        if magic == 34404 {
+            set needed = 20 + link_read16(header, 2) * 40
+        } else if magic == 23117 {
+            set needed = link_read32(header, 60) + 26
+        }
+        if needed > len(header) {
+            return standalone_binary(os_read_prefix(path, needed), target)
+        }
+    }
+    return standalone_binary(header, target)
+}
+
 fn standalone_write(path: Text, bytes: List<Int>, executable: Bool, target: Text) -> Bool {
     if os_exists(path) {
         protected = ["bootstrap/hellfirec", "build/hellfirec", "build/hellfire-asm", "build/hellfire-engine", "build/hellfire-plan"]
@@ -45,7 +62,7 @@ fn standalone_write(path: Text, bytes: List<Int>, executable: Bool, target: Text
             }
             set i = i + 1
         }
-        if not standalone_binary(os_read_bytes(path), target) {
+        if not standalone_existing(path, target) {
             fail("OutputConflict  Output already exists at " + path + ". Choose a different path for " + target + ".")
         }
     }

@@ -190,11 +190,13 @@ GiWord g_os_read(GiWord path) {
 }
 
 /* Binary inputs must be regular files. Reject size changes during a read. */
-static unsigned char *binary_file(GiWord path, size_t *size) {
+static unsigned char *binary_file(GiWord path, size_t limit, size_t *size) {
     char *name = cstring(path);
-    FileHandle handle = open_binary(name, size);
+    size_t total, current;
+    FileHandle handle = open_binary(name, &total);
     free(name);
     if (handle != BAD_FILE) {
+        *size = total < limit ? total : limit;
         unsigned char *p = storage(*size), extra;
         size_t used = 0;
         while (used < *size) {
@@ -202,7 +204,8 @@ static unsigned char *binary_file(GiWord path, size_t *size) {
             if (got <= 0) break;
             used += (size_t)got;
         }
-        int ok = used == *size && read_input(handle, &extra, 1) == 0;
+        int ok = used == *size && (used == total ? read_input(handle, &extra, 1) == 0
+                                                  : binary_size(handle, &current) && current == total);
         if (!close_input(handle) && ok) {
             gi_drop(path);
             return p;
@@ -212,13 +215,16 @@ static unsigned char *binary_file(GiWord path, size_t *size) {
     gi_fail(gi_concat(text("FileError  Cannot read binary file "), path));
 }
 
-GiWord g_os_read_bytes(GiWord path) {
+GiWord g_os_read_prefix(GiWord path, GiWord limit) {
+    if (limit < 0) gi_fault("Bounds");
     size_t n;
-    unsigned char *buffer = binary_file(path, &n);
+    unsigned char *buffer = binary_file(path, (size_t)limit, &n);
     GiWord result = bytes(buffer, n);
     free(buffer);
     return result;
 }
+
+GiWord g_os_read_bytes(GiWord path) { return g_os_read_prefix(path, INT64_MAX); }
 
 /* LSP requests interleave newline-terminated headers with exact byte counts.
    Never consume part of the next packet. */
@@ -380,7 +386,7 @@ GiWord g_os_publish(GiWord path, GiWord data, GiWord executable) {
 
 GiWord g_os_copy_build(GiWord source, GiWord destination) {
     size_t n;
-    unsigned char *p = binary_file(source, &n);
+    unsigned char *p = binary_file(source, SIZE_MAX, &n);
     char *name = cstring(destination);
     int ok = save_file(name, p, n, CREATE_PROGRAM);
     free(p);

@@ -125,15 +125,20 @@ static char *temp_name(void) {
 static FileHandle open_input(const char *path) { return open(path, O_CLOEXEC_); }
 static int close_input(FileHandle fd) { return close(fd); }
 
+static int binary_size(FileHandle fd, size_t *n) {
+    FileStat s;
+    if (syscall(5 /* fstat */, fd, &s) || (s.mode & 0170000) != 0100000 || s.size < 0) return 0;
+    *n = (size_t)s.size;
+    return 1;
+}
+
 static FileHandle open_binary(const char *path, size_t *n) {
     int fd = open(path, O_CLOEXEC_ | 2048 /* O_NONBLOCK */);
     if (fd < 0) return BAD_FILE;
-    FileStat s;
-    if (syscall(5 /* fstat */, fd, &s) || (s.mode & 0170000) != 0100000 || s.size < 0) {
+    if (!binary_size(fd, n)) {
         close(fd);
         return BAD_FILE;
     }
-    *n = (size_t)s.size;
     return fd;
 }
 

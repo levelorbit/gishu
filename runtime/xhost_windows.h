@@ -262,15 +262,20 @@ static FileHandle open_input(const char *path) {
     return h;
 }
 
+static int binary_size(FileHandle h, size_t *n) {
+    GiWord size;
+    if (GetFileType(h) != 1 || !GetFileSizeEx(h, &size) || size < 0) return 0;
+    *n = (size_t)size;
+    return 1;
+}
+
 static FileHandle open_binary(const char *path, size_t *n) {
     FileHandle h = open_input(path);
     if (h == BAD_FILE) return BAD_FILE;
-    GiWord size;
-    if (GetFileType(h) != 1 || !GetFileSizeEx(h, &size) || size < 0) {
+    if (!binary_size(h, n)) {
         CloseHandle(h);
         return BAD_FILE;
     }
-    *n = (size_t)size;
     return h;
 }
 

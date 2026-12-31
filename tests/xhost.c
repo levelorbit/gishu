@@ -15,6 +15,7 @@ extern GiWord g_os_line(void), g_os_packet(GiWord), g_os_print(GiWord, GiWord);
 extern GiWord g_os_info(GiWord), g_os_scalar(GiWord), g_os_context(GiWord), g_os_current(void);
 extern GiWord g_os_sha(GiWord), g_os_sha_bytes(GiWord, GiWord, GiWord);
 extern GiWord g_os_read(GiWord), g_os_read_bytes(GiWord), g_os_exists(GiWord), g_os_remove(GiWord);
+extern GiWord g_os_read_prefix(GiWord, GiWord);
 extern GiWord g_os_open_input(GiWord), g_os_next_line(GiWord), g_os_close_input(GiWord);
 extern GiWord g_os_save(GiWord, GiWord, GiWord), g_os_publish(GiWord, GiWord, GiWord);
 extern GiWord g_os_same_file(GiWord, GiWord), g_os_copy_build(GiWord, GiWord);
@@ -99,6 +100,12 @@ static void files(void) {
     check(gi_byte_count(end) == 0);
     gi_drop(end);
     check(g_os_publish(gi_retain(name), g_os_bundle(0, 3), 0));
+    for (GiWord limit = 0; limit <= 4; ++limit) {
+        GiWord prefix = g_os_read_prefix(gi_retain(name), limit);
+        check(gi_byte_count(prefix) == (limit < 3 ? limit : 3));
+        if (limit >= 2) check(gi_at(prefix, 1) == 255);
+        gi_drop(prefix);
+    }
     GiWord raw = g_os_read_bytes(gi_retain(name));
     check(gi_byte_count(raw) == 3 && gi_at(raw, 0) == 0 && gi_at(raw, 1) == 255 && gi_at(raw, 2) == 1);
     gi_drop(raw);

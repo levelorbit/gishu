@@ -130,11 +130,20 @@ _g_os_publish:
 
 .globl _g_os_read_bytes
 _g_os_read_bytes:
+    mov x1, #0x7fffffffffffffff
+    b _g_os_read_prefix
+
+.globl _g_os_read_prefix
+_g_os_read_prefix:
+    tbz x1, #63, 1f
+    b _gi_bounds
+1:
     stp x29, x30, [sp, #-208]!
     mov x29, sp
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
-    str x23, [sp, #48]
+    stp x23, x24, [sp, #48]
+    mov x24, x1
     mov x19, x0
     bl _gi_c_path
     mov x20, x0
@@ -153,8 +162,11 @@ _g_os_read_bytes:
     and w8, w8, #0xf000
     cmp w8, #8, lsl #12
     b.ne Lbinary_abort
-    ldr x22, [sp, #160]
-    tbnz x22, #63, Lbinary_abort
+    ldr x8, [sp, #160]
+    tbnz x8, #63, Lbinary_abort
+    cmp x8, x24
+    csel x22, x8, x24, lo
+    mov x24, x8
     mov x0, x22
     mov x1, #0
     bl _gi_fill
@@ -175,12 +187,25 @@ Lbinary_read:
     b Lbinary_read
 Lbinary_end:
     // Reject a growing file as well as a truncated one.
+    ldr x8, [x20, #16]
+    cmp x8, x24
+    b.eq Lbinary_full
+    mov w0, w21
+    add x1, sp, #64
+    bl _fstat
+    cbnz w0, Lbinary_abort
+    ldr x8, [sp, #160]
+    cmp x8, x24
+    b.ne Lbinary_abort
+    b Lbinary_close
+Lbinary_full:
     mov w0, w21
     add x1, sp, #64
     mov x2, #1
     bl _read
     tbnz x0, #63, Lbinary_retry
     cbnz x0, Lbinary_abort
+Lbinary_close:
     mov w0, w21
     bl _close
     cbnz w0, Lbinary_fail
@@ -188,7 +213,7 @@ Lbinary_end:
     bl _gi_drop
     mov x0, x20
     add x1, x20, #32
-    ldr x23, [sp, #48]
+    ldp x23, x24, [sp, #48]
     ldp x21, x22, [sp, #32]
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #208

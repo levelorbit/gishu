@@ -1,4 +1,39 @@
+fn qa_existing_binary() -> Bool {
+    path = os_temp()
+    var file = check_fill(65536, 0)
+    set file = link_set16(file, 0, 23117)
+    set file = link_set32(file, 60, 700)
+    set file = link_set32(file, 700, 17744)
+    set file = link_set16(file, 704, 34404)
+    set file = link_set16(file, 724, 523)
+    if not os_publish(path, file, false) {
+        fail("BundleTest  Cannot prepare a file with a long DOS stub.")
+    }
+    active = os_meter_start()
+    accepted = standalone_existing(path, "windows-x64")
+    requests = os_meter_stop()
+    if not active or requests < 1 or not accepted or os_meter_bytes() >= len(file) {
+        fail("BundleTest  Read the PE header without expanding the whole file.")
+    }
+    if standalone_existing(path, "linux-x64") or standalone_existing(path, "macos-arm64") {
+        fail("BundleTest  A different target cannot replace this file.")
+    }
+    partial = os_read_prefix(path, 725)
+    if not os_publish(path, partial, false) or standalone_existing(path, "windows-x64") {
+        fail("BundleTest  Refuse to replace an incomplete PE header.")
+    }
+    coff = link_set16(link_set16(partial, 0, 34404), 2, 17)
+    if not os_publish(path, coff, false) or not standalone_existing(path, "windows-x64") {
+        fail("BundleTest  Recognize a long COFF section table.")
+    }
+    if not os_publish(path, link_set16(coff, 2, 18), false) or standalone_existing(path, "windows-x64") or not os_remove(path) {
+        fail("BundleTest  Refuse a truncated COFF section table.")
+    }
+    return true
+}
+
 fn qa_embedded_index() -> Bool {
+    existing = qa_existing_binary()
     started = os_meter_start()
     bundle = bundle_open()
     calls = os_meter_stop()
