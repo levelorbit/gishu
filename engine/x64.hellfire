@@ -94,7 +94,7 @@ fn x64_plan(program: Program, roots: List<Int>, marked: List<Int>) -> X64Plan {
 }
 
 fn x64_unit(source: Program, entry: Text, library: Bool, windows: Bool) -> LinkUnit {
-    return x64_program(source, entry, library, windows, "", "")
+    return x64_program(source, entry, library, windows, "", "", true)
 }
 
 record X64Unwind {
@@ -117,7 +117,7 @@ fn x64_unwind_slot(rows: List<X64Unwind>, slots: List<Int>, bytes: List<Int>) ->
     return slot
 }
 
-fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subject: Text, mode: Text) -> LinkUnit {
+fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subject: Text, mode: Text, text_helpers: Bool) -> LinkUnit {
     var program = source
     multi = gs_starts(entry, "!")
     if library and not multi {
@@ -185,7 +185,7 @@ fn x64_program(source: Program, entry: Text, library: Bool, windows: Bool, subje
                 set name = "g_" + d.name
                 set public = (library or multi) and marked[id] != 0
                 set count = len(d.fields)
-                set body = x64_body(program, id, pool.sites, plan.takes, plan.guards[id] != 0)
+                set body = x64_body(program, id, plan, text_helpers)
             }
         }
         if len(body) > 0 {

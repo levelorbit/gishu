@@ -163,7 +163,7 @@ fn x64_block(outer: X64Scope, lines: List<IrStatement>, root: Bool) -> X64Block 
     var i = 0
     while i < len(lines) and not terminal {
         line = native_line(outer.program, lines, i, false)
-        scope = X64Scope(outer.program, outer.literals, outer.takes, locals, outer.guarded)
+        scope = X64Scope(outer.program, outer.literals, outer.takes, locals, outer.guarded, outer.text_helpers)
         var part: List<X64Op> = []
         if line.op == "while" or line.op == "if" {
             set part = x64_progression(scope, lines, i)
@@ -220,7 +220,7 @@ fn x64_block(outer: X64Scope, lines: List<IrStatement>, root: Bool) -> X64Block 
     return X64Block(code, terminal)
 }
 
-fn x64_kernel(program: Program, d: Definition) -> List<X64Op> {
+fn x64_kernel(program: Program, d: Definition, text_helpers: Bool) -> List<X64Op> {
     end = X64Op("return", -1, [x64_slot(0)], 0, "")
     if native_range(program, d) {
         return [x64_call(0, "gi_range", [x64_slot(0)]), end]
@@ -237,7 +237,7 @@ fn x64_kernel(program: Program, d: Definition) -> List<X64Op> {
     if len(order) > 0 {
         return [x64_call(0, "gi_scan", [x64_slot(order[0]), x64_slot(order[1]), x64_slot(order[2])]), end]
     }
-    if d.result == "Int" {
+    if text_helpers and d.result == "Int" {
         roles = native_filter_roles(program, d)
         if len(roles) > 0 {
             args = x64_filter_args(roles, [x64_slot(0), x64_slot(1), x64_slot(2)])
@@ -247,12 +247,13 @@ fn x64_kernel(program: Program, d: Definition) -> List<X64Op> {
     return []
 }
 
-fn x64_body(program: Program, id: Int, literals: List<Int>, takes: List<Int>, guarded: Bool) -> List<X64Op> {
+fn x64_body(program: Program, id: Int, plan: X64Plan, text_helpers: Bool) -> List<X64Op> {
     d = program.definitions[id]
-    kernel = x64_kernel(program, d)
+    kernel = x64_kernel(program, d, text_helpers)
     if len(kernel) > 0 {
         return kernel
     }
+    guarded = plan.guards[id] != 0
     var parsed = native_return_body(program, d)
     if not guarded and ir_body_fits(program.file, d) {
         if len(parsed.lines) == 7 and d.result == "Int" {
@@ -266,11 +267,11 @@ fn x64_body(program: Program, id: Int, literals: List<Int>, takes: List<Int>, gu
     var locals: List<X64Local> = []
     var i = 0
     while i < len(d.fields) {
-        owned = i == 0 and takes[id] != 0
+        owned = i == 0 and plan.takes[id] != 0
         set locals = append(locals, X64Local(d.fields[i].position, owned, not owned))
         set i = i + 1
     }
-    scope = X64Scope(program, literals, takes, locals, guarded)
+    scope = X64Scope(program, plan.pool.sites, plan.takes, locals, guarded, text_helpers)
     lowered = x64_block(scope, parsed.lines, true)
     if not lowered.terminal {
         fail(diagnostic(program.file, d.body, "InternalError  Missing x64 return."))

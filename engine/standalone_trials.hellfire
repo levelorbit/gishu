@@ -113,10 +113,10 @@ fn trial_x64_product(runtime: TrialRuntime, program: Program, source: Text, entr
     path = trial_executable(bytes)
     var timed = ""
     if len(runtime.timed.code) != 0 {
-        clock = x64_program(program, start, false, windows, entry.name, "timed")
+        clock = x64_program(program, start, false, windows, entry.name, "timed", true)
         set timed = trial_executable(standalone_link(trial_x64_image(clock, runtime.timed), target))
     }
-    counter = x64_program(program, start, false, windows, entry.name, "counted")
+    counter = x64_program(program, start, false, windows, entry.name, "counted", true)
     counted = trial_executable(standalone_link(trial_x64_image(counter, runtime.counted), target))
     return AppProduct(name, entry.name, source, gs_id(source), native_digest(bytes), native_length(bytes), AppImage(size.code, size.constants), path, timed, counted, checker)
 }

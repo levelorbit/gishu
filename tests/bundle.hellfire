@@ -45,9 +45,33 @@ fn qa_bundle_sources() -> Bool {
     return true
 }
 
+fn qa_bundle_x64_text(windows: Bool) -> Bool {
+    source = "fn pieces(rows: List<Text>, s: Text, n: Int) -> List<Text> { return append(rows, slice(s, 0, n)) } "
+    caption = "fn caption(prefix: Text, n: Int, suffix: Text) -> Text { return prefix + text(n) + suffix } "
+    count = "fn hits(rows: List<Text>, query: Text) -> Int { return len(text_filter(rows, query)) }"
+    program = analyze_file(scan(source + caption + count), true)
+    partial = "\t.globl\tgi_append_slice\n\t.globl\tgi_concat_int\n"
+    complete = partial + "\t.globl\tgi_filter_count\n"
+    old = x64_program(program, "", true, windows, "", "", rebuild_x64_text(partial))
+    current = x64_program(program, "", true, windows, "", "", rebuild_x64_text(complete))
+    previous = link_index(old.symbols)
+    now = link_index(current.symbols)
+    helpers = ["gi_append_slice", "gi_concat_int", "gi_filter_count"]
+    var i = 0
+    while i < len(helpers) {
+        if link_lookup(previous, helpers[i]) >= 0 or link_lookup(now, helpers[i]) < 0 {
+            fail("BundleTest  Match the rebuilt runtime's text helpers for " + helpers[i])
+        }
+        set i = i + 1
+    }
+    return true
+}
+
 fn gs_bundle_tests() -> Text {
     checked = qa_bundle_blocks()
     assembled = qa_bundle_sources()
+    linux = qa_bundle_x64_text(false)
+    windows = qa_bundle_x64_text(true)
     legacy = analyze(scan("fn main() -> Int { return 1 }"))
     decoder = "fn bundle_arm_decode() -> Int { return 1 }"
     complete = analyze(scan(decoder + " fn bundle_lz4_decode() -> Int { return 0 }"))

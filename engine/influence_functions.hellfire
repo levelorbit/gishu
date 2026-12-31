@@ -432,7 +432,7 @@ fn inf_analyze(input: Program, entry: Text, cutoff: Int, allocations: Bool, libr
                 if platform == "macos-arm64" {
                     set code = native_emit_function(program, d, false, false)
                 } else {
-                    set operations = x64_body(program, i, plan.pool.sites, plan.takes, plan.guards[i] != 0)
+                    set operations = x64_body(program, i, plan, true)
                 }
             }
             if library or token_start(program.file, d.start) < cutoff {

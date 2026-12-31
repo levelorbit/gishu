@@ -124,13 +124,19 @@ fn rebuild_assembly(program: Program) -> RebuildAssembly {
     return RebuildAssembly(compile_native(program, "!gs_tool,gs_error"), model_sources(program), rebuild_packed(program))
 }
 
+fn rebuild_x64_text(assembly: Text) -> Bool {
+    return text_find(assembly, "\t.globl\tgi_append_slice\n") >= 0 and text_find(assembly, "\t.globl\tgi_concat_int\n") >= 0 and text_find(assembly, "\t.globl\tgi_filter_count\n") >= 0
+}
+
 fn rebuild_code(root: Text, path: Text, target: Text) -> RebuildCode {
     if target == "macos-arm64" {
         generated = rebuild_assembly(standalone_sources(root, path))
         return RebuildCode(arm_product(generated.source), generated.models, generated.packed)
     }
+    text_helpers = rebuild_x64_text(os_read(root + "runtime/" + target + "/x64.s"))
     program = standalone_sources(root, path)
-    return RebuildCode(standalone_x64_unit(program, "!gs_tool,gs_error", target), model_sources(program), rebuild_packed(program))
+    unit = x64_program(program, "!gs_tool,gs_error", false, target == "windows-x64", "", "", text_helpers)
+    return RebuildCode(link_x64_source(unit), model_sources(program), rebuild_packed(program))
 }
 
 fn rebuild_bundle(root: Text, models: List<Int>, packed: Bool) -> Bundle {

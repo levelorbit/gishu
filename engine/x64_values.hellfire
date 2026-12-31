@@ -22,7 +22,8 @@ record X64Scope {
     literals: List<Int>,
     takes: List<Int>,
     locals: List<X64Local>,
-    guarded: Bool
+    guarded: Bool,
+    text_helpers: Bool
 }
 
 record X64Value {
@@ -297,7 +298,7 @@ fn x64_expression(scope: X64Scope, term: IrTerm, top: Int, move: Int) -> X64Valu
         set head = head.args[0]
     }
     var i = len(terms)
-    if i == 1 and head.kind == "Text" {
+    if i == 1 and head.kind == "Text" and scope.text_helpers {
         set head = x64_text_head(scope.program.file, head, terms[i - 1], receiver)
         if head.op == "concat_int" {
             set i = i - 1
@@ -352,13 +353,13 @@ fn x64_apply(scope: X64Scope, term: IrTerm, top: Int, move: Int, initial: List<X
     var roles: List<Int> = []
     if op == "concat_int" {
         set combine = "gi_concat_int"
-    } else if op == "builtin" and name == "len" and terms[0].kind == "List<Int>" {
+    } else if op == "builtin" and name == "len" and terms[0].kind == "List<Int>" and scope.text_helpers {
         set roles = native_filter_call(program, terms[0])
         if len(roles) > 0 {
             set terms = terms[0].args
             set combine = "gi_filter_count"
         }
-    } else if op == "+" and term.kind == "Text" or op == "builtin" and name == "append" {
+    } else if op == "+" and term.kind == "Text" or op == "builtin" and name == "append" and scope.text_helpers {
         right = terms[1]
         if op == "+" and cache_builtin(program.file, right, "text") and right.args[0].kind == "Int" {
             set terms = [terms[0], right.args[0]]
