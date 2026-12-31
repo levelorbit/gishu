@@ -100,7 +100,9 @@ fn att_layout(rows: List<AttRow>) -> AttLayout {
         set i = 0
         while i < len(rows) {
             set prior = append(prior, growth)
-            if targets[i] >= 0 and not wide[i] {
+            if rows[i].op == ".p2align" {
+                set growth = link_align(offsets[i] + growth, att_align(rows[i].args)) - offsets[i + 1]
+            } else if targets[i] >= 0 and not wide[i] {
                 var delta = offsets[targets[i]] - offsets[i + 1]
                 if targets[i] < i {
                     set delta = delta - (growth - prior[targets[i]])

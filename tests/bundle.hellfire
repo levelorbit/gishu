@@ -44,6 +44,12 @@ fn qa_bundle_sources() -> Bool {
     if att_runtime(source, false).code != [116, 2, 116, 0, 195] {
         fail("BundleTest  Expected distinct displacements for repeated x64 branches.")
     }
+    before = "\t.section\t.text\n.Lstart:\n\tjne\t.Lend\n\t.p2align\t4\n"
+    body = text_repeat("\tnop\n", 110) + "\tjb\t.Lstart\n" + text_repeat("\tnop\n", 30)
+    aligned = att_runtime(before + body + ".Lend:\n\tretq", false).code
+    if len(aligned) != 159 or aligned[126] != 114 or aligned[127] != 128 {
+        fail("BundleTest  Alignment absorbs the widened branch before a short backward jump.")
+    }
     source_arm = ".text\n.globl _entry\n_entry:\nb Ldone\nLdone:\nadrp x0, Ldata@PAGE\nbl _external\nret\n.section __TEXT,__const\nLdata: .ascii \"x\""
     unit = arm_runtime(source_arm, "labels.s")
     names = link_index(unit.symbols)
