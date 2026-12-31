@@ -363,15 +363,22 @@ fn x64_counters(ops: List<X64Op>, incoming: List<Int>, guard: Int) -> List<X64Op
     index = code[guard].args[0].slot
     start = guard + 1
     end = start + code[guard].extra
+    var positive_slot = -1
     if code[start].op != "jump" or code[start + 1].name != "wrap" {
         back = code[end - 1]
         advance = code[end - 2]
         if back.op != "branch" or end + back.extra != start or back.name != ">=" or back.args[0].slot != index or advance.name != "safe" or advance.dst != index or x64_unit_step(advance) != 1 {
             return code
         }
+        if back.args[1].slot == code[guard].args[1].slot {
+            set positive_slot = back.args[1].slot
+        }
         var i = start
         while i < end - 2 {
             item = code[i]
+            if item.dst == positive_slot {
+                set positive_slot = -1
+            }
             if item.dst == index or x64_is_branch(item.op) and (item.extra < 0 or i + 1 + item.extra >= end - 1) {
                 return code
             }
@@ -384,6 +391,9 @@ fn x64_counters(ops: List<X64Op>, incoming: List<Int>, guard: Int) -> List<X64Op
     var i = start
     while i < end {
         item = code[i]
+        if positive_slot >= 0 and item.op == "call" and (item.name == "gi_div" or item.name == "gi_mod") and item.args[1].slot == positive_slot {
+            set code = put(code, i, X64Op("call", item.dst, item.args, 1, item.name))
+        }
         delta = x64_unit_step(item)
         if item.name == "" and delta != 0 and x64_initial_bound(code, incoming, guard, item.dst, delta > 0) and x64_other_writes_bounded(code, start, end, i, delta > 0) {
             set code = put(code, i, X64Op(item.op, item.dst, item.args, item.extra, "safe"))

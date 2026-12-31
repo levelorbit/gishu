@@ -608,10 +608,13 @@ fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, layout: X64Layo
     return link_append(compare, [15, 144 + x64_cc(op), 192, 15, 182, 192])
 }
 
-fn x64_dynamic_division(abi: X64ABI, divisor: Int, remainder: Bool) -> List<Int> {
+fn x64_dynamic_division(abi: X64ABI, divisor: Int, remainder: Bool, positive: Bool) -> List<Int> {
     var fast = [72, 153, 72 + divisor / 8, 247, 248 + divisor % 8]
     if remainder {
         set fast = link_append(fast, x64_move(0, 2))
+    }
+    if positive {
+        return fast
     }
     slow = link_append(x64_move(abi.registers[1], divisor), x64_move(abi.registers[0], 0))
     plus_one = x64_memory(141, 2, divisor, 1)
@@ -736,7 +739,11 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
         }
         var target = item.name
         if inline_division {
-            set data = link_append(data, x64_dynamic_division(abi, right, item.name == "gi_mod"))
+            positive = item.extra == 1
+            set data = link_append(data, x64_dynamic_division(abi, right, item.name == "gi_mod", positive))
+            if positive {
+                set target = ""
+            }
         } else if op != "call" {
             set target = ""
             body = x64_opcode(item, frame, immediate_rhs, layout, left, right, output)

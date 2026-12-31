@@ -261,6 +261,66 @@ fn reset(limit: Int, seed: Int) -> Int {
     return value
 }
 
+fn shared_bound(limit: Int, x: Int) -> Int {
+    var value = 0
+    var i = 0
+    while i < limit {
+        if i == 0 { set value = x / limit }
+        else { set value = x % limit }
+        set i = i + 1
+    }
+    return value
+}
+
+fn reused_limit(n: Int, x: Int) -> Int {
+    var value = 0
+    if n > -4 {
+        limit = n + 4
+        var i = 0
+        while i < limit {
+            if i == 0 { set value = x / limit }
+            set i = i + 1
+        }
+    }
+    limit = n + 1
+    var i = -2
+    while i < limit {
+        if i == -2 { return x % limit }
+        set i = i + 1
+    }
+    return value
+}
+
+fn negative_index(limit: Int, x: Int) -> Int {
+    var i = -2
+    while i < limit {
+        if i < 0 { return x % limit }
+        set i = i + 1
+    }
+    return 0
+}
+
+fn inclusive_limit(limit: Int, x: Int) -> Int {
+    var i = 0
+    while i <= limit {
+        if i == 0 { return x / limit }
+        set i = i + 1
+    }
+    return 0
+}
+
+fn changed_limit(replacement: Int, x: Int) -> Int {
+    var limit = 2
+    var value = 0
+    var i = 0
+    while i < limit {
+        if i == 0 { set limit = replacement }
+        set value = x / limit
+        set i = i + 1
+    }
+    return value
+}
+
 fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 31 { return history(n, limit) }
     if mode == 0 { return forward(n, limit) }
@@ -298,6 +358,11 @@ fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 30 { return copied_index(n, limit) }
     if mode == 32 { return forwarded(n, limit) }
     if mode == 33 { return reentry(n, 0, limit) }
+    if mode == 34 { return shared_bound(n, limit) }
+    if mode == 35 { return negative_index(n, limit) }
+    if mode == 36 { return inclusive_limit(n, limit) }
+    if mode == 37 { return changed_limit(n, limit) }
+    if mode == 38 { return reused_limit(n, limit) }
     a = 0 == n % 12
     b = n % 3 != 0
     if a { return 1 }
@@ -306,20 +371,40 @@ fn main(mode: Int, n: Int, limit: Int) -> Int {
 }
 GI
 
+cat >"$box/shadow.hellfire" <<'GI'
+fn main(limit: Int) -> Int {
+    var i = 0
+    while i < limit {
+        limit = 0
+        if i == 0 { return i / limit }
+        set i = i + 1
+    }
+    return i
+}
+GI
+
 for target in linux-x64 windows-x64; do
+    if "$cli" check "$box/shadow.hellfire" --target "$target" >"$box/err" 2>&1; then
+        echo "Expected a shadowed loop bound to be rejected" >&2
+        exit 1
+    fi
+    grep -q Shadowing "$box/err"
     # Keep guards for modified or inclusive counters, and copy when a list may be shared.
-    for entry in forward backward balance skipped reset rewritten inclusive reentry local_list local_range local_fill snapshot escaped strings history; do
+    for entry in forward backward balance skipped reset rewritten inclusive reentry shared_bound negative_index reused_limit inclusive_limit changed_limit local_list local_range local_fill snapshot escaped strings history; do
         case "$entry" in
             forward|backward|balance) symbol=gi_overflow; expected=no ;;
             rewritten|inclusive|skipped|reset|reentry) symbol=gi_overflow; expected=yes ;;
             snapshot|escaped|strings) symbol=gi_put; expected=yes ;;
             history) symbol=gi_at; expected=no ;;
+            shared_bound) symbol='gi_(div|mod)'; expected=no ;;
+            negative_index|reused_limit) symbol=gi_mod; expected=yes ;;
+            inclusive_limit|changed_limit) symbol=gi_div; expected=yes ;;
             *) symbol=gi_put; expected=no ;;
         esac
         obj="$box/$target-$entry.o"
         "$cli" build "$box/loops.hellfire" --library --entry "$entry" --target "$target" -o "$obj" >/dev/null
         found=no
-        if LC_ALL=C grep -q "$symbol" "$obj"; then found=yes; fi
+        if LC_ALL=C grep -Eq "$symbol" "$obj"; then found=yes; fi
         if [ "$found" != "$expected" ]; then
             echo "Unexpected dependency on $symbol for $target $entry (expected $expected, found $found)" >&2
             exit 1
@@ -381,6 +466,21 @@ check 5 32 4 2
 check 1 33 1 42
 check 42 33 0 42
 reject Overflow 33 0 "$min"
+# Only a strict, stable bound above a nonnegative counter rules out 0 and -1.
+check 0 34 0 "$min"
+check 0 34 -1 "$min"
+check "$min" 34 1 "$min"
+check -2 34 3 "$min"
+reject DivideByZero 35 0 7
+reject Overflow 35 -1 "$min"
+reject DivideByZero 36 0 7
+reject DivideByZero 37 0 7
+reject Overflow 37 -1 "$min"
+# The second loop reuses both slots after the first bound goes out of scope.
+check 7 38 -3 7
+check -1 38 1 -7
+reject DivideByZero 38 -1 7
+reject Overflow 38 -2 "$min"
 check 12 14 8 1
 check 7 15 50 49
 check 11 16 31 16
