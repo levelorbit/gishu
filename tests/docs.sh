@@ -30,7 +30,7 @@ awk -v dir="$guide" '
         }
     }
     END { if (out != "" || n != 2 || calls < 3) exit 1 }
-' README.md docs/guide.md docs/development.md || failed 'Check documentation code blocks'
+' README.md docs/guide.md docs/development.md docs/verification.md || failed 'Check documentation code blocks'
 
 sh -n "$guide/commands" || failed 'Invalid shell example'
 while read -r input; do

@@ -1,31 +1,77 @@
 # Developing Hellfire
 
-Use macOS 14 or later on Apple Silicon with Apple’s Command Line Tools or Xcode. Run these commands from the repository root or the extracted `hellfire` directory. See the [guide](guide.md) for language examples.
+Hellfire 0.7.0-unstable is in development. A host runs the compiler. A target runs its output. The same executable can build for all three targets. See the [language guide](guide.md) for examples.
+
+## Host requirements
+
+| Host and target | System requirements |
+| --- | --- |
+| `macos-arm64` | Apple Silicon, macOS 14 or later, the system loader and `libSystem`. Unicode operations can also load `libicucore`. |
+| `linux-x64` | x86-64 Linux, `/lib64/ld-linux-x86-64.so.2`, glibc 2.34 or later, `/proc/self/exe` and `/dev/null`. Non-ASCII case conversion and normalization need a system `libicuuc.so.NN` with matching versioned symbols. Hellfire looks for versions 99 down to 60. |
+| `windows-x64` | Windows 11 with x64 execution, `KERNEL32.dll`, `SHELL32.dll` and `msvcrt.dll`. Unicode operations can also use the system `icu.dll`. |
+
+For `run`, `call`, probes and timing, allow child processes and execution in the temporary directory. On Unix, set `TMPDIR` if the default directory is mounted `noexec`. On Windows, use a writable local temporary directory. Keep source files in UTF-8. The source inventory uses LF line endings.
+
+These are the intended system requirements. See [verification](verification.md) for the machines, versions and limitations actually tested. Linux ARM64, musl and other executable formats are outside this build.
+
+## Use one executable
+
+Authenticate the executable before running it. On macOS use `shasum -a 256`, on Linux use `sha256sum` and on Windows use `Get-FileHash -Algorithm SHA256`. Compare with the digest for that exact platform obtained through a trusted channel. A checksum downloaded beside an executable only checks for a mismatch between the two files.
+
+On Unix, give the verified file execute permission. In an empty directory with the executable named `hellfire`, disconnect the network and try this example.
+
+```sh
+chmod +x ./hellfire
+printf '%s\n' 'fn main(a: Int, b: Int) -> Int pure { return a + b }' >add.hellfire
+./hellfire build add.hellfire -o add
+./add 19 23
+./hellfire docs
+```
+
+The application prints `42`. On Windows, save the same function in `add.hellfire`, run `.\hellfire.exe build add.hellfire -o add.exe`, then `.\add.exe 19 23`. The shell in the example creates a source file. The compiler itself needs no shell, SDK, compiler, assembler or linker installed.
 
 ## Bootstrap
 
-A checkout and the source archive include `bootstrap/hellfirec`, the ARM64 compiler from Hellfire’s 0.3.0-unstable macOS build. Its [source in the first commit](https://github.com/levelorbit/hellfire/blob/097dc3e040463c55098fef3582b0375ba2ef67ff/compiler/hellfire.gi) uses the original `.gi` extension.
+### Start with a verified 0.7 compiler
 
-Verify the origin of the checkout or archive separately. The following check compares the executable with the [bundled manifest](../bootstrap/SHA256SUMS).
-
-```sh
-shasum -a 256 -c bootstrap/SHA256SUMS
-./hellfire bootstrap
-```
-
-Bootstrap repeats the check before running the compiler. It builds from local sources and downloads nothing. The macOS archive already includes a working compiler.
-
-## Work on the compiler
-
-The [compiler](../compiler/), [ARM64 encoder](../engine/assemble.hellfire) and [model tools](../engine/service.hellfire) are written in Hellfire. Source files use `.hellfire`. If you have a build from before the rename, rebuild it before running the new examples.
+Verify the source tree separately. In a source package, check `SOURCE.sha256` after authenticating the archive. From the source root, use a compiler outside the tree and choose fresh output names.
 
 ```sh
-./hellfire rebuild
+/path/to/hellfire rebuild --root . -o stage1
+./stage1 rebuild --root . -o stage2
+./stage2 rebuild --root . -o stage3
+cmp stage1 stage2
+cmp stage2 stage3
 ```
 
-Rebuild starts with the installed compiler. Each stage compiles the next one from the same sources. Stages two and three must produce identical assembly and executables on the same toolchain. The ARM64 encoder also reproduces its own executable.
+On Windows use `.exe` names and compare the SHA-256 values of all three files. For the same source revision, compare the input compiler too. Investigate every difference before using a new generation as a seed. When changing the compiler itself, the old generator can produce different code from the new one. Record which sections changed and why.
 
-`--against` accepts a file or a Git revision. A revision must contain the same paths for the source and any shared definitions in the repository. To compare across a rename, save the earlier source as a `.hellfire` file and pass that path. Both sides use the current compiler.
+For a POSIX checkout, put the verified host executable at `build/hellfire`. The repository’s `./hellfire` launcher forwards ordinary commands there. `./hellfire rebuild` builds twice and replaces the installed file after the two outputs match. The standalone `rebuild` command defaults to `hellfire-stage` or `hellfire-stage.exe` and leaves the running compiler alone.
+
+### Produce the first compilers from 0.6
+
+Start on Apple Silicon. The [0.6.0-unstable release](https://github.com/levelorbit/hellfire/releases/tag/0.6.0-unstable) runs there. Verify the signed tag against an independently trusted key. The tag used for this transition points to `c3eebb10c82b43dbbc7eff6da584106c6e1aae24`. Its Ed25519 fingerprint is `SHA256:TD6p5XoChM2Hg/+talezzYYpjeIdSgVlcgPzhu2VFmE`.
+
+The [seed check](../tools/verified-seed.sh) pins the macOS ZIP to SHA-256 `07b8c85f05b9b9ebc2c93651f84e4f5f5346dedcf70c33529e84ebbe7e96697b` and its `hellfire/build/hellfirec` to `3a5e1c2bb083b1f08344b45fe61cffd8706e10d52801957505679639f719412a`. The tag authenticates source. Check the release asset separately.
+
+```sh
+git tag -v 0.6.0-unstable
+./hellfire bootstrap /path/to/extracted/hellfire/build/hellfirec
+build/hellfire rebuild --target linux-x64 -o build/hellfire-linux-x64 --json
+build/hellfire rebuild --target windows-x64 -o build/hellfire-windows-x64.exe --json
+```
+
+The [transition](../tools/transition.sh) needs Apple’s Command Line Tools or Xcode. It copies and hashes the seed before execution. The seed compiles the new driver. Apple’s assembler and linker produce a temporary macOS compiler. That compiler builds the first standalone Hellfire. With an empty tool search path, Hellfire builds two further generations. All three must match byte for byte and the last must pass the macOS code-signature check.
+
+The last two commands produce the first Linux and Windows compilers. Record the source inventory, seed identity and output hashes. Repeat the cross-build from a second verified generation. Transfer the matching files to their respective hosts and check each hash there before execution. Repeat the local three-stage build on each host. Cross-build all three targets again and compare each result with the corresponding original file.
+
+### What the checks establish
+
+The [source list](../tools/compiler.sources) fixes compilation order. Hellfire assembles the runtime, includes the standard library and model code, and writes Mach-O, ELF or PE images. The [runtime inventory](../runtime/x64.sha256) covers the x64 assembly and its C reference sources. Rebuilding assembles the checked-in source. It never needs a precompiled runtime object from the seed.
+
+Maintainers can regenerate x64 assembly with [build-runtime.sh](../tools/build-runtime.sh), Clang and Python. Review the assembly and digest changes together. The original regeneration used Apple Clang 21.0.0. A different generator can produce different assembly.
+
+Matching generations demonstrate reproducibility. A faulty seed can reproduce its own fault. Trust still rests on the authenticated source and seed, the initial Apple tools, the provenance of the runtime assembly, the operating system, libraries, hardware and verification tools. External host contracts are promises from their implementers. An ad hoc Mach-O signature lets the loader check the image. It supplies no publisher identity.
 
 ## Test the toolchain
 
@@ -33,48 +79,24 @@ Rebuild starts with the installed compiler. Each stage compiles the next one fro
 ./hellfire test
 ```
 
-The suite covers G01–G28 from language draft 0.2, both model evaluators, search and replay, native compilation, memory behavior, editor support and documentation examples.
+The [offline suite](../tests/offline.sh) copies just the executable to an empty directory. It checks applications, diagnostics, documentation, simulation, self-rebuilds and cross-builds. It then builds the compiler’s internal tests from source. On Windows run `powershell.exe -NoProfile -File tests\offline.ps1 -Candidate .\hellfire.exe` from the source root.
 
-[Documentation tests](../tests/docs.sh) compare the README plan and frontier with the delivery model, run the guide’s console examples and check the expected `ImpureRead` diagnostic. Keep the API reference in `./hellfire docs`. It shares the compiler’s checked outline with `trace` and supports `--json`.
+The development suite adds effects, provider isolation, atomic writes, size limits, measurements and object-format checks. Optional reference checks use LLVM, a C compiler and platform tools. The Apple reference suite also needs the verified 0.6 seed. Set `HELLFIRE_SEED` to its absolute path. `./hellfire reference` runs the older SDK-based driver for comparisons. Check the log for skipped tests.
 
-Commands that support `--json` produce structured reports. Exit status `0` means success, `1` means failure or no solution, `2` means invalid input and `3` means incomplete work or an unmet speedup target.
+Exit status `0` means success, `1` means failure or no solution, `2` means invalid input and `3` means incomplete work or an unmet target. Add `--json` to commands that produce structured reports.
 
 ## Measure the compiler
 
-The compiler is an ordinary Hellfire program. Combine its source files in build order.
+Run [benchmark.sh](../tools/benchmark.sh) for process measurements and in-process function trials. It writes raw observations and a CSV summary to a fresh directory. Use [the Python harness](../tools/independence_bench.py) with `--baseline` for a paired comparison against a working 0.6 checkout. On Windows use [the PowerShell harness](../tools/independence_bench.ps1). See [verification](verification.md) for the comparison method and regressions.
+
+## Stage a private build
+
+From a clean checkout or a verified source package, use a compiler built from the same revision. Set `HELLFIRE_SHA256` to its authenticated digest first.
 
 ```sh
-export LC_ALL=C
-demo=$(mktemp -d build/compiler.XXXXXXXX)
-cat compiler/*.hellfire >"$demo/compiler.hellfire"
-./hellfire optimize "$demo/compiler.hellfire" --entry main --arg 'source=fn add(a: Int, b: Int) -> Int { return a + b }' --arg entry=add
+./tools/package.sh --compiler build/hellfire --compiler-sha256 "$HELLFIRE_SHA256"
 ```
 
-This measures compilation of `add`. To compare two compilers, use `--candidate` with the other compiler’s combined source. Hellfire compares the generated assembly and diagnostics on the chosen input before timing.
+The [packager](../tools/package.py) checks the source inventory and compiler generations, then stages three executables, a source ZIP and `SHA256SUMS` in a new directory. `--evidence` adds verification, API and benchmark records. Use `--working-tree` for a private snapshot with uncommitted changes. Inspect its contents before sharing. Staging preserves existing releases and tags. Publication and publisher signing are separate steps.
 
-Run the [benchmark script](../tools/benchmark.sh) to measure six workloads and self-compilation. It prints the results directory.
-
-```sh
-./tools/benchmark.sh
-```
-
-## Package a release
-
-Use a clean checkout or an extracted Hellfire release with a verified `SOURCE.sha256` inventory. [Packaging](../tools/package.sh) stages those sources, checks the documentation and license, and bootstraps the compiler. The source and macOS archives both include the README and both guides.
-
-Keep published downloads in a separate directory. Packaging writes to `dist/`, and `--evidence` replaces archives and checksums for the same version.
-
-```sh
-./tools/package.sh
-```
-
-To test and measure the packaged build, include evidence. This also records the generated standard library reference in text and JSON.
-
-```sh
-./tools/package.sh --evidence
-(cd dist && shasum -a 256 -c SHA256SUMS)
-```
-
-The public history preserves the earlier development milestones. Their bootstrap paths, license and packaging were prepared for public distribution. Measurements from earlier builds apply only to those builds.
-
-The Hellfire compiler, including the bundled bootstrap compiler, runtime, standard library, tools, examples, tests and documentation are licensed under [Apache-2.0 WITH LLVM-exception](../LICENSE).
+Hellfire is licensed under [Apache-2.0 WITH LLVM-exception](../LICENSE).

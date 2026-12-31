@@ -1,0 +1,18 @@
+[
+  {"name":"add", "source":"examples/add.hellfire", "entry":"add", "std":false,
+   "args":["19","23"], "expected":42, "small":null},
+  {"name":"arithmetic", "source":"tools/workloads.hellfire", "entry":"arithmetic", "std":true,
+   "args":["4194304"], "expected":682169177, "small":[8192,2083107310]},
+  {"name":"labels", "source":"tools/workloads.hellfire", "entry":"labels", "std":true,
+   "args":["65536"], "expected":72090, "small":[128,141]},
+  {"name":"ledger", "source":"tools/workloads.hellfire", "entry":"ledger", "std":true,
+   "args":["32768"], "expected":34963461, "small":[80,85365]},
+  {"name":"events", "source":"tools/workloads.hellfire", "entry":"events", "std":true,
+   "args":["131072"], "expected":2886093795469, "small":[1024,176283650]},
+  {"name":"revisions", "source":"tools/workloads.hellfire", "entry":"revisions", "std":true,
+   "args":["8192"], "expected":2093568, "small":[2048,130176]},
+  {"name":"orders", "source":"tools/workloads.hellfire", "entry":"orders", "std":true,
+   "args":["1048576"], "expected":161308301, "small":[2048,304302]},
+  {"name":"search", "source":"examples/search.hellfire", "entry":"main", "std":false,
+   "args":["4096","caf\u00e9","true"], "expected":301990633, "small":null}
+]

@@ -1,0 +1,41 @@
+fn bench_graph(declared: Bool) -> Text {
+    var contract = ""
+    if declared {
+        set contract = " uses(filesystem) fails(FileError)"
+    }
+    var lines = ["host fn os_read(path: Text) -> Text"]
+    set lines = append(lines, "fn f0(x: Int) -> Int" + contract + " { if x < 0 { return byte_count(os_read(\"-\")) } return x }")
+    var i = 1
+    while i < 256 {
+        first = "fn f" + text(i) + "(x: Int) -> Int" + contract + " { if x == " + text(i) + " { "
+        set lines = append(lines, first + "return f" + text(i - 1) + "(x) } return f" + text((i - 1) / 2) + "(x) }")
+        set i = i + 1
+    }
+    return text_join(lines, "\n")
+}
+
+fn bench_validation(declared: Bool, rounds: Int, mode: Int) -> Text {
+    source = bench_graph(declared)
+    if rounds == 0 {
+        return source
+    }
+    program = analyze_file(scan(source), true)
+    var total = 0
+    var i = 0
+    while i < rounds {
+        if mode == 0 {
+            if native_types(program) {
+                set total = total + 1
+            }
+        } else if mode == 1 {
+            if native_validate(program) {
+                set total = total + 1
+            }
+        } else {
+            summaries = effects_infer(program)
+            set total = total + len(summaries[len(summaries) - 1].inferred)
+        }
+        set i = i + 1
+    }
+    return text(total)
+}

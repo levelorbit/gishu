@@ -1,6 +1,6 @@
 # Hellfire guide
 
-[Install Hellfire](../README.md#install) and run these commands from the project root. This guide uses `.hellfire`. For the published `.gi` examples, use the [0.6.0-unstable guide](https://github.com/levelorbit/hellfire/blob/0.6.0-unstable/README.md).
+[Install Hellfire](../README.md#install) and run these examples from the project root. They use the 0.7 checkout and a POSIX shell. With a standalone compiler, substitute its path for `./hellfire`. In PowerShell, use `.\hellfire.exe` and give Windows executables an `.exe` extension. For the published `.gi` examples, use the [0.6.0-unstable guide](https://github.com/levelorbit/hellfire/blob/0.6.0-unstable/README.md).
 
 ## Start with a function
 
@@ -50,7 +50,7 @@ Native functions support recursion, records, local updates with `var` and `set`,
 ./hellfire trace std/core.hellfire clamp --json
 ```
 
-`docs` uses the same checked outline as `trace FILE --outline`. With no file it finds the standard library beside the installed launcher. Relative file arguments use your current directory. For files that use other definitions, pass `--std` or `--with FILE` as you would for `trace`.
+`docs` uses the same checked outline as `trace FILE --outline`. With no file it reads the standard library embedded in the executable. Relative file arguments use your current directory. Supply a primary source file when adding `--std` or `--with FILE`. For example, `./hellfire docs examples/robot.hellfire --with examples/cube.hellfire` includes the shared definitions.
 
 Use `trace` with a declaration name for static references. For example, `clamp` calls `minimum` and `maximum`. `./hellfire lsp` serves editors over standard input and output.
 
@@ -62,6 +62,39 @@ true
 ```
 
 Hellfire source has no comments in this release. Use names, types, constraints and executable examples to express intent.
+
+## Limit services and failures
+
+Hellfire follows calls to infer which external services a function can use and which named failures can escape. To make that a promise to callers, put a contract after the return type.
+
+- `pure` allows no services or named failures.
+- `uses(clock, filesystem)` allows those two services. `fails(ClockError, FileError)` allows those two failures. Write `uses` before `fails`. Omitting either group from a contract leaves it empty.
+- With no contract, callers inherit what the function can actually reach. A redundant permission produces `RedundantEffect`. `--strict` makes that warning block the check.
+
+In [the month example](../examples/effects.hellfire), `require_month` calls `fail(InvalidMonth, "Expected a month from 1 to 12")`. Its caller also declares `fails(InvalidMonth)`. Try a bad input and inspect the path.
+
+```sh
+./hellfire docs examples/effects.hellfire
+./hellfire check examples/effects.hellfire --json
+./hellfire run examples/effects.hellfire 13 --json
+```
+
+The last command exits with status 1. `main -> require_month` explains where `InvalidMonth` can come from. A failure type is a name. The message carries the detail. Overflow, bounds checks and similar runtime faults remain possible in a `pure` function.
+
+In [the save example](../examples/providers.hellfire), `stamp` reads a clock. Change its contract to `pure` in a scratch copy. Even if the call moves into a helper, `check` and `docs` show the path to `os_now` and reject the clock and `ClockError`. The analysis includes calls in branches that might never run. JSON includes a path and source spans for each inferred effect. A runtime path marked `"path_kind":"static"` is one possible route through the source.
+
+Hellfire knows the signatures of `os_now`, `os_read` and `os_save`. It trusts declared contracts on other host functions. An unannotated external function or a one-argument `fail(message)` leaves behavior unknown. A contract that depends on that unknown behavior fails verification. In models, functions still obey the existing purity rules. Use steps for state changes.
+
+### Test a failed save
+
+```sh
+./hellfire run examples/providers.hellfire notes --with examples/provider_fakes.hellfire \
+    --provide os_now=fixed_clock --provide os_read=stored --provide os_save=decline
+```
+
+The [test providers](../examples/provider_fakes.hellfire) return time `42` and the text `original`. The save declines the expected replacement. The application reads again and prints `kept original`. It never opens the real `notes` file. Once a test substitutes a provider, it must cover every reachable host call. Each replacement must match the host signature, reach no external service and introduce no new failure type.
+
+A separate [filesystem test](../tests/providers.sh) forces a real write to fail before replacement. It checks the original bytes and looks for leftover temporary files. `os_save` returns `false` when it cannot publish the file. An invalid path containing a zero byte can raise `FileError`. Atomic replacement alone gives no guarantee that a completed write survives power loss.
 
 ## Model a change
 
@@ -153,7 +186,7 @@ All three schedules use seven turns. In `(time, energy, mechanical_wear)` order,
 ./hellfire build examples/add.hellfire --entry add --strict --no-alloc add --max-bytes 65536 --max-code-bytes 4096 -o "$demo/add"
 ```
 
-`size` accounts for linked code, constants, resources and other file bytes. `--no-alloc` checks ordinary ARM64 code and its callees for possible Hellfire allocations. A failed build limit leaves the previous output intact.
+`size` accounts for linked code, constants, resources and other file bytes. `--no-alloc` checks ordinary generated code and its callees for possible Hellfire allocations. Select the same `--target` for `check` and `build`. A failed build limit leaves the previous output intact.
 
 Save a copy before making a change. These commands start with identical files, so the expected growth is zero.
 
@@ -216,34 +249,36 @@ The first call declines the second draw and leaves 60 units. The second accepts 
 
 ## Build for a host
 
+The default target is the machine running Hellfire. `build` writes a native executable. You can copy it to a compatible machine without installing Hellfire there. See the [host requirements](development.md#host-requirements).
+
 | Profile | Output |
 | --- | --- |
-| `native` | An ARM64 application with unused functions stripped. |
-| `bare` | A freestanding object or raw ARM64 code for the supported subset. |
+| `native` | An application for `macos-arm64`, `linux-x64` or `windows-x64`. |
+| `bare` | A freestanding ARM64 object or raw ARM64 code for the supported subset. |
 | `simulate` | A packaged model with history, replay and search tools. |
 
 ```sh
-./hellfire build examples/add.hellfire --profile bare --entry add --format flat -o "$demo/add.bin"
+./hellfire build examples/add.hellfire --target macos-arm64 --profile bare --entry add --format flat -o "$demo/add.bin"
 ./hellfire build examples/guarded.hellfire --profile simulate -o "$demo/battery"
 "$demo/battery" verify
 ./hellfire build examples/add.hellfire --entry add --library -o "$demo/add.o"
 ```
 
-Bare code traps on checked faults. `--library` exports the chosen function as `g_add`. Omit `--entry` to export all functions. On macOS, link the object with the required runtime objects. Standalone macOS builds strip local symbols and suppress exports by default. Set `HELLFIRE_KEEP_SYMBOLS=1` to keep them for debugging.
+Bare code traps on checked faults. `--library` exports the chosen function as `g_add` in a Mach-O, ELF or COFF object. Omit `--entry` to export all functions. A caller linking an object must supply any referenced runtime and host functions and follow the target ABI.
 
-### Cross-compile for Windows x64
-
-Emitting C requires no Windows SDK.
+### Cross-compile an application
 
 ```sh
-./hellfire emit examples/add.hellfire --target windows-x64 --entry add >"$demo/add.c"
+./hellfire build examples/add.hellfire --entry add --target macos-arm64 -o "$demo/add-mac"
+./hellfire build examples/add.hellfire --entry add --target linux-x64 -o "$demo/add-linux"
+./hellfire build examples/add.hellfire --entry add --target windows-x64 -o "$demo/add.exe"
 ```
 
-For a Windows executable, use Clang and set `HELLFIRE_WINDOWS_SDK` to an existing xwin SDK with `crt/` and `sdk/` directories. Put `lld-link` on `PATH` or set `HELLFIRE_LLD_LINK` to the executable’s full path. `--library` produces a COFF object.
+Each executable accepts two integers. On its target, run it with `19 23` and expect `42`. Cross-compilation checks that Hellfire can produce the file. Executing it on the target also exercises the loader, calling convention and system libraries.
 
-```sh
-./hellfire build examples/add.hellfire --target windows-x64 --entry add -o "$demo/add.exe"
-```
+macOS and Linux use the same default output name. Give each target its own `-o` path. Hellfire refuses to replace an executable or object for a different target.
+
+`emit` prints ARM64 assembly or an x64 assembly listing. The x64 listing uses byte directives for encoded instructions and symbolic references for relocations. Ordinary builds encode and link in memory.
 
 ## Distribute an application
 
