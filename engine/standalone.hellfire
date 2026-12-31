@@ -467,7 +467,7 @@ fn standalone_build(args: GsArgs, source: Text, file: File, parts: AppParts, res
     }
     if args.action == "emit" {
         if model {
-            simulated = model_program(bundle_bytes(bundle, "models"), source, args.file, standalone_model_options(args))
+            simulated = model_program(bundle_bytes(bundle, "models"), source, args.file, standalone_model_options(args), target)
             return standalone_emit(args, simulated, "!gs_tool,gs_error", target)
         }
         return standalone_emit(args, program, entry, target)

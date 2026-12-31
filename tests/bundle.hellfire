@@ -64,6 +64,12 @@ fn qa_bundle_sources() -> Bool {
     if gs_find(model, "record lower") < 0 or gs_find(model, "record local") >= 0 or gs_find(model, "record host") >= 0 or gs_find(model, "\"a  b\"") < 0 {
         fail("BundleTest  Preserve model literals and transitive records with shared initials.")
     }
+    worker = "fn tu_spawn(n:Int)->Int{return process(n)}\n"
+    same = "fn tu_spawn_more()->Text{return \"fn tu_spawn(\"}\n"
+    inherited = model_inherit(worker + same, "tu_spawn")
+    if not gs_starts(inherited, "fn tu_spawn(n:Int)->Int{fail(") or not gs_ends(inherited, same) or model_inherit(same + worker, "tu_spawn") != same + slice(inherited, 0, byte_count(inherited) - byte_count(same)) {
+        fail("BundleTest  Replace only the named worker body and preserve its signature.")
+    }
     return true
 }
 

@@ -40,6 +40,13 @@ cmp battery.exe second.exe
 
 for target in linux-x64 windows-x64 macos-arm64; do
     offline ./hellfire.exe build "$source" --profile simulate --target "$target" -o "$target.exe"
+    offline ./hellfire.exe emit "$source" --profile simulate --target "$target" >"$target.s"
+    if [ "$target" = windows-x64 ]; then
+        grep -q 'g_os_run_capture' "$target.s" || { echo "Missing Windows measurement worker" >&2; exit 1; }
+    elif grep -q 'g_os_run_capture' "$target.s"; then
+        echo "Unexpected process launch in a $target model" >&2
+        exit 1
+    fi
     magic=$(od -An -tx1 -N4 "$target.exe" | tr -d ' \n')
     case "$target/$magic" in
         linux-x64/7f454c46|windows-x64/4d5a*|macos-arm64/cffaedfe) ;;

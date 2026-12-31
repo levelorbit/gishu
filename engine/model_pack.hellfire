@@ -53,16 +53,37 @@ fn model_sources(program: Program) -> List<Int> {
     return bundle_lz4_encode(link_text([], model_source_text(program)))
 }
 
-fn model_program(resource: List<Int>, source: Text, file: Text, options: List<Text>) -> Program {
+fn model_inherit(library: Text, function: Text) -> Text {
+    prefix = "fn " + function + "("
+    var start = 0
+    if not gs_starts(library, prefix) {
+        set start = text_find(library, "\n" + prefix) + 1
+        if start == 0 {
+            return library
+        }
+    }
+    body = text_find_from(library, "{", start)
+    end = text_find_from(library, "\n", start + 1)
+    if body < 0 or end <= body + 1 or byte_at(library, end - 1) != 125 {
+        fail("InvalidBundle  Expected one declaration per line.")
+    }
+    return slice(library, 0, body) + "{fail(\"InternalError  Expected inherited workers.\")}" + slice(library, end, byte_count(library))
+}
+
+fn model_program(resource: List<Int>, source: Text, file: Text, options: List<Text>, target: Text) -> Program {
     driver = gs_model_driver(source, file, options, "gs_tool")
-    return analyze_file(scan(bundle_lz4_text(resource) + driver), true)
+    var library = bundle_lz4_text(resource)
+    if target == "macos-arm64" or target == "linux-x64" {
+        set library = model_inherit(model_inherit(library, "tu_spawn"), "tu_receive")
+    }
+    return analyze_file(scan(library + driver), true)
 }
 
 fn model_compile(resource: List<Int>, source: Text, file: Text, options: List<Text>, target: Text) -> LinkSource {
     platform = standalone_target(target)
     if platform == "macos-arm64" {
-        return arm_product(compile_native(model_program(resource, source, file, options), "!gs_tool,gs_error"))
+        return arm_product(compile_native(model_program(resource, source, file, options, platform), "!gs_tool,gs_error"))
     }
-    program = model_program(resource, source, file, options)
+    program = model_program(resource, source, file, options, platform)
     return standalone_x64_unit(program, "!gs_tool,gs_error", platform)
 }
