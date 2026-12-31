@@ -2908,33 +2908,36 @@ fn ir_allocate(code: List<IrAction>, live: IrLive) -> IrAllocation {
     var stack_args = false
     var i = 0
     while i < len(code) {
+        item = code[i]
+        last = live.last[i]
         var slot = -1
-        if code[i].op == "arg" and code[i].number >= 8 and live.last[i] >= 0 {
+        if item.op == "arg" and item.number >= 8 and last >= 0 {
             set stack_args = true
         }
-        if live.last[i] == i + 1 and code[i + 1].op == "set" and code[i + 1].args[1] == i and code[i + 1].args[0] < i {
+        if last == i + 1 and code[i + 1].op == "set" and code[i + 1].args[1] == i and code[i + 1].args[0] < i {
             set slot = assigned[code[i + 1].args[0]]
-        } else if live.last[i] == i + 1 and code[i + 1].op == "ret" {
+        } else if last == i + 1 and code[i + 1].op == "ret" {
             set slot = 0
-        } else if live.last[i] >= 0 {
-            if code[i].op == "arg" and code[i].number < 8 and live.last[i] <= live.call[i] and (live.reserve_args == 0 or ir_incoming(code, i, i, live.last[i])) {
-                set slot = code[i].number
-            } else if (code[i].op == "call" or code[i].op == "parts") and live.last[i] <= live.call[i] and until[0] <= i and ir_incoming(code, i, 0, live.last[i]) {
+        } else if last >= 0 {
+            crosses_call = last > live.call[i]
+            if item.op == "arg" and item.number < 8 and not crosses_call and (live.reserve_args == 0 or ir_incoming(code, i, i, last)) {
+                set slot = item.number
+            } else if (item.op == "call" or item.op == "parts") and not crosses_call and until[0] <= i and ir_incoming(code, i, 0, last) {
                 set slot = 0
-            } else if code[i].op == "copy" {
+            } else if item.op == "copy" {
                 set slot = ir_copy_slot(code, live, assigned, i)
             }
-            if slot < 0 and code[i].op != "arg" and code[i].op != "var" and live.last[i] <= live.call[i] and (code[live.last[i]].op == "tail" or code[live.last[i]].op == "call") {
-                set slot = ir_argument_slot(code, until, i, live.last[i])
+            if slot < 0 and item.op != "arg" and item.op != "var" and not crosses_call and (code[last].op == "tail" or code[last].op == "call") {
+                set slot = ir_argument_slot(code, until, i, last)
             }
-            if slot < 0 and live.last[i] <= live.call[i] {
+            if slot < 0 and not crosses_call {
                 set slot = live.reserve_args
                 while slot < 15 and (slot == 9 or until[slot] > i) {
                     set slot = slot + 1
                 }
                 if slot == 15 {
                     set slot = -1
-                } else if code[i].op == "*" and not code[i].pure and code[i].mark != "shift" and until[slot] == i and precedence(code[live.last[i]].op) > 4 {
+                } else if item.op == "*" and not item.pure and item.mark != "shift" and until[slot] == i and precedence(code[last].op) > 4 {
                     var free = slot + 1
                     while free < 15 and (free == 9 or until[free] >= i) {
                         set free = free + 1
@@ -2954,13 +2957,13 @@ fn ir_allocate(code: List<IrAction>, live: IrLive) -> IrAllocation {
                 }
                 set highest = ir_max(highest, slot)
             }
-            if code[i].op == "var" and code[i].args[0] == i - 1 and live.last[i - 1] == i and until[slot] < i {
+            if item.op == "var" and item.args[0] == i - 1 and live.last[i - 1] == i and until[slot] < i {
                 prev = code[i - 1]
                 if prev.op == "const" or prev.op == "literal" or prev.op == "load" {
                     set assigned = put(assigned, i - 1, slot)
                 }
             }
-            set until = put(until, slot, ir_max(until[slot], live.last[i]))
+            set until = put(until, slot, ir_max(until[slot], last))
         }
         set assigned = append(assigned, slot)
         set i = i + 1
