@@ -192,24 +192,18 @@ gi_alloc:
 	.seh_stackalloc	32
 	.seh_endprologue
 	movq	%rcx, %rbx
-	cmpq	$1, %rcx
-	movabsq	$576460752303423485, %rax
-	movabsq	$1152921504606846971, %rcx
-	cmoveq	%rax, %rcx
+	xorl	%ecx, %ecx
+	cmpq	$1, %rbx
+	sete	%cl
+	addq	$3, %rcx
 	testq	%rbx, %rbx
+	cmoveq	%rbx, %rcx
 	movabsq	$9223372036854775775, %rax
-	cmovneq	%rcx, %rax
+	shrq	%cl, %rax
 	cmpq	%rax, %r8
 	ja	.LBB9_6
 	movq	%r8, %rsi
 	movq	%rdx, %rdi
-	cmpq	$1, %rbx
-	sete	%al
-	addb	$3, %al
-	xorl	%edx, %edx
-	testq	%rbx, %rbx
-	movzbl	%al, %ecx
-	cmovel	%edx, %ecx
 	movq	%r8, %rax
 	shlq	%cl, %rax
 	addq	$32, %rax
@@ -239,9 +233,7 @@ gi_alloc:
 	movl	$12, %edx
 	callq	gi_fault_line
 .LBB9_6:
-	leaq	.Lconst0(%rip), %rcx
-	movl	$9, %edx
-	callq	gi_fault_line
+	callq	gi_overflow
 	int3
 	.seh_endproc
 
@@ -288,103 +280,81 @@ gi_drop:
 	.seh_stackalloc	32
 	.seh_endprologue
 	testq	%rcx, %rcx
-	je	.LBB12_3
+	je	.LBB12_26
 	movq	(%rcx), %rax
 	cmpq	$-1, %rax
-	je	.LBB12_3
+	je	.LBB12_26
 	decq	%rax
 	movq	%rax, (%rcx)
-	je	.LBB12_7
-.LBB12_3:
+	je	.LBB12_3
+.LBB12_26:
 	xorl	%eax, %eax
 	addq	$32, %rsp
 	popq	%rsi
 	retq
 	.p2align	4
-.LBB12_4:
-	movq	gi_allocator(%rip), %rax
-	testq	%rax, %rax
-	je	.LBB12_25
-	callq	*24(%rax)
-.LBB12_6:
+.LBB12_24:
+	callq	free
+.LBB12_25:
 	movq	%rsi, %rcx
 	testq	%rsi, %rsi
-	je	.LBB12_3
-.LBB12_7:
+	je	.LBB12_26
+.LBB12_3:
 	movq	(%rcx), %rsi
 	movq	8(%rcx), %rax
 	testq	%rax, %rax
-	js	.LBB12_26
+	js	.LBB12_4
+	orq	$2, %rax
 	cmpq	$3, %rax
-	je	.LBB12_11
-	cmpq	$1, %rax
-	jne	.LBB12_4
-	movq	24(%rcx), %rax
-	testq	%rax, %rax
-	js	.LBB12_33
-.LBB12_11:
+	jne	.LBB12_22
 	cmpq	$0, 16(%rcx)
-	jle	.LBB12_4
+	jle	.LBB12_22
 	leaq	32(%rcx), %rax
 	movq	%rax, %rdx
 	xorl	%r8d, %r8d
-	jmp	.LBB12_15
-.LBB12_13:
-	btq	%r8, %r9
-	jae	.LBB12_16
-	.p2align	4
-.LBB12_14:
-	incq	%r8
-	addq	$16, %rdx
-	cmpq	16(%rcx), %r8
-	jge	.LBB12_4
-.LBB12_15:
-	movq	8(%rcx), %r9
-	cmpq	$3, %r9
-	jne	.LBB12_21
-.LBB12_16:
-	leaq	(%rax,%r8,8), %r9
-.LBB12_17:
-	movq	(%r9), %r9
-	testq	%r9, %r9
-	je	.LBB12_14
-	movq	(%r9), %r10
-	cmpq	$-1, %r10
-	je	.LBB12_14
-	decq	%r10
-	movq	%r10, (%r9)
-	jne	.LBB12_14
-	movq	%rsi, (%r9)
-	movq	%r9, %rsi
 	jmp	.LBB12_14
 	.p2align	4
 .LBB12_21:
-	testq	%r9, %r9
-	js	.LBB12_13
-	cmpq	$1, %r9
-	jne	.LBB12_14
+	incq	%r8
+	addq	$16, %rdx
+	cmpq	16(%rcx), %r8
+	jge	.LBB12_22
+.LBB12_14:
+	cmpq	$3, 8(%rcx)
+	jne	.LBB12_16
+	leaq	(%rax,%r8,8), %r9
+	jmp	.LBB12_17
+	.p2align	4
+.LBB12_16:
 	cmpq	$0, 8(%rdx)
 	movq	%rdx, %r9
-	jne	.LBB12_17
-	jmp	.LBB12_14
+	je	.LBB12_21
+.LBB12_17:
+	movq	(%r9), %r9
+	testq	%r9, %r9
+	je	.LBB12_21
+	movq	(%r9), %r10
+	cmpq	$-1, %r10
+	je	.LBB12_21
+	decq	%r10
+	movq	%r10, (%r9)
+	jne	.LBB12_21
+	movq	%rsi, (%r9)
+	movq	%r9, %rsi
+	jmp	.LBB12_21
 	.p2align	4
-.LBB12_25:
-	callq	free
+.LBB12_4:
+	cmpq	$-1, %rax
+	je	.LBB12_22
+	notq	%rax
+	leaq	32(%rcx), %rdx
 	jmp	.LBB12_6
 	.p2align	4
-.LBB12_26:
-	notq	%rax
-	testq	%rax, %rax
-	je	.LBB12_4
-.LBB12_27:
-	leaq	32(%rcx), %rdx
-	jmp	.LBB12_29
-	.p2align	4
-.LBB12_28:
+.LBB12_10:
 	leaq	-1(%rax), %r8
 	andq	%r8, %rax
-	je	.LBB12_4
-.LBB12_29:
+	je	.LBB12_22
+.LBB12_6:
 	rep	bsfq %rax, %r8
 	leal	(,%r8,8), %r9d
 	shll	$4, %r8d
@@ -392,21 +362,23 @@ gi_drop:
 	cmovsq	%r9, %r8
 	movq	(%rdx,%r8), %r8
 	testq	%r8, %r8
-	je	.LBB12_28
+	je	.LBB12_10
 	movq	(%r8), %r9
 	cmpq	$-1, %r9
-	je	.LBB12_28
+	je	.LBB12_10
 	decq	%r9
 	movq	%r9, (%r8)
-	jne	.LBB12_28
+	jne	.LBB12_10
 	movq	%rsi, (%r8)
 	movq	%r8, %rsi
-	jmp	.LBB12_28
-.LBB12_33:
-	movq	8(%rax,%rcx), %rax
+	jmp	.LBB12_10
+	.p2align	4
+.LBB12_22:
+	movq	gi_allocator(%rip), %rax
 	testq	%rax, %rax
-	jne	.LBB12_27
-	jmp	.LBB12_4
+	je	.LBB12_24
+	callq	*24(%rax)
+	jmp	.LBB12_25
 	.seh_endproc
 
 	.section	.text$013,"xr"
@@ -549,62 +521,56 @@ gi_unique:
 	movq	%rbx, %r14
 	cmovgq	%rdx, %r14
 	cmpq	$1, %rax
-	jne	.LBB18_2
+	jne	.LBB18_3
 	cmpq	24(%rsi), %r14
-	jle	.LBB18_26
-.LBB18_2:
+	jle	.LBB18_2
+.LBB18_3:
 	cmpq	%rbx, %rdx
 	setle	%cl
 	movabsq	$4611686018427387903, %rdx
 	cmpq	%rdx, %rbx
 	setg	%dl
 	orb	%cl, %dl
-	jne	.LBB18_4
+	jne	.LBB18_5
 	cmpq	$5, %rbx
 	movl	$4, %ecx
 	cmovgeq	%rbx, %rcx
 	addq	%rcx, %rcx
 	cmpq	%r14, %rcx
 	cmovgq	%rcx, %r14
-.LBB18_4:
+.LBB18_5:
 	cmpq	$1, %rax
-	jne	.LBB18_9
+	jne	.LBB18_13
 	cmpq	$0, 24(%rsi)
-	js	.LBB18_9
-	movq	gi_allocator(%rip), %rax
-	movq	8(%rsi), %rcx
-	cmpq	$1, %rcx
-	movabsq	$576460752303423485, %rdx
-	movabsq	$1152921504606846971, %r8
-	cmoveq	%rdx, %r8
-	testq	%rcx, %rcx
-	movabsq	$9223372036854775775, %rdx
-	cmovneq	%r8, %rdx
+	js	.LBB18_13
+	movq	8(%rsi), %rax
+	xorl	%ecx, %ecx
+	cmpq	$1, %rax
+	sete	%cl
+	addq	$3, %rcx
 	testq	%rax, %rax
-	je	.LBB18_29
-	cmpq	%rdx, %r14
-	ja	.LBB18_41
-	cmpq	$1, %rcx
-	sete	%dl
-	addb	$3, %dl
-	xorl	%r8d, %r8d
-	testq	%rcx, %rcx
-	movzbl	%dl, %ecx
-	cmovel	%r8d, %ecx
+	cmoveq	%rax, %rcx
+	movabsq	$9223372036854775775, %rax
+	shrq	%cl, %rax
+	cmpq	%rax, %r14
+	ja	.LBB18_35
 	movq	%r14, %rdx
 	shlq	%cl, %rdx
 	addq	$32, %rdx
+	movq	gi_allocator(%rip), %rax
 	movq	%rsi, %rcx
+	testq	%rax, %rax
+	je	.LBB18_10
 	callq	*16(%rax)
-	jmp	.LBB18_31
-.LBB18_9:
+	jmp	.LBB18_11
+.LBB18_13:
 	movq	8(%rsi), %rcx
 	movq	%rbx, %rdx
 	movq	%r14, %r8
 	callq	gi_alloc
 	movq	%rax, %rdi
 	testq	%rbx, %rbx
-	je	.LBB18_11
+	je	.LBB18_15
 	movq	8(%rsi), %rax
 	cmpq	$1, %rax
 	sete	%cl
@@ -618,86 +584,64 @@ gi_unique:
 	leaq	32(%rsi), %rdx
 	leaq	32(%rdi), %rcx
 	callq	memcpy
-.LBB18_11:
+.LBB18_15:
 	movq	8(%rsi), %rax
 	movq	%rax, %rcx
 	orq	$2, %rcx
 	cmpq	$3, %rcx
-	jne	.LBB18_27
+	jne	.LBB18_26
 	testq	%rbx, %rbx
-	jle	.LBB18_28
+	jle	.LBB18_33
 	movq	%rdi, %rax
 	addq	$32, %rax
 	xorl	%ecx, %ecx
 	movq	%rax, %rdx
-	jmp	.LBB18_16
-.LBB18_14:
-	btq	%rcx, %r8
-	jae	.LBB18_17
+	jmp	.LBB18_18
 	.p2align	4
-.LBB18_15:
+.LBB18_25:
 	incq	%rcx
 	addq	$16, %rdx
-	cmpq	%rcx, %rbx
-	je	.LBB18_28
-.LBB18_16:
-	movq	8(%rdi), %r8
-	cmpq	$3, %r8
-	jne	.LBB18_22
-.LBB18_17:
-	leaq	(%rax,%rcx,8), %r8
+	decq	%rbx
+	je	.LBB18_33
 .LBB18_18:
-	movq	(%r8), %r8
-	testq	%r8, %r8
-	je	.LBB18_15
-	movq	(%r8), %r9
-	cmpq	$-1, %r9
-	je	.LBB18_15
-	incq	%r9
-	jo	.LBB18_40
-	movq	%r9, (%r8)
-	jmp	.LBB18_15
+	cmpq	$3, 8(%rdi)
+	jne	.LBB18_20
+	leaq	(%rax,%rcx,8), %r8
+	jmp	.LBB18_21
 	.p2align	4
-.LBB18_22:
-	testq	%r8, %r8
-	js	.LBB18_14
-	cmpq	$1, %r8
-	jne	.LBB18_15
+.LBB18_20:
 	cmpq	$0, 8(%rdx)
 	movq	%rdx, %r8
-	jne	.LBB18_18
-	jmp	.LBB18_15
-.LBB18_26:
+	je	.LBB18_25
+.LBB18_21:
+	movq	(%r8), %r8
+	testq	%r8, %r8
+	je	.LBB18_25
+	movq	(%r8), %r9
+	cmpq	$-1, %r9
+	je	.LBB18_25
+	incq	%r9
+	jo	.LBB18_35
+	movq	%r9, (%r8)
+	jmp	.LBB18_25
+.LBB18_2:
 	movq	%rsi, %rdi
-	jmp	.LBB18_33
-.LBB18_27:
+	jmp	.LBB18_34
+.LBB18_26:
 	cmpq	$-2, %rax
-	jle	.LBB18_34
-.LBB18_28:
+	jle	.LBB18_27
+.LBB18_33:
 	movq	%rsi, %rcx
 	callq	gi_drop
-	jmp	.LBB18_33
-.LBB18_29:
-	cmpq	%rdx, %r14
-	ja	.LBB18_41
-	cmpq	$1, %rcx
-	sete	%al
-	addb	$3, %al
-	xorl	%edx, %edx
-	testq	%rcx, %rcx
-	movzbl	%al, %ecx
-	cmovel	%edx, %ecx
-	movq	%r14, %rdx
-	shlq	%cl, %rdx
-	addq	$32, %rdx
-	movq	%rsi, %rcx
+	jmp	.LBB18_34
+.LBB18_10:
 	callq	realloc
-.LBB18_31:
+.LBB18_11:
 	movq	%rax, %rdi
 	testq	%rax, %rax
-	je	.LBB18_42
+	je	.LBB18_36
 	movq	%r14, 24(%rdi)
-.LBB18_33:
+.LBB18_34:
 	movq	%rdi, %rax
 	addq	$40, %rsp
 	popq	%rbx
@@ -705,33 +649,29 @@ gi_unique:
 	popq	%rsi
 	popq	%r14
 	retq
-.LBB18_34:
+.LBB18_27:
 	notq	%rax
-	jmp	.LBB18_37
+	jmp	.LBB18_28
 	.p2align	4
-.LBB18_35:
+.LBB18_31:
 	movq	%rdx, (%rcx)
-.LBB18_36:
+.LBB18_32:
 	leaq	-1(%rax), %rcx
 	andq	%rcx, %rax
-	je	.LBB18_28
-.LBB18_37:
+	je	.LBB18_33
+.LBB18_28:
 	rep	bsfq %rax, %rcx
 	movq	32(%rdi,%rcx,8), %rcx
 	testq	%rcx, %rcx
-	je	.LBB18_36
+	je	.LBB18_32
 	movq	(%rcx), %rdx
 	cmpq	$-1, %rdx
-	je	.LBB18_36
+	je	.LBB18_32
 	incq	%rdx
-	jno	.LBB18_35
-.LBB18_40:
+	jno	.LBB18_31
+.LBB18_35:
 	callq	gi_overflow
-.LBB18_41:
-	leaq	.Lconst0(%rip), %rcx
-	movl	$9, %edx
-	callq	gi_fault_line
-.LBB18_42:
+.LBB18_36:
 	leaq	.Lconst2(%rip), %rcx
 	movl	$12, %edx
 	callq	gi_fault_line
@@ -1375,9 +1315,7 @@ gi_pair:
 	movq	%r8, 16(%rdx,%rax,8)
 	jmp	.LBB25_8
 .LBB25_41:
-	leaq	.Lconst0(%rip), %rcx
-	movl	$9, %edx
-	callq	gi_fault_line
+	callq	gi_overflow
 .LBB25_42:
 	leaq	.Lconst2(%rip), %rcx
 	movl	$12, %edx
@@ -1390,10 +1328,6 @@ gi_pair:
 	.p2align	4
 gi_valid_utf8:
 	.seh_proc	gi_valid_utf8
-	pushq	%r15
-	.seh_pushreg	%r15
-	pushq	%r14
-	.seh_pushreg	%r14
 	pushq	%rsi
 	.seh_pushreg	%rsi
 	pushq	%rdi
@@ -1402,77 +1336,72 @@ gi_valid_utf8:
 	.seh_pushreg	%rbx
 	.seh_endprologue
 	testq	%rdx, %rdx
-	je	.LBB26_15
+	je	.LBB26_1
 	movq	%rcx, %r8
-	xorl	%r9d, %r9d
-	movl	$2, %r10d
-	jmp	.LBB26_3
-	.p2align	4
-.LBB26_2:
-	addq	%rcx, %r9
-	cmpq	%rdx, %r9
-	jae	.LBB26_15
-.LBB26_3:
-	movzbl	(%r8,%r9), %r11d
-	movl	$1, %ecx
-	testb	%r11b, %r11b
-	jns	.LBB26_2
-	cmpb	$-16, %r11b
-	movl	$4, %ecx
-	sbbl	$0, %ecx
-	cmpb	$-32, %r11b
-	cmovbl	%r10d, %ecx
-	leal	11(%r11), %esi
-	xorl	%eax, %eax
-	cmpb	$-51, %sil
-	jb	.LBB26_16
-	movq	%rdx, %rsi
-	subq	%r9, %rsi
-	cmpq	%rcx, %rsi
-	jb	.LBB26_16
-	movl	$127, %ebx
-	shrl	%cl, %ebx
-	leaq	(%r8,%r9), %r14
-	andl	%r11d, %ebx
-	movl	$1, %r15d
+	movl	$2, %r9d
+.LBB26_4:
+	movzbl	(%r8), %r10d
+	testb	%r10b, %r10b
+	js	.LBB26_7
+	incq	%r8
+	decq	%rdx
+	jmp	.LBB26_6
 	.p2align	4
 .LBB26_7:
-	movl	%ebx, %esi
-	movzbl	(%r14,%r15), %ebx
-	cmpb	$-65, %bl
-	jg	.LBB26_16
-	movl	%esi, %edi
-	shll	$6, %edi
-	andl	$63, %ebx
-	orl	%edi, %ebx
-	incq	%r15
-	cmpq	%r15, %rcx
-	jne	.LBB26_7
-	andb	$-16, %r11b
-	cmpb	$-32, %r11b
-	jne	.LBB26_11
-	cmpl	$2048, %edi
-	jb	.LBB26_16
-.LBB26_11:
+	cmpb	$-16, %r10b
+	movl	$4, %ecx
+	sbbl	$0, %ecx
+	cmpb	$-32, %r10b
+	cmovbl	%r9d, %ecx
+	leal	11(%r10), %r11d
+	xorl	%eax, %eax
+	cmpb	$-51, %r11b
+	jb	.LBB26_2
+	subq	%rcx, %rdx
+	jb	.LBB26_2
+	movl	$127, %edi
+	shrl	%cl, %edi
+	andl	%r10d, %edi
+	movl	$1, %ebx
+	.p2align	4
+.LBB26_10:
+	movl	%edi, %r11d
+	movzbl	(%r8,%rbx), %edi
+	cmpb	$-65, %dil
+	jg	.LBB26_2
+	movl	%r11d, %esi
+	shll	$6, %esi
+	andl	$63, %edi
+	orl	%esi, %edi
+	incq	%rbx
+	cmpq	%rbx, %rcx
+	jne	.LBB26_10
+	andb	$-16, %r10b
+	cmpb	$-32, %r10b
+	jne	.LBB26_14
+	cmpl	$2048, %esi
+	jb	.LBB26_2
+.LBB26_14:
 	cmpl	$4, %ecx
-	jne	.LBB26_13
-	cmpl	$65536, %edi
-	jb	.LBB26_16
-.LBB26_13:
-	cmpl	$1114111, %edi
-	ja	.LBB26_16
-	andl	$67108832, %esi
-	cmpl	$864, %esi
-	jne	.LBB26_2
-	jmp	.LBB26_16
-.LBB26_15:
-	movl	$1, %eax
+	jne	.LBB26_16
+	cmpl	$65536, %esi
+	jb	.LBB26_2
 .LBB26_16:
+	cmpl	$1114111, %esi
+	ja	.LBB26_2
+	andl	$67108832, %r11d
+	cmpl	$864, %r11d
+	je	.LBB26_2
+	addq	%rcx, %r8
+.LBB26_6:
+	testq	%rdx, %rdx
+	jne	.LBB26_4
+.LBB26_1:
+	movl	$1, %eax
+.LBB26_2:
 	popq	%rbx
 	popq	%rdi
 	popq	%rsi
-	popq	%r14
-	popq	%r15
 	retq
 	.seh_endproc
 
@@ -1481,110 +1410,48 @@ gi_valid_utf8:
 	.p2align	4
 gi_string:
 	.seh_proc	gi_string
-	pushq	%r14
-	.seh_pushreg	%r14
 	pushq	%rsi
 	.seh_pushreg	%rsi
 	pushq	%rdi
 	.seh_pushreg	%rdi
 	pushq	%rbx
 	.seh_pushreg	%rbx
-	subq	$40, %rsp
-	.seh_stackalloc	40
+	subq	$32, %rsp
+	.seh_stackalloc	32
 	.seh_endprologue
-	testq	%rdx, %rdx
-	je	.LBB27_1
-	movq	%rcx, %rsi
-	xorl	%eax, %eax
-	movl	$2, %r8d
-	jmp	.LBB27_3
-	.p2align	4
-.LBB27_4:
-	addq	%rcx, %rax
-	cmpq	%rdx, %rax
-	jae	.LBB27_5
-.LBB27_3:
-	movzbl	(%rsi,%rax), %r9d
-	movl	$1, %ecx
-	testb	%r9b, %r9b
-	jns	.LBB27_4
-	cmpb	$-16, %r9b
-	movl	$4, %ecx
-	sbbl	$0, %ecx
-	cmpb	$-32, %r9b
-	cmovbl	%r8d, %ecx
-	leal	11(%r9), %r10d
-	cmpb	$-51, %r10b
-	jb	.LBB27_18
-	movq	%rdx, %r10
-	subq	%rax, %r10
-	cmpq	%rcx, %r10
-	jb	.LBB27_18
-	movl	$127, %edi
-	shrl	%cl, %edi
-	leaq	(%rsi,%rax), %rbx
-	andl	%r9d, %edi
-	movl	$1, %r14d
-	.p2align	4
-.LBB27_10:
-	movl	%edi, %r10d
-	movzbl	(%rbx,%r14), %edi
-	cmpb	$-65, %dil
-	jg	.LBB27_18
-	movl	%r10d, %r11d
-	shll	$6, %r11d
-	andl	$63, %edi
-	orl	%r11d, %edi
-	incq	%r14
-	cmpq	%r14, %rcx
-	jne	.LBB27_10
-	andb	$-16, %r9b
-	cmpb	$-32, %r9b
-	jne	.LBB27_14
-	cmpl	$2048, %r11d
-	jb	.LBB27_18
-.LBB27_14:
-	cmpl	$4, %ecx
-	jne	.LBB27_16
-	cmpl	$65536, %r11d
-	jb	.LBB27_18
-.LBB27_16:
-	cmpl	$1114111, %r11d
-	ja	.LBB27_18
-	andl	$67108832, %r10d
-	cmpl	$864, %r10d
-	jne	.LBB27_4
-.LBB27_18:
-	leaq	.Lconst6(%rip), %rcx
-	movl	$12, %edx
-	callq	gi_fault_line
-.LBB27_5:
-	testq	%rdx, %rdx
-	js	.LBB27_6
+	movq	%rdx, %rsi
+	movq	%rcx, %rdi
+	callq	gi_valid_utf8
+	testl	%eax, %eax
+	je	.LBB27_6
+	testq	%rsi, %rsi
+	js	.LBB27_7
+	je	.LBB27_3
 	xorl	%ecx, %ecx
-	movq	%rdx, %rbx
-	movq	%rdx, %r8
-	callq	gi_alloc
-	movq	%rax, %rdi
-	leaq	32(%rax), %rcx
 	movq	%rsi, %rdx
-	movq	%rbx, %r8
+	movq	%rsi, %r8
+	callq	gi_alloc
+	movq	%rax, %rbx
+	leaq	32(%rax), %rcx
+	movq	%rdi, %rdx
+	movq	%rsi, %r8
 	callq	memcpy
-	jmp	.LBB27_20
-.LBB27_1:
-	leaq	gi_sequence.empty(%rip), %rdi
-.LBB27_20:
-	movq	%rdi, %rax
-	addq	$40, %rsp
+	jmp	.LBB27_5
+.LBB27_3:
+	leaq	gi_sequence.empty(%rip), %rbx
+.LBB27_5:
+	movq	%rbx, %rax
+	addq	$32, %rsp
 	popq	%rbx
 	popq	%rdi
 	popq	%rsi
-	popq	%r14
 	retq
 .LBB27_6:
-	leaq	.Lconst0(%rip), %rcx
-	movl	$9, %edx
+	leaq	.Lconst6(%rip), %rcx
+	movl	$12, %edx
 	callq	gi_fault_line
+.LBB27_7:
+	callq	gi_overflow
 	int3
 	.seh_endproc
 
@@ -1751,7 +1618,7 @@ gi_slice:
 	jmp	.LBB30_11
 .LBB30_7:
 	subq	%rbx, %rdi
-	js	.LBB30_13
+	js	.LBB30_12
 	jne	.LBB30_10
 	leaq	gi_sequence.empty(%rip), %rsi
 	jmp	.LBB30_11
@@ -1777,10 +1644,6 @@ gi_slice:
 .LBB30_3:
 	xorl	%esi, %esi
 	jmp	.LBB30_11
-.LBB30_13:
-	leaq	.Lconst0(%rip), %rcx
-	movl	$9, %edx
-	callq	gi_fault_line
 .LBB30_12:
 	callq	gi_overflow
 	int3
@@ -2061,9 +1924,7 @@ gi_text_int:
 	cmpq	$25, %r9
 	jl	.LBB34_6
 .LBB34_10:
-	leaq	.Lconst0(%rip), %rcx
-	movl	$9, %edx
-	callq	gi_fault_line
+	callq	gi_overflow
 	int3
 	.seh_endproc
 
@@ -3923,7 +3784,7 @@ gi_case:
 	cmpq	$-1, %rax
 	je	.LBB52_61
 	incq	%rax
-	jo	.LBB52_66
+	jo	.LBB52_62
 	movq	%rax, (%r14)
 	jmp	.LBB52_61
 .LBB52_3:
@@ -4278,9 +4139,7 @@ gi_case:
 	popq	%r15
 	retq
 .LBB52_62:
-	leaq	.Lconst0(%rip), %rcx
-	movl	$9, %edx
-	callq	gi_fault_line
+	callq	gi_overflow
 .LBB52_63:
 	leaq	.Lconst19(%rip), %rcx
 	movl	$13, %edx
@@ -4293,8 +4152,6 @@ gi_case:
 	leaq	.Lconst2(%rip), %rcx
 	movl	$12, %edx
 	callq	gi_fault_line
-.LBB52_66:
-	callq	gi_overflow
 	int3
 	.seh_endproc
 
@@ -4347,19 +4204,19 @@ gi_normalize:
 	testq	%rsi, %rsi
 	jle	.LBB56_1
 	.p2align	4
-.LBB56_4:
+.LBB56_6:
 	cmpb	$0, (%rbx,%rax)
 	js	.LBB56_1
 	incq	%rax
 	cmpq	%rax, %rsi
-	jne	.LBB56_4
-	jmp	.LBB56_6
+	jne	.LBB56_6
+	jmp	.LBB56_8
 .LBB56_1:
 	cmpq	%rsi, %rax
 	jne	.LBB56_2
-.LBB56_6:
+.LBB56_8:
 	testq	%r14, %r14
-	je	.LBB56_7
+	je	.LBB56_9
 	movq	(%r14), %rax
 	cmpq	$-1, %rax
 	je	.LBB56_48
@@ -4370,7 +4227,7 @@ gi_normalize:
 .LBB56_2:
 	movl	$2147483648, %eax
 	cmpq	%rax, %rsi
-	jge	.LBB56_3
+	jge	.LBB56_49
 	movl	%edx, %edi
 	leaq	gi_normal_once(%rip), %rcx
 	leaq	gi_load_normalize(%rip), %rdx
@@ -4378,7 +4235,7 @@ gi_normalize:
 	xorl	%r9d, %r9d
 	callq	InitOnceExecuteOnce
 	testl	%eax, %eax
-	je	.LBB56_50
+	je	.LBB56_5
 	movl	%edi, %eax
 	leaq	gi_forms(%rip), %rcx
 	movq	(%rcx,%rax,8), %rax
@@ -4397,16 +4254,16 @@ gi_normalize:
 	andps	%xmm1, %xmm0
 	movmskps	%xmm0, %ecx
 	testl	%ecx, %ecx
-	jne	.LBB56_50
+	jne	.LBB56_5
 	movl	$0, 52(%rsp)
 	leaq	52(%rsp), %rdi
 	movq	%rdi, %rcx
 	callq	*%rax
 	cmpl	$0, 52(%rsp)
-	jg	.LBB56_50
+	jg	.LBB56_5
 	movq	%rax, %r14
 	testq	%rax, %rax
-	je	.LBB56_50
+	je	.LBB56_5
 	movl	$0, 60(%rsp)
 	movl	$0, 56(%rsp)
 	movslq	%esi, %rcx
@@ -4416,7 +4273,7 @@ gi_normalize:
 	je	.LBB56_17
 	callq	*(%rax)
 	jmp	.LBB56_18
-.LBB56_7:
+.LBB56_9:
 	xorl	%r14d, %r14d
 	jmp	.LBB56_48
 .LBB56_17:
@@ -4424,7 +4281,7 @@ gi_normalize:
 .LBB56_18:
 	movq	%rax, %r15
 	testq	%rax, %rax
-	je	.LBB56_51
+	je	.LBB56_50
 	movq	%rdi, 40(%rsp)
 	movl	%esi, 32(%rsp)
 	leaq	60(%rsp), %r8
@@ -4433,7 +4290,7 @@ gi_normalize:
 	movq	%rbx, %r9
 	callq	*gi_from_utf8(%rip)
 	cmpl	$0, 52(%rsp)
-	jg	.LBB56_50
+	jg	.LBB56_5
 	movl	60(%rsp), %r12d
 	jmp	.LBB56_21
 	.p2align	4
@@ -4454,7 +4311,7 @@ gi_normalize:
 .LBB56_24:
 	movq	%rax, %rbx
 	testq	%rax, %rax
-	je	.LBB56_51
+	je	.LBB56_50
 	movl	$0, 52(%rsp)
 	movl	60(%rsp), %r8d
 	movq	%rdi, 40(%rsp)
@@ -4464,7 +4321,7 @@ gi_normalize:
 	movq	%rbx, %r9
 	callq	*gi_transform(%rip)
 	testl	%eax, %eax
-	js	.LBB56_3
+	js	.LBB56_49
 	movl	%eax, %ebp
 	movq	gi_allocator(%rip), %rax
 	cmpl	%r12d, %ebp
@@ -4484,14 +4341,14 @@ gi_normalize:
 	callq	*24(%rax)
 	cmpl	%r12d, %ebp
 	jle	.LBB56_35
-	jmp	.LBB56_50
+	jmp	.LBB56_5
 .LBB56_33:
 	callq	free
 	cmpl	%r12d, %ebp
-	jg	.LBB56_50
+	jg	.LBB56_5
 .LBB56_35:
 	cmpl	$0, 52(%rsp)
-	jg	.LBB56_50
+	jg	.LBB56_5
 	leaq	gi_sequence.empty(%rip), %r12
 	leaq	56(%rsp), %r15
 	.p2align	4
@@ -4515,7 +4372,7 @@ gi_normalize:
 	callq	*gi_to_utf8(%rip)
 	movl	56(%rsp), %eax
 	testl	%eax, %eax
-	js	.LBB56_3
+	js	.LBB56_49
 	cmpl	%esi, %eax
 	jle	.LBB56_42
 	cmpl	$15, 52(%rsp)
@@ -4532,15 +4389,15 @@ gi_normalize:
 	callq	*24(%rax)
 	cmpl	$0, 52(%rsp)
 	jle	.LBB56_46
-	jmp	.LBB56_50
+	jmp	.LBB56_5
 .LBB56_44:
 	callq	free
 	cmpl	$0, 52(%rsp)
-	jg	.LBB56_50
+	jg	.LBB56_5
 .LBB56_46:
 	movslq	56(%rsp), %rax
 	cmpl	%esi, %eax
-	jg	.LBB56_50
+	jg	.LBB56_5
 	movq	%rax, 16(%r14)
 .LBB56_48:
 	movq	%r14, %rax
@@ -4553,20 +4410,16 @@ gi_normalize:
 	popq	%r14
 	popq	%r15
 	retq
-.LBB56_3:
-	leaq	.Lconst0(%rip), %rcx
-	movl	$9, %edx
-	callq	gi_fault_line
-.LBB56_51:
+.LBB56_49:
+	callq	gi_overflow
+.LBB56_50:
 	leaq	.Lconst2(%rip), %rcx
 	movl	$12, %edx
 	callq	gi_fault_line
-.LBB56_50:
+.LBB56_5:
 	leaq	.Lconst19(%rip), %rcx
 	movl	$13, %edx
 	callq	gi_fault_line
-.LBB56_49:
-	callq	gi_overflow
 	int3
 	.seh_endproc
 
@@ -4604,38 +4457,39 @@ gi_arg_int:
 	.seh_stackalloc	40
 	.seh_endprologue
 	movabsq	$-9223372036854775808, %r8
-	movzbl	(%rcx), %r9d
+	movb	(%rcx), %r9b
 	leaq	-1(%r8), %r10
 	xorl	%edx, %edx
 	cmpb	$45, %r9b
 	sete	%dl
 	cmoveq	%r8, %r10
-	movzbl	(%rcx,%rdx), %eax
+	movb	(%rcx,%rdx), %al
 	testb	%al, %al
-	je	.LBB60_6
+	je	.LBB60_7
 	leaq	(%rdx,%rcx), %r11
 	incq	%r11
 	xorl	%ecx, %ecx
-	movabsq	$-3689348814741910323, %rsi
-	.p2align	4
+	movl	$10, %esi
 .LBB60_2:
+	testb	%al, %al
+	je	.LBB60_6
 	movzbl	%al, %eax
 	addl	$-48, %eax
 	cmpl	$9, %eax
-	ja	.LBB60_6
+	ja	.LBB60_7
 	movl	%eax, %edi
 	movq	%r10, %rax
 	subq	%rdi, %rax
-	mulq	%rsi
-	shrq	$3, %rdx
-	cmpq	%rdx, %rcx
-	ja	.LBB60_6
-	leaq	(%rcx,%rcx,4), %rax
-	leaq	(%rdi,%rax,2), %rcx
-	movzbl	(%r11), %eax
+	xorl	%edx, %edx
+	divq	%rsi
+	cmpq	%rax, %rcx
+	ja	.LBB60_7
+	imulq	$10, %rcx, %rcx
+	addq	%rdi, %rcx
+	movb	(%r11), %al
 	incq	%r11
-	testb	%al, %al
-	jne	.LBB60_2
+	jmp	.LBB60_2
+.LBB60_6:
 	movq	%rcx, %rax
 	negq	%rax
 	cmpb	$45, %r9b
@@ -4646,7 +4500,7 @@ gi_arg_int:
 	popq	%rdi
 	popq	%rsi
 	retq
-.LBB60_6:
+.LBB60_7:
 	leaq	.Lconst20(%rip), %rcx
 	movl	$13, %edx
 	callq	gi_fault_line
@@ -4658,28 +4512,29 @@ gi_arg_int:
 	.p2align	4
 gi_arg_bool:
 	.seh_proc	gi_arg_bool
-	pushq	%rsi
-	.seh_pushreg	%rsi
-	subq	$32, %rsp
-	.seh_stackalloc	32
+	subq	$40, %rsp
+	.seh_stackalloc	40
 	.seh_endprologue
-	movq	%rcx, %rsi
-	leaq	.Lconst21(%rip), %rdx
-	callq	strcmp
-	testl	%eax, %eax
-	je	.LBB61_1
-	leaq	.Lconst22(%rip), %rdx
-	movq	%rsi, %rcx
-	callq	strcmp
-	testl	%eax, %eax
+	movb	(%rcx), %dl
+	cmpb	$116, %dl
+	leaq	.Lconst21(%rip), %r8
+	leaq	.Lconst22(%rip), %rax
+	cmoveq	%r8, %rax
+	xorl	%r8d, %r8d
+	movl	%edx, %r9d
+.LBB61_2:
+	cmpb	(%rax,%r8), %r9b
 	jne	.LBB61_5
-	xorl	%eax, %eax
-	jmp	.LBB61_4
-.LBB61_1:
-	movl	$1, %eax
+	testb	%r9b, %r9b
+	je	.LBB61_4
+	movb	1(%rcx,%r8), %r9b
+	incq	%r8
+	jmp	.LBB61_2
 .LBB61_4:
-	addq	$32, %rsp
-	popq	%rsi
+	xorl	%eax, %eax
+	cmpb	$116, %dl
+	sete	%al
+	addq	$40, %rsp
 	retq
 .LBB61_5:
 	leaq	.Lconst23(%rip), %rcx
@@ -5324,7 +5179,6 @@ gi_fail:
 
 	.section	.text$080,"xr"
 	.globl	gi_arity
-	.p2align	4
 gi_arity:
 	.seh_proc	gi_arity
 	subq	$40, %rsp
@@ -5338,7 +5192,6 @@ gi_arity:
 
 	.section	.text$081,"xr"
 	.globl	gi_bounds
-	.p2align	4
 gi_bounds:
 	.seh_proc	gi_bounds
 	subq	$40, %rsp
@@ -5352,7 +5205,6 @@ gi_bounds:
 
 	.section	.text$082,"xr"
 	.globl	gi_stack
-	.p2align	4
 gi_stack:
 	.seh_proc	gi_stack
 	subq	$40, %rsp
@@ -5545,167 +5397,120 @@ gi_arg_text:
 	.seh_pushreg	%rsi
 	pushq	%rdi
 	.seh_pushreg	%rdi
+	pushq	%rbp
+	.seh_pushreg	%rbp
 	pushq	%rbx
 	.seh_pushreg	%rbx
-	subq	$48, %rsp
-	.seh_stackalloc	48
+	subq	$40, %rsp
+	.seh_stackalloc	40
 	.seh_endprologue
-	movq	%rcx, %rsi
-	leaq	.Lconst28(%rip), %rdx
-	callq	strcmp
-	testl	%eax, %eax
-	je	.LBB76_1
-	movq	%rsi, %rcx
+	movq	%rcx, %rdi
+	cmpb	$45, (%rcx)
+	jne	.LBB76_7
+	cmpb	$0, 1(%rdi)
+	je	.LBB76_2
+.LBB76_7:
+	movq	%rdi, %rcx
 	callq	strlen
-	movq	%rsi, %rcx
+	movq	%rax, %rbx
+	movq	%rdi, %rcx
 	movq	%rax, %rdx
-	addq	$48, %rsp
-	popq	%rbx
-	popq	%rdi
-	popq	%rsi
-	popq	%r14
-	popq	%r15
-	jmp	gi_string
-.LBB76_1:
+	callq	gi_valid_utf8
+	testl	%eax, %eax
+	je	.LBB76_18
+	testq	%rbx, %rbx
+	js	.LBB76_21
+	je	.LBB76_10
+	xorl	%ecx, %ecx
+	movq	%rbx, %rdx
+	movq	%rbx, %r8
+	callq	gi_alloc
+	movq	%rax, %rsi
+	leaq	32(%rax), %rcx
+	movq	%rdi, %rdx
+	movq	%rbx, %r8
+	callq	memcpy
+	jmp	.LBB76_20
+.LBB76_10:
 	leaq	gi_sequence.empty(%rip), %rsi
-	xorl	%ebx, %ebx
-	leaq	47(%rsp), %rdi
-	.p2align	4
+	jmp	.LBB76_20
 .LBB76_2:
-	movq	24(%rsi), %rdx
-	cmpq	%rdx, %rbx
-	jne	.LBB76_3
+	leaq	39(%rsp), %rdi
+	movl	$1, %r15d
 	movl	$1, %edx
 	movq	%rdi, %rcx
 	callq	gi_read_stdin
 	testq	%rax, %rax
-	js	.LBB76_35
-	je	.LBB76_16
+	js	.LBB76_16
+	movq	%rax, %r14
+	leaq	gi_sequence.empty(%rip), %rsi
+	movb	$1, %bpl
+	xorl	%ebx, %ebx
+	jmp	.LBB76_4
+	.p2align	4
+.LBB76_6:
+	leaq	32(%rsi), %rcx
+.LBB76_15:
+	addq	%r14, %rbx
+	movq	%rbx, 16(%rsi)
+	movq	24(%rsi), %rdx
+	addq	%rbx, %rcx
+	subq	%rbx, %rdx
+	sete	%bpl
+	cmoveq	%r15, %rdx
+	cmoveq	%rdi, %rcx
+	callq	gi_read_stdin
+	movq	%rax, %r14
+	testq	%rax, %rax
+	js	.LBB76_16
+.LBB76_4:
+	testq	%r14, %r14
+	je	.LBB76_17
+	testb	$1, %bpl
+	je	.LBB76_6
 	testq	%rbx, %rbx
-	je	.LBB76_7
+	je	.LBB76_12
 	movq	%rbx, %rdx
 	incq	%rdx
-	jo	.LBB76_36
-	js	.LBB76_37
-	cmpq	24(%rsi), %rdx
-	jle	.LBB76_12
-.LBB76_11:
+	jno	.LBB76_14
+	jmp	.LBB76_21
+.LBB76_12:
+	movl	$16384, %edx
+.LBB76_14:
 	movq	%rsi, %rcx
 	callq	gi_unique
 	movq	%rax, %rsi
-.LBB76_12:
-	movzbl	47(%rsp), %eax
-	leaq	32(%rsi), %r14
+	movzbl	39(%rsp), %eax
 	movb	%al, 32(%rsi,%rbx)
-	incq	%rbx
-	movq	%rbx, 16(%rsi)
-	movq	24(%rsi), %rdx
-	jmp	.LBB76_13
-	.p2align	4
-.LBB76_3:
-	leaq	32(%rsi), %r14
-.LBB76_13:
-	subq	%rbx, %rdx
-	leaq	(%r14,%rbx), %rcx
-	callq	gi_read_stdin
-	testq	%rax, %rax
-	js	.LBB76_35
-	je	.LBB76_17
-	addq	%rax, %rbx
-	movq	%rbx, 16(%rsi)
-	jmp	.LBB76_2
-.LBB76_7:
-	movl	$16384, %edx
-	cmpq	24(%rsi), %rdx
-	jg	.LBB76_11
-	jmp	.LBB76_12
-.LBB76_16:
-	leaq	32(%rsi), %r14
+	movq	%rsi, %rcx
+	addq	$32, %rcx
+	jmp	.LBB76_15
 .LBB76_17:
-	testq	%rbx, %rbx
-	je	.LBB76_21
-	xorl	%eax, %eax
-	movl	$2, %edx
-	jmp	.LBB76_19
-	.p2align	4
+	leaq	32(%rsi), %rcx
+	movq	%rbx, %rdx
+	callq	gi_valid_utf8
+	testl	%eax, %eax
+	je	.LBB76_18
 .LBB76_20:
-	addq	%rcx, %rax
-	cmpq	%rbx, %rax
-	jae	.LBB76_21
-.LBB76_19:
-	movzbl	(%r14,%rax), %r8d
-	movl	$1, %ecx
-	testb	%r8b, %r8b
-	jns	.LBB76_20
-	cmpb	$-16, %r8b
-	movl	$4, %ecx
-	sbbl	$0, %ecx
-	cmpb	$-32, %r8b
-	cmovbl	%edx, %ecx
-	leal	11(%r8), %r9d
-	cmpb	$-51, %r9b
-	jb	.LBB76_33
-	movq	%rbx, %r9
-	subq	%rax, %r9
-	cmpq	%rcx, %r9
-	jb	.LBB76_33
-	movl	$127, %r11d
-	shrl	%cl, %r11d
-	leaq	(%r14,%rax), %rdi
-	andl	%r8d, %r11d
-	movl	$1, %r15d
-	.p2align	4
-.LBB76_25:
-	movl	%r11d, %r9d
-	movzbl	(%rdi,%r15), %r11d
-	cmpb	$-65, %r11b
-	jg	.LBB76_33
-	movl	%r9d, %r10d
-	shll	$6, %r10d
-	andl	$63, %r11d
-	orl	%r10d, %r11d
-	incq	%r15
-	cmpq	%r15, %rcx
-	jne	.LBB76_25
-	andb	$-16, %r8b
-	cmpb	$-32, %r8b
-	jne	.LBB76_29
-	cmpl	$2048, %r10d
-	jb	.LBB76_33
-.LBB76_29:
-	cmpl	$4, %ecx
-	jne	.LBB76_31
-	cmpl	$65536, %r10d
-	jb	.LBB76_33
-.LBB76_31:
-	cmpl	$1114111, %r10d
-	ja	.LBB76_33
-	andl	$67108832, %r9d
-	cmpl	$864, %r9d
-	jne	.LBB76_20
-.LBB76_33:
-	leaq	.Lconst6(%rip), %rcx
-	movl	$12, %edx
-	callq	gi_fault_line
-.LBB76_21:
 	movq	%rsi, %rax
-	addq	$48, %rsp
+	addq	$40, %rsp
 	popq	%rbx
+	popq	%rbp
 	popq	%rdi
 	popq	%rsi
 	popq	%r14
 	popq	%r15
 	retq
-.LBB76_35:
-	leaq	.Lconst29(%rip), %rcx
+.LBB76_16:
+	leaq	.Lconst28(%rip), %rcx
 	movl	$10, %edx
 	callq	gi_fault_line
-.LBB76_37:
-	leaq	.Lconst3(%rip), %rcx
-	movl	$7, %edx
-	callq	gi_fault_line
-.LBB76_36:
+.LBB76_21:
 	callq	gi_overflow
+.LBB76_18:
+	leaq	.Lconst6(%rip), %rcx
+	movl	$12, %edx
+	callq	gi_fault_line
 	int3
 	.seh_endproc
 
@@ -5851,7 +5656,7 @@ gi_cli:
 	movl	$12, %edx
 	callq	gi_fault_line
 .LBB78_15:
-	leaq	.Lconst29(%rip), %rcx
+	leaq	.Lconst28(%rip), %rcx
 	movl	$10, %edx
 	callq	gi_fault_line
 	int3
@@ -5917,14 +5722,14 @@ gi_load_icu:
 	subq	$48, %rsp
 	.seh_stackalloc	48
 	.seh_endprologue
-	leaq	.Lconst30(%rip), %rcx
+	leaq	.Lconst29(%rip), %rcx
 	xorl	%edx, %edx
 	movl	$2048, %r8d
 	callq	LoadLibraryExW
 	testq	%rax, %rax
 	je	.LBB80_4
 	movq	%rax, %rsi
-	leaq	.Lconst31(%rip), %rdx
+	leaq	.Lconst30(%rip), %rdx
 	movq	%rax, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -5932,7 +5737,7 @@ gi_load_icu:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst32(%rip), %rdx
+	leaq	.Lconst31(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -5940,7 +5745,7 @@ gi_load_icu:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst33(%rip), %rdx
+	leaq	.Lconst32(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -5948,7 +5753,7 @@ gi_load_icu:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst34(%rip), %rdx
+	leaq	.Lconst33(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -5956,7 +5761,7 @@ gi_load_icu:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst35(%rip), %rdx
+	leaq	.Lconst34(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -5982,7 +5787,7 @@ gi_load_icu:
 	testl	%ecx, %ecx
 	jne	.LBB80_4
 	movl	$0, 40(%rsp)
-	leaq	.Lconst36(%rip), %rcx
+	leaq	.Lconst35(%rip), %rcx
 	leaq	40(%rsp), %r8
 	xorl	%edx, %edx
 	callq	*%rax
@@ -6012,14 +5817,14 @@ gi_load_normalize:
 	subq	$48, %rsp
 	.seh_stackalloc	48
 	.seh_endprologue
-	leaq	.Lconst30(%rip), %rcx
+	leaq	.Lconst29(%rip), %rcx
 	xorl	%edx, %edx
 	movl	$2048, %r8d
 	callq	LoadLibraryExW
 	testq	%rax, %rax
 	je	.LBB81_2
 	movq	%rax, %rsi
-	leaq	.Lconst37(%rip), %rdx
+	leaq	.Lconst36(%rip), %rdx
 	movq	%rax, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -6027,7 +5832,7 @@ gi_load_normalize:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst38(%rip), %rdx
+	leaq	.Lconst37(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -6035,7 +5840,7 @@ gi_load_normalize:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst39(%rip), %rdx
+	leaq	.Lconst38(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -6043,7 +5848,7 @@ gi_load_normalize:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst40(%rip), %rdx
+	leaq	.Lconst39(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -6051,7 +5856,7 @@ gi_load_normalize:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst41(%rip), %rdx
+	leaq	.Lconst40(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -6059,7 +5864,7 @@ gi_load_normalize:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst42(%rip), %rdx
+	leaq	.Lconst41(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -6067,7 +5872,7 @@ gi_load_normalize:
 	leaq	40(%rsp), %rdx
 	movl	$8, %r8d
 	callq	memcpy
-	leaq	.Lconst43(%rip), %rdx
+	leaq	.Lconst42(%rip), %rdx
 	movq	%rsi, %rcx
 	callq	GetProcAddress
 	movq	%rax, 40(%rsp)
@@ -6201,102 +6006,98 @@ gi_read_stdin.end:
 
 	.section	.rdata$112,"dr"
 .Lconst28:
-	.asciz	"-"
-
-	.section	.rdata$113,"dr"
-.Lconst29:
 	.asciz	"ReadError\n"
 
-	.section	.bss$114,"bw"
+	.section	.bss$113,"bw"
 	.globl	gi_argc
 	.p2align	2
 gi_argc:
 	.long	0
 
-	.section	.bss$115,"bw"
+	.section	.bss$114,"bw"
 	.globl	gi_argv
 	.p2align	3
 gi_argv:
 	.quad	0
 
-	.section	.rdata$116,"dr"
+	.section	.rdata$115,"dr"
 .Lconst1:
 	.asciz	"DivideByZero\n"
 
-	.section	.rdata$117,"dr"
+	.section	.rdata$116,"dr"
 .Lconst2:
 	.asciz	"OutOfMemory\n"
 
-	.section	.rdata$118,"dr"
+	.section	.rdata$117,"dr"
 .Lconst6:
 	.asciz	"InvalidUtf8\n"
 
-	.section	.rdata$119,"dr"
+	.section	.rdata$118,"dr"
 .Lconst9:
 	.asciz	"Utf8Boundary\n"
 
-	.section	.bss$120,"bw"
+	.section	.bss$119,"bw"
 	.p2align	3
 gi_icu_once:
 	.quad	0
 
-	.section	.bss$121,"bw"
+	.section	.bss$120,"bw"
 	.p2align	3
 gi_map_open:
 	.quad	0
 
-	.section	.bss$122,"bw"
+	.section	.bss$121,"bw"
 	.p2align	3
 gi_map_close:
 	.quad	0
 
-	.section	.bss$123,"bw"
+	.section	.bss$122,"bw"
 	.p2align	3
 gi_map_lower:
 	.quad	0
 
-	.section	.bss$124,"bw"
+	.section	.bss$123,"bw"
 	.p2align	3
 gi_map_upper:
 	.quad	0
 
-	.section	.bss$125,"bw"
+	.section	.bss$124,"bw"
 	.p2align	3
 gi_map_fold:
 	.quad	0
 
-	.section	.rdata$126,"dr"
+	.section	.rdata$125,"dr"
 .Lconst19:
 	.asciz	"UnicodeError\n"
 
-	.section	.bss$127,"bw"
+	.section	.bss$126,"bw"
 	.p2align	3
 gi_case_context:
 	.quad	0
 
+	.section	.rdata$127,"dr"
+.Lconst30:
+	.asciz	"ucasemap_open"
+
 	.section	.rdata$128,"dr"
 .Lconst31:
-	.asciz	"ucasemap_open"
+	.asciz	"ucasemap_close"
 
 	.section	.rdata$129,"dr"
 .Lconst32:
-	.asciz	"ucasemap_close"
+	.asciz	"ucasemap_utf8ToLower"
 
 	.section	.rdata$130,"dr"
 .Lconst33:
-	.asciz	"ucasemap_utf8ToLower"
+	.asciz	"ucasemap_utf8ToUpper"
 
 	.section	.rdata$131,"dr"
 .Lconst34:
-	.asciz	"ucasemap_utf8ToUpper"
-
-	.section	.rdata$132,"dr"
-.Lconst35:
 	.asciz	"ucasemap_utf8FoldCase"
 
-	.section	.rdata$133,"dr"
+	.section	.rdata$132,"dr"
 	.p2align	1
-.Lconst30:
+.Lconst29:
 	.short	105
 	.short	99
 	.short	117
@@ -6306,68 +6107,68 @@ gi_case_context:
 	.short	108
 	.short	0
 
-	.section	.rdata$134,"dr"
-.Lconst36:
+	.section	.rdata$133,"dr"
+.Lconst35:
 	.zero	1
 
-	.section	.rdata$135,"dr"
+	.section	.rdata$134,"dr"
 	.p2align	1
 .Lconst18:
 	.zero	2
 
-	.section	.bss$136,"bw"
+	.section	.bss$135,"bw"
 	.p2align	3
 gi_normal_once:
 	.quad	0
 
-	.section	.bss$137,"bw"
+	.section	.bss$136,"bw"
 	.p2align	4
 gi_forms:
 	.zero	32
 
-	.section	.bss$138,"bw"
+	.section	.bss$137,"bw"
 	.p2align	3
 gi_transform:
 	.quad	0
 
-	.section	.bss$139,"bw"
+	.section	.bss$138,"bw"
 	.p2align	3
 gi_from_utf8:
 	.quad	0
 
-	.section	.bss$140,"bw"
+	.section	.bss$139,"bw"
 	.p2align	3
 gi_to_utf8:
 	.quad	0
 
+	.section	.rdata$140,"dr"
+.Lconst36:
+	.asciz	"unorm2_getNFCInstance"
+
 	.section	.rdata$141,"dr"
 .Lconst37:
-	.asciz	"unorm2_getNFCInstance"
+	.asciz	"unorm2_getNFDInstance"
 
 	.section	.rdata$142,"dr"
 .Lconst38:
-	.asciz	"unorm2_getNFDInstance"
+	.asciz	"unorm2_getNFKCInstance"
 
 	.section	.rdata$143,"dr"
 .Lconst39:
-	.asciz	"unorm2_getNFKCInstance"
+	.asciz	"unorm2_getNFKDInstance"
 
 	.section	.rdata$144,"dr"
 .Lconst40:
-	.asciz	"unorm2_getNFKDInstance"
+	.asciz	"unorm2_normalize"
 
 	.section	.rdata$145,"dr"
 .Lconst41:
-	.asciz	"unorm2_normalize"
+	.asciz	"u_strFromUTF8"
 
 	.section	.rdata$146,"dr"
 .Lconst42:
-	.asciz	"u_strFromUTF8"
-
-	.section	.rdata$147,"dr"
-.Lconst43:
 	.asciz	"u_strToUTF8"
 
-	.section	.rdata$148,"dr"
+	.section	.rdata$147,"dr"
 .Lconst25:
 	.asciz	"WriteError\n"

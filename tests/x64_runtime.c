@@ -5,6 +5,7 @@
 extern GiWord gi_arg_int(const char *), gi_arg_bool(const char *), gi_arg_text(const char *);
 extern GiWord gi_enter(void);
 extern void gi_leave(void);
+extern _Noreturn void gi_arity(void);
 extern _Noreturn void gi_stack(void);
 extern GiWord gi_add(GiWord, GiWord), gi_div(GiWord, GiWord), gi_mod(GiWord, GiWord);
 extern GiWord gi_put(GiWord, GiWord, GiWord, GiWord), gi_equal(GiWord, GiWord);
@@ -138,6 +139,11 @@ static void values(void) {
     gi_words(packed)[0] = one;
     gi_words(packed)[1] = two;
     check(gi_equal(tagged, packed));
+    GiWord mixed = gi_put(gi_retain(tagged), 0, 7, 0);
+    check(gi_at(mixed, 0) == 7 && gi_at(tagged, 0) == one && gi_at(mixed, 1) == two);
+    check(gi_header(one)->refs == 2 && gi_header(two)->refs == 3);
+    gi_drop(mixed);
+    check(gi_header(one)->refs == 2 && gi_header(two)->refs == 2);
     gi_drop(tagged);
     expect_text(gi_text_join(packed, sep), "one/two");
     gi_drop(packed);
@@ -148,7 +154,11 @@ static void values(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "bool")) return (int)gi_arg_bool(argv[2]);
     if (argc == 2) {
+        if (!strcmp(argv[1], "arity")) gi_arity();
+        if (!strcmp(argv[1], "huge-record"))
+            return (int)gi_sequence(GI_RECORD, INT64_MAX / (GiWord)sizeof(GiField));
         if (!strcmp(argv[1], "coarse") || !strcmp(argv[1], "frozen") ||
             !strcmp(argv[1], "backwards") || !strcmp(argv[1], "unstable")) {
             int unstable = !strcmp(argv[1], "unstable");
@@ -186,6 +196,8 @@ int main(int argc, char **argv) {
     check(gi_arg_int("-9223372036854775808") == INT64_MIN);
     check(gi_arg_int("9223372036854775807") == INT64_MAX);
     check(gi_arg_bool("true") == 1 && gi_arg_bool("false") == 0);
+    expect_text(gi_arg_text(""), "");
+    expect_text(gi_arg_text("--"), "--");
     for (int i = 0; i < 100000; ++i) {
         check(gi_enter());
         gi_leave();

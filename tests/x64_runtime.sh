@@ -31,6 +31,10 @@ reject() {
 }
 
 reject Overflow overflow
+reject Overflow huge-record
+for arg in "" t tru truex fals falsex True; do
+    reject 'Expected Bool' bool "$arg"
+done
 reject DivideByZero divide
 reject Overflow div-min
 reject Overflow mod-min
@@ -42,6 +46,10 @@ reject Utf8Boundary slice-boundary
 reject Bounds slice-order
 reject UserFailure fail
 reject Handled handled
+reject 'Arity: wrong number of arguments' arity
+reject 'Expected Int' ''
+reject 'Expected Int' '+1'
+reject 'Expected Int' '12a'
 reject 'Expected Int' 9223372036854775808
 reject 'Expected Int' -9223372036854775809
 reject 'ClockError  Nonpositive sample duration' frozen

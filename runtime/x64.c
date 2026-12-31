@@ -178,7 +178,7 @@ static int gi_interrupted(void) {
 
 /* A terminal expects UTF-16 on Windows. Pipes and files always carry
    exact UTF-8 bytes, including embedded NULs and LF line endings. */
-GiWord gi_write(int fd, const void *buffer, size_t count) {
+GI_NOINLINE GiWord gi_write(int fd, const void *buffer, size_t count) {
     const char *p = buffer;
 #ifdef _WIN32
     void *handle = GetStdHandle((DWORD)(-10 - fd));
@@ -229,9 +229,9 @@ _Noreturn void gi_fail(GiWord message) {
     gi_fault_line("\n", 1);
 }
 
-_Noreturn void gi_arity(void) { gi_fault("Arity: wrong number of arguments"); }
-_Noreturn void gi_bounds(void) { gi_fault("Bounds"); }
-_Noreturn void gi_stack(void) { gi_fault("StackLimit"); }
+GI_COLD _Noreturn void gi_arity(void) { gi_fault("Arity: wrong number of arguments"); }
+GI_COLD _Noreturn void gi_bounds(void) { gi_fault("Bounds"); }
+GI_COLD _Noreturn void gi_stack(void) { gi_fault("StackLimit"); }
 
 /* Called at guarded Hellfire entries. Leave room to report the error. */
 static uintptr_t gi_floor;
@@ -299,23 +299,19 @@ intptr_t gi_read_stdin(void *p, size_t count) {
 }
 
 GiWord gi_arg_text(const char *arg) {
-    if (strcmp(arg, "-")) return gi_string(arg, strlen(arg));
+    if (arg[0] != '-' || arg[1]) return gi_string(arg, strlen(arg));
     GiWord value = gi_sequence(GI_TEXT, 0), size = 0;
     for (;;) {
-        /* Don't double a full buffer just to discover that input ended. */
-        if (size == gi_header(value)->capacity) {
-            unsigned char first;
-            intptr_t n = gi_read_stdin(&first, 1);
-            if (n < 0) gi_fault("ReadError");
-            if (!n) break;
-            value = gi_reserve(value, size ? gi_add(size, 1) : 16384);
-            gi_data(value)[size++] = first;
-            gi_header(value)->length = size;
-        }
+        /* Probe full buffers before growing, even on the first byte. */
         size_t room = (size_t)(gi_header(value)->capacity - size);
-        intptr_t n = gi_read_stdin(gi_data(value) + size, room);
+        unsigned char first;
+        intptr_t n = gi_read_stdin(room ? gi_data(value) + size : &first, room ? room : 1);
         if (n < 0) gi_fault("ReadError");
         if (!n) break;
+        if (!room) {
+            value = gi_unique(value, size ? gi_add(size, 1) : 16384);
+            gi_data(value)[size] = first;
+        }
         size += n;
         gi_header(value)->length = size;
     }

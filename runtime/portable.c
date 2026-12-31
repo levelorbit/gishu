@@ -191,7 +191,7 @@ GI_ENTRY GiWord gi_mod(GiWord a, GiWord b) {
 #else
 GI_LOCAL void gi_divisor(GiWord a, GiWord b) {
     if (!b) gi_fault("DivideByZero");
-    if (b == -1 && a == INT64_MIN) gi_fault("Overflow");
+    if (b == -1 && a == INT64_MIN) gi_overflow();
 }
 GI_ENTRY GiWord gi_div(GiWord a, GiWord b) { gi_divisor(a, b); return a / b; }
 GI_ENTRY GiWord gi_mod(GiWord a, GiWord b) { gi_divisor(a, b); return a % b; }
@@ -226,14 +226,19 @@ GI_LOCAL void *gi_memory(size_t bytes) {
     return p;
 }
 
+/* Byte, word and tagged-field widths are powers of two. */
+GI_LOCAL unsigned gi_stride_shift(GiWord kind) {
+    return kind == GI_TEXT ? 0 : GI_IS_TAGGED(kind) ? 4 : 3;
+}
+
 GI_LOCAL size_t gi_stride(GiWord kind) {
-    return kind == GI_TEXT ? 1 : GI_IS_TAGGED(kind) ? sizeof(GiField) : sizeof(GiWord);
+    return (size_t)1 << gi_stride_shift(kind);
 }
 
 GI_LOCAL size_t gi_size(GiWord kind, GiWord capacity) {
-    size_t width = gi_stride(kind);
-    if ((uint64_t)capacity > (INT64_MAX - sizeof(GiHeader)) / width) gi_fault("Overflow");
-    return sizeof(GiHeader) + (size_t)capacity * width;
+    unsigned shift = gi_stride_shift(kind);
+    if ((uint64_t)capacity > (INT64_MAX - sizeof(GiHeader)) >> shift) gi_overflow();
+    return sizeof(GiHeader) + ((size_t)capacity << shift);
 }
 
 GI_LOCAL GI_NOINLINE GiWord gi_alloc(GiWord kind, GiWord length, GiWord capacity) {
@@ -261,13 +266,17 @@ GI_API GiWord gi_retain(GiWord value) {
     return value;
 }
 
-GI_LOCAL GiWord gi_child(GiWord base, GiWord i) {
+/* Called while traversing a reference list or a tagged record. */
+GI_LOCAL GiWord gi_ref_value(GiWord base, GiWord i) {
     if (gi_header(base)->kind == GI_REFS) return gi_words(base)[i];
-    if (GI_PRIVATE(gi_header(base)->kind))
-        return ((~gi_header(base)->kind >> i) & 1) ? gi_words(base)[i] : 0;
-    if (GI_IS_TAGGED(gi_header(base)->kind) && gi_fields(base)[i].reference)
-        return gi_fields(base)[i].value;
-    return 0;
+    return gi_fields(base)[i].reference ? gi_fields(base)[i].value : 0;
+}
+
+GI_LOCAL GiWord gi_child(GiWord base, GiWord i) {
+    GiWord kind = gi_header(base)->kind;
+    if (kind == GI_REFS) return gi_words(base)[i];
+    if (GI_PRIVATE(kind)) return ((~kind >> i) & 1) ? gi_words(base)[i] : 0;
+    return GI_IS_TAGGED(kind) ? gi_ref_value(base, i) : 0;
 }
 
 #ifdef GI_PATCHES
@@ -368,6 +377,12 @@ GI_LOCAL unsigned gi_ref_slot(uint64_t refs) {
 #endif
 }
 
+#ifdef GI_GROUPS
+#define GI_TAGGED_GROUP(h) (GI_IS_TAGGED((h)->kind) && (h)->capacity < 0)
+#else
+#define GI_TAGGED_GROUP(h) 0
+#endif
+
 /* Once a count reaches zero it can hold the next pending free. */
 GI_API GI_NOINLINE GiWord gi_drop(GiWord value) {
     GiHeader *head = gi_header(value);
@@ -386,7 +401,7 @@ GI_API GI_NOINLINE GiWord gi_drop(GiWord value) {
         }
 #endif
 #if defined(GI_PACKED_RECORDS) || defined(GI_TAGGED_GROUPS)
-        if (GI_PRIVATE(h->kind) || (GI_IS_TAGGED(h->kind) && h->capacity < 0)) {
+        if (GI_PRIVATE(h->kind) || GI_TAGGED_GROUP(h)) {
             uint64_t mask = GI_PRIVATE(h->kind) ? (uint64_t)~h->kind : (uint64_t)gi_block(h)->kind;
             for (uint64_t refs = mask; refs; refs &= refs - 1) {
                 unsigned i = gi_ref_slot(refs);
@@ -401,7 +416,7 @@ GI_API GI_NOINLINE GiWord gi_drop(GiWord value) {
 #pragma clang loop unroll(disable)
 #endif
             for (GiWord i = 0; i < h->length; ++i)
-                head = gi_release_child(head, gi_child(gi_word(h), i));
+                head = gi_release_child(head, gi_ref_value(gi_word(h), i));
         }
 #ifdef GI_GROUPS
         if (h->capacity < 0) {
@@ -441,7 +456,8 @@ GI_LOCAL GI_NOINLINE GiWord gi_unique(GiWord value, GiWord required) {
     }
 #endif
     if (h->refs == 1 && h->capacity >= 0) {
-        GiHeader *p = (GiHeader *)gi_realloc(h, gi_size(h->kind, capacity));
+        size_t bytes = gi_size(h->kind, capacity);
+        GiHeader *p = (GiHeader *)gi_realloc(h, bytes);
         if (!p) gi_fault("OutOfMemory");
         p->capacity = capacity;
         return gi_word(p);
@@ -449,7 +465,7 @@ GI_LOCAL GI_NOINLINE GiWord gi_unique(GiWord value, GiWord required) {
     GiWord copy = gi_alloc(h->kind, n, capacity);
     if (n) memcpy(gi_data(copy), gi_data(value), (size_t)n * gi_stride(h->kind));
     if (h->kind == GI_REFS || GI_IS_TAGGED(h->kind)) {
-        for (GiWord i = 0; i < n; ++i) gi_retain(gi_child(copy, i));
+        for (GiWord i = 0; i < n; ++i) gi_retain(gi_ref_value(copy, i));
     } else if (GI_PRIVATE(h->kind)) {
         for (uint64_t refs = (uint64_t)~h->kind; refs; refs &= refs - 1)
             gi_retain(gi_words(copy)[gi_ref_slot(refs)]);
@@ -716,7 +732,7 @@ GI_LOCAL int gi_pair(GiPairs *q, GiWord a, GiWord b) {
     if (q->count == q->capacity / 2) {
         GiPair *old = q->pending;
         size_t previous = q->capacity;
-        if (previous > SIZE_MAX / sizeof(GiPair) / 2) gi_fault("Overflow");
+        if (previous > SIZE_MAX / sizeof(GiPair) / 2) gi_overflow();
         q->capacity *= 2;
         q->pending = (GiPair *)gi_calloc(q->capacity, sizeof(GiPair));
         if (!q->pending) gi_fault("OutOfMemory");
@@ -777,18 +793,19 @@ GI_LOCAL unsigned gi_decode(const unsigned char *p, size_t remaining, size_t *wi
 }
 
 GI_LOCAL GiWord gi_bytes(const void *p, size_t count) {
-    if (count > INT64_MAX) gi_fault("Overflow");
+    if (count > INT64_MAX) gi_overflow();
     GiWord value = gi_sequence(GI_TEXT, (GiWord)count);
     if (count) memcpy(gi_data(value), p, count);
     return value;
 }
 
-GI_ENTRY int gi_valid_utf8(const unsigned char *data, size_t count) {
-    for (size_t i = 0; i < count;) {
-        if (data[i] < 128) { ++i; continue; }
+GI_ENTRY GI_NOINLINE int gi_valid_utf8(const unsigned char *data, size_t count) {
+    while (count) {
+        if (*data < 128) { ++data; --count; continue; }
         size_t width;
-        if (gi_try_decode(data + i, count - i, &width) == UINT_MAX) return 0;
-        i += width;
+        if (gi_try_decode(data, count, &width) == UINT_MAX) return 0;
+        data += width;
+        count -= width;
     }
     return 1;
 }
@@ -1642,7 +1659,7 @@ extern int32_t ucasemap_utf8FoldCase(const UCaseMap *, char *, int32_t, const ch
 #endif
 
 GI_LOCAL GiWord gi_unicode_case(GiWord value, int mode) {
-    if (gi_byte_count(value) > INT32_MAX) gi_fault("Overflow");
+    if (gi_byte_count(value) > INT32_MAX) gi_overflow();
     int32_t n = (int32_t)gi_byte_count(value);
     const char *input = (const char *)gi_data(value);
 #if defined(GI_LINUX_ICU)
@@ -1671,7 +1688,7 @@ GI_LOCAL GiWord gi_unicode_case(GiWord value, int mode) {
         error = 0;
         int32_t written = (mode == 2 ? gi_map_fold : mode ? gi_map_upper : gi_map_lower)(
             ctx, (char *)gi_data(out), capacity, input, n, &error);
-        if (written < 0) gi_fault("Overflow");
+        if (written < 0) gi_overflow();
         if (error == 15 && written > capacity) {
             gi_drop(out);
             capacity = written;
@@ -1766,7 +1783,7 @@ GI_LOCAL GiWord gi_normalize(GiWord value, int form) {
     const unsigned char *data = gi_data(value);
     while (i < length && data[i] < 128) ++i;
     if (i == length) return gi_retain(value);
-    if (length > INT32_MAX) gi_fault("Overflow");
+    if (length > INT32_MAX) gi_overflow();
 #if defined(GI_LINUX_ICU)
     gi_linux_icu();
 #elif defined(_WIN32)
@@ -1786,7 +1803,7 @@ GI_LOCAL GiWord gi_normalize(GiWord value, int form) {
         mapped = (GiUnit *)gi_memory((size_t)capacity * sizeof(GiUnit));
         error = 0;
         size = gi_transform(norm, input, units, mapped, capacity, &error);
-        if (size < 0) gi_fault("Overflow");
+        if (size < 0) gi_overflow();
         if (error != 15 || size <= capacity) break;
         gi_free(mapped);
         capacity = size;
@@ -1797,7 +1814,7 @@ GI_LOCAL GiWord gi_normalize(GiWord value, int form) {
         error = 0;
         GiWord out = gi_sequence(GI_TEXT, n);
         gi_to_utf8((char *)gi_data(out), n, &bytes, mapped, size, &error);
-        if (bytes < 0) gi_fault("Overflow");
+        if (bytes < 0) gi_overflow();
         if (error == 15 && bytes > n) {
             gi_drop(out);
             n = bytes;
@@ -1852,7 +1869,7 @@ GI_LOCAL void gi_cli_done(GiArgs args) {
 #endif
 }
 
-GI_ENTRY GiWord gi_arg_int(const char *arg) {
+GI_ENTRY GI_BOUNDARY GiWord gi_arg_int(const char *arg) {
     int negative = *arg == '-';
     const unsigned char *p = (const unsigned char *)arg + negative;
     uint64_t value = 0, limit = (uint64_t)INT64_MAX + (unsigned)negative;
@@ -1866,10 +1883,13 @@ GI_ENTRY GiWord gi_arg_int(const char *arg) {
     return negative ? -(GiWord)value : (GiWord)value;
 }
 
-GI_ENTRY GiWord gi_arg_bool(const char *arg) {
-    if (!strcmp(arg, "true")) return 1;
-    if (!strcmp(arg, "false")) return 0;
-    gi_fault("Expected Bool");
+GI_ENTRY GI_BOUNDARY GiWord gi_arg_bool(const char *arg) {
+    int value = *arg == 't';
+    const char *word = value ? "true" : "false";
+    do {
+        if (*arg++ != *word) gi_fault("Expected Bool");
+    } while (*word++);
+    return value;
 }
 
 #ifndef GI_NATIVE_X64
@@ -1882,7 +1902,7 @@ GI_LOCAL GiWord gi_arg_text(const char *arg) {
             /* Confirm there is more input before growing, even on the first byte. */
             int byte = fgetc(stdin);
             if (byte == EOF) break;
-            if (capacity > INT64_MAX / 2) gi_fault("Overflow");
+            if (capacity > INT64_MAX / 2) gi_overflow();
             capacity = capacity ? capacity * 2 : 4096;
             text = (GiHeader *)gi_realloc(text, sizeof *text + capacity);
             if (!text) gi_fault("OutOfMemory");
