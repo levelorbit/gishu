@@ -273,8 +273,11 @@ fn standalone_emit(args: GsArgs, program: Program, entry: Text, target: Text) ->
     }
     library = gs_flag(args, "library")
     if target == "macos-arm64" {
-        assembly = standalone_arm_assembly(program, entry, gs_opt(args, "variant"), library)
-        return gs_deliver(GsOutput(0, assembly), false)
+        var assembly = standalone_arm_assembly(program, entry, gs_opt(args, "variant"), library)
+        if not gs_ends(assembly, "\n") {
+            set assembly = assembly + "\n"
+        }
+        return os_print(1, assembly)
     }
     windows = target == "windows-x64"
     return gs_deliver(GsOutput(0, x64_listing(x64_unit(program, entry, library or entry == "", windows), windows)), false)
