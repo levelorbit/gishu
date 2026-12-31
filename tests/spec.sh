@@ -11,6 +11,8 @@ test_program() {
     shift
     cat compiler/*.hellfire engine/*.hellfire "$@" >"$sandbox/test.hellfire"
     build/hellfirec - "@$target" <"$sandbox/test.hellfire" >"$sandbox/test.s"
+    # Match the standalone linker's empty resource table for unit executables.
+    printf '\n.section __TEXT,__const\n.p2align 3\n.globl _gi_bundle\n_gi_bundle:\n.quad 0\n' >>"$sandbox/test.s"
     xcrun as -arch arm64 "$sandbox/test.s" -o "$sandbox/test.o"
     xcrun ld -arch arm64 -syslibroot "$sdk" -platform_version macos 14.0 14.0 -dead_strip -lSystem \
         -o "$sandbox/test" "$sandbox/test.o" "$sandbox/host.o" "$sandbox/values.o" "$sandbox/arena.o" "$sandbox/measure.o" "$sandbox/trial.o" "$sandbox/service.o" "$sandbox/darwin.o"
