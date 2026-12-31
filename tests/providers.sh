@@ -100,6 +100,12 @@ fn main() -> Int { return os_now() }
 GI
 reject 'main -> relay -> fixture' "$cli" run --provide os_now=relay nested.hellfire
 equal 73 "$cli" run --with test_clock.hellfire --provide os_now=relay --provide fixture=answer nested.hellfire
+printf 'fn amount() -> Int pure { return total(73) }\n' >amounts.hellfire
+cat "$root/examples/totals.hellfire" >>amounts.hellfire
+equal 2628 "$cli" run --variant series --with amounts.hellfire --provide os_now=relay --provide fixture=amount nested.hellfire
+equal 2628 "$cli" call --variant stream+series --with amounts.hellfire --provide os_now=relay --provide fixture=amount nested.hellfire main
+reject 'main -> relay -> fixture' "$cli" run --variant stream --with amounts.hellfire --provide os_now=relay nested.hellfire
+reject ExpectedDeclaration "$cli" build --variant series --with amounts.hellfire nested.hellfire -o deployed
 sed 's/ pure$//' nested.hellfire >unknown.hellfire
 reject UnknownEffect "$cli" run --json --provide os_now=relay unknown.hellfire
 grep -Fq '"evidence":"unverified"' out && grep -Fq '"path":["relay","fixture"]' out ||

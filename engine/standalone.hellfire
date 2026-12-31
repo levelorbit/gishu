@@ -225,7 +225,7 @@ fn standalone_application(args: GsArgs, file: File, parts: AppParts, entry: Text
     variant = gs_opt(args, "variant")
     if app_source_variant(variant) {
         var export = "!"
-        if gs_flag(args, "library") {
+        if allow {
             set export = entry
         }
         valid = native_validate(program)
