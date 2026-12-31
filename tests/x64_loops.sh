@@ -48,13 +48,25 @@ fn counted(n: Int) -> Int {
     while i < n {
         alias = i
         if alias % 7 == 0 {
-            set total = total + i
+            set total = total + alias
         } else if 0 != alias % 4 {
             set total = total - 1
         }
         set i = i + 1
     }
     return total
+}
+
+fn copied_index(n: Int, seed: Int) -> Int {
+    var copy = seed
+    var i = 0
+    while i < n {
+        set copy = i
+        if copy % 3 == 0 { set copy = copy + seed }
+        else { set copy = copy - seed }
+        set i = i + 1
+    }
+    return copy
 }
 
 fn upper_period(limit: Int, seed: Int) -> Int {
@@ -237,6 +249,7 @@ fn main(mode: Int, n: Int, limit: Int) -> Int {
     if mode == 27 { return balance(n) }
     if mode == 28 { return skipped(n) }
     if mode == 29 { return reset(n, limit) }
+    if mode == 30 { return copied_index(n, limit) }
     a = 0 == n % 12
     b = n % 3 != 0
     if a { return 1 }
@@ -342,6 +355,11 @@ check 6 28 3 0
 check 6 29 "$max" 5
 reject Overflow 29 "$max" "$max"
 reject Overflow 29 "$max" "$min"
+# The gate copies the index into a mutable variable that remains live after the loop.
+check 41 30 0 41
+check 44 30 4 41
+check -37 30 5 41
+reject Overflow 30 4 "$max"
 reject Bounds 14 8 -1
 reject Bounds 14 8 3
 reject Bounds 15 0 0
