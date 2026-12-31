@@ -146,6 +146,10 @@ fn x64_aggregate(scope: X64Scope, term: IrTerm, top: Int) -> X64Value {
 }
 
 fn x64_logical(scope: X64Scope, term: IrTerm, top: Int) -> X64Value {
+    interval = x64_interval(scope, term, top)
+    if len(interval) > 0 {
+        return X64Value(interval, x64_slot(top), false, false, false)
+    }
     var tests: List<IrTerm> = []
     var head = term
     while head.op == "and" or head.op == "or" {
@@ -223,6 +227,9 @@ fn x64_operation(program: Program, term: IrTerm, top: Int, args: List<X64Arg>) -
     if op == "+" and term.kind == "Text" {
         return x64_call(top, "gi_concat", args)
     }
+    if op == "-" and x64_nonnegative_value(program.file, term.args[0]) and x64_nonnegative_value(program.file, term.args[1]) {
+        return X64Op(op, top, args, 0, "safe")
+    }
     if (op == "/" or op == "%") and args[1].slot == -1 and args[1].number > 0 and args[1].number <= 2147483647 {
         return X64Op(op, top, [args[0]], args[1].number, "")
     }
@@ -290,6 +297,12 @@ fn x64_expression(scope: X64Scope, term: IrTerm, top: Int, move: Int) -> X64Valu
         set head = head.args[0]
     }
     var i = len(terms)
+    if i == 1 and head.kind == "Text" {
+        set head = x64_text_head(scope.program.file, head, terms[i - 1], receiver)
+        if head.op == "concat_int" {
+            set i = i - 1
+        }
+    }
     first = x64_chain_head(scope, head, top + i, receiver)
     var code = first.code
     var acc = first.arg
@@ -336,14 +349,26 @@ fn x64_apply(scope: X64Scope, term: IrTerm, top: Int, move: Int, initial: List<X
     }
     var terms = term.args
     var combine = ""
-    if op == "+" and term.kind == "Text" and terms[1].op == "builtin" {
+    var roles: List<Int> = []
+    if op == "concat_int" {
+        set combine = "gi_concat_int"
+    } else if op == "builtin" and name == "len" and terms[0].kind == "List<Int>" {
+        set roles = native_filter_call(program, terms[0])
+        if len(roles) > 0 {
+            set terms = terms[0].args
+            set combine = "gi_filter_count"
+        }
+    } else if op == "+" and term.kind == "Text" or op == "builtin" and name == "append" {
         right = terms[1]
-        if cache_builtin(program.file, right, "text") and right.args[0].kind == "Int" {
+        if op == "+" and cache_builtin(program.file, right, "text") and right.args[0].kind == "Int" {
             set terms = [terms[0], right.args[0]]
             set combine = "gi_add_int"
         } else if cache_builtin(program.file, right, "slice") {
             set terms = [terms[0], right.args[0], right.args[1], right.args[2]]
             set combine = "gi_add_slice"
+            if op == "builtin" {
+                set combine = "gi_append_slice"
+            }
         }
     }
     var code: List<X64Op> = []
@@ -410,8 +435,11 @@ fn x64_apply(scope: X64Scope, term: IrTerm, top: Int, move: Int, initial: List<X
         }
     }
     if combine != "" {
+        if len(roles) > 0 {
+            set args = x64_filter_args(roles, args)
+        }
         set code = append(code, x64_call(top, combine, args))
-        return X64Value(x64_merge(code, releases), x64_slot(top), true, false, moved)
+        return X64Value(x64_merge(code, releases), x64_slot(top), owned, false, moved)
     }
     operation = x64_operation(program, term, top, args)
     set code = append(code, operation)

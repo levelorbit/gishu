@@ -68,7 +68,7 @@ fn inf_flat_comparisons(lines: List<IrStatement>) -> Bool {
 }
 
 fn inf_x64_call(item: X64Op) -> Text {
-    if item.op != "call" or gs_has(["gi_enter", "gi_leave", "gi_div", "gi_mod", "gi_scan", "gi_contains"], item.name) {
+    if item.op != "call" or gs_has(["gi_enter", "gi_leave", "gi_div", "gi_mod", "gi_scan", "gi_contains", "gi_filter_count"], item.name) {
         return ""
     }
     if item.name == "gi_sequence" and item.args[0].slot == -1 and item.args[0].number >= 0 and item.args[1] == x64_imm(0) {

@@ -117,9 +117,16 @@ fn x64_progression(scope: X64Scope, lines: List<IrStatement>, at: Int) -> List<X
     if at < 2 or lines[at].op != "while" or len(lines[at].yes) != 2 or lines[at - 1].op != "var" or lines[at - 2].op != "var" {
         return []
     }
-    terms = native_progression(scope.program, lines[at])
+    var terms = native_progression(scope.program, lines[at])
+    var query = -1
     if len(terms) == 0 {
-        return []
+        filters = cache_rows(scope.program, lines[at], false)
+        if len(filters) == 0 or filters[0].keys != filters[0].bound or len(lines[at].yes[0].yes) != 1 {
+            return []
+        }
+        filter = filters[0]
+        set terms = [filter.hits, filter.counter, filter.keys, 1]
+        set query = filter.query
     }
     var i = at - 2
     while i < at {
@@ -137,6 +144,10 @@ fn x64_progression(scope: X64Scope, lines: List<IrStatement>, at: Int) -> List<X
     index = x64_local(scope, terms[1])
     var upper = x64_slot(x64_local(scope, terms[2]))
     var code = [x64_drop(x64_slot(target))]
+    if query >= 0 {
+        set code = append(code, x64_call(target, "gi_text_filter", [upper, x64_slot(x64_local(scope, query))]))
+        return append(code, X64Op("load", index, [upper], 16, ""))
+    }
     if terms[3] == 1 {
         set code = append(code, X64Op("load", index, [upper], 16, ""))
         set upper = x64_slot(index)
@@ -158,7 +169,8 @@ fn x64_block(outer: X64Scope, lines: List<IrStatement>, root: Bool) -> X64Block 
             set part = x64_progression(scope, lines, i)
             if len(part) == 0 {
                 branch = x64_branch(scope, line)
-                set part = x64_affine(scope, lines, i, branch.code)
+                set part = x64_bound_accesses(scope, lines, i, branch.code)
+                set part = x64_affine(scope, lines, i, part)
                 set terminal = branch.terminal
             }
         } else if line.op == "edits" {
@@ -224,6 +236,13 @@ fn x64_kernel(program: Program, d: Definition) -> List<X64Op> {
     order = native_byte_scan(program, d)
     if len(order) > 0 {
         return [x64_call(0, "gi_scan", [x64_slot(order[0]), x64_slot(order[1]), x64_slot(order[2])]), end]
+    }
+    if d.result == "Int" {
+        roles = native_filter_roles(program, d)
+        if len(roles) > 0 {
+            args = x64_filter_args(roles, [x64_slot(0), x64_slot(1), x64_slot(2)])
+            return [x64_call(0, "gi_filter_count", args), end]
+        }
     }
     return []
 }

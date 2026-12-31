@@ -17,7 +17,7 @@ cat compiler/*.hellfire engine/*.hellfire >"$scratch/compiler.hellfire"
 for file in compiler/*.hellfire engine/*.hellfire examples/*.hellfire std/*.hellfire tests/*.hellfire tools/*.hellfire; do
     "$cli" fmt --check "$file" >/dev/null || { echo "Format $file" >&2; exit 1; }
 done
-for suite in offline effects providers standalone_run standalone_trials standalone_size model_pack x64 x64_loops; do
+for suite in offline effects providers standalone_run standalone_trials standalone_size model_pack x64 x64_loops x64_text; do
     /bin/sh "tests/$suite.sh" "$cli"
 done
 reference_test() {

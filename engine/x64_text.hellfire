@@ -1,0 +1,26 @@
+fn x64_text_head(file: File, head: IrTerm, tail: IrTerm, move: Int) -> IrTerm {
+    if head.op != "+" or head.kind != "Text" {
+        return head
+    }
+    prefix = head.args[0]
+    number = head.args[1]
+    suffix = tail.args[1]
+    if not cache_builtin(file, number, "text") or number.args[0].kind != "Int" {
+        return head
+    }
+    if prefix.op != "text" and prefix.op != "local" or cache_named(prefix, move) {
+        return head
+    }
+    if suffix.op != "text" and suffix.op != "local" {
+        return head
+    }
+    return IrTerm("Text", "concat_int", head.start, tail.after, -1, 0, [prefix, number.args[0], suffix])
+}
+
+fn x64_filter_args(roles: List<Int>, args: List<X64Arg>) -> List<X64Arg> {
+    var rows = x64_imm(0)
+    if len(roles) == 3 {
+        set rows = args[roles[2]]
+    }
+    return [args[roles[0]], args[roles[1]], rows]
+}

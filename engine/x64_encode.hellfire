@@ -465,18 +465,21 @@ fn x64_immediate_rhs(item: X64Op) -> Bool {
     }
     rhs = item.args[1].number
     op = item.op
-    return rhs >= -2147483648 and rhs < 2147483648 and (op == "+" or op == "-" or op == "*" or op == "branch" or comparison_operator(op))
+    return rhs >= -2147483648 and rhs < 2147483648 and (op == "+" or op == "-" or op == "*" or op == "branch" or op == "inside" or op == "outside" or comparison_operator(op))
 }
 
 fn x64_opcode(item: X64Op, frame: X64Frame, immediate_rhs: Bool, layout: X64Layout, left: Int, right: Int, output: Int) -> List<Int> {
     op = item.op
+    if op == "inside" or op == "outside" {
+        return x64_interval_code(item)
+    }
     if item.name == "multiple" or item.name == "nonmultiple" {
         return x64_multiple(item, layout, left)
     }
     if op == "return" {
         return frame.epilogue
     }
-    if op == "copy" or op == "skip" {
+    if op == "copy" or op == "skip" or op == "bounded" {
         return []
     }
     if op == "index" {
@@ -611,7 +614,7 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
                 }
             }
             arithmetic_op = op == "+" or op == "-" or op == "*"
-            memory_op = op == "index" or op == "load" or op == "store"
+            memory_op = op == "index" or op == "bounded" or op == "load" or op == "store"
             compare = op == "branch" or comparison_operator(op)
             if len(item.args) > 1 and (inline_division or memory_op or arithmetic_op or compare) {
                 set right = ir_max(1, x64_place(layout.places, item.args[1]))
@@ -728,7 +731,7 @@ fn x64_assemble(abi: X64ABI, count: Int, ops: List<X64Op>) -> X64Machine {
                 set j = j + 1
             }
         }
-        if op == "index" {
+        if op == "index" or op == "bounded" {
             set data = link_append(data, x64_indexed(output, left, right, item.extra, item.name == "write"))
         }
         if destination > 0 and destination != output or destination < 0 {

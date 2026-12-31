@@ -1,0 +1,99 @@
+fn x64_nonnegative_value(file: File, term: IrTerm) -> Bool {
+    if term.op == "int" {
+        return term.number >= 0
+    }
+    return cache_builtin(file, term, "byte_at") or cache_builtin(file, term, "byte_count") or cache_builtin(file, term, "len")
+}
+
+fn x64_interval(scope: X64Scope, term: IrTerm, top: Int) -> List<X64Op> {
+    left = term.args[0]
+    right = term.args[1]
+    var op = "inside"
+    if term.op == "or" and left.op == "<" and right.op == ">" {
+        set op = "outside"
+    } else if term.op != "and" or left.op != ">=" or right.op != "<=" {
+        return []
+    }
+    value = left.args[0]
+    low = left.args[1]
+    high = right.args[1]
+    if value.op != "local" or not cache_named(right.args[0], value.target) or low.op != "int" or high.op != "int" {
+        return []
+    }
+    if low.number < 0 or high.number < low.number or high.number > 2147483647 {
+        return []
+    }
+    input = x64_slot(x64_local(scope, value.target))
+    return [X64Op(op, top, [input, x64_imm(high.number - low.number)], low.number, "")]
+}
+
+fn x64_interval_code(item: X64Op) -> List<Int> {
+    var code: List<Int> = []
+    if item.extra != 0 {
+        set code = x64_immediate_op("-", item.extra)
+    }
+    set code = link_append(code, x64_immediate_op("==", item.args[1].number))
+    var opcode = 150
+    if item.op == "outside" {
+        set opcode = 151
+    }
+    return link_append(code, [15, opcode, 192, 15, 182, 192])
+}
+
+fn x64_nonnegative_before(lines: List<IrStatement>, end: Int, index: Int, inherited: Bool) -> Bool {
+    var i = end
+    while i > 0 {
+        set i = i - 1
+        line = lines[i]
+        if (line.op == "set" or line.op == "var") and line.target == index {
+            return line.value.op == "int" and line.value.number >= 0
+        }
+        if len(line.yes) > 0 and not x64_nonnegative_before(line.yes, len(line.yes), index, true) {
+            return false
+        }
+        if len(line.no) > 0 and not x64_nonnegative_before(line.no, len(line.no), index, true) {
+            return false
+        }
+    }
+    return inherited
+}
+
+fn x64_bound_accesses(scope: X64Scope, lines: List<IrStatement>, at: Int, code: List<X64Op>) -> List<X64Op> {
+    loop = lines[at]
+    test = loop.value
+    if loop.op != "while" or test.op != "<" or test.args[0].op != "local" or len(loop.yes) == 0 {
+        return code
+    }
+    index = test.args[0].target
+    limit = test.args[1]
+    file = scope.program.file
+    if not cache_builtin(file, limit, "byte_count") and not (cache_builtin(file, limit, "len") and list_type(limit.args[0].kind)) {
+        return code
+    }
+    source = limit.args[0]
+    if source.op != "local" or not native_advances(loop.yes[len(loop.yes) - 1], index) {
+        return code
+    }
+    if not x64_nonnegative_before(lines, at, index, false) or cache_mutates(loop.yes, source.target, 0) {
+        return code
+    }
+    var i = 0
+    while i + 1 < len(loop.yes) {
+        if cache_mutates([loop.yes[i]], index, 0) {
+            return code
+        }
+        set i = i + 1
+    }
+    base = x64_local(scope, source.target)
+    position = x64_local(scope, index)
+    var out = code
+    set i = 0
+    while i < len(code) {
+        item = code[i]
+        if item.op == "index" and item.args[0].slot == base and item.args[1].slot == position {
+            set out = put(out, i, X64Op("bounded", item.dst, item.args, item.extra, ""))
+        }
+        set i = i + 1
+    }
+    return out
+}

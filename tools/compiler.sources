@@ -205,6 +205,7 @@ engine/world_history.hellfire
 engine/world_step.hellfire
 engine/x64.hellfire
 engine/x64_assembly.hellfire
+engine/x64_bounds.hellfire
 engine/x64_control.hellfire
 engine/x64_edits.hellfire
 engine/x64_encode.hellfire
@@ -215,4 +216,5 @@ engine/x64_opcodes.hellfire
 engine/x64_registers.hellfire
 engine/x64_runtime.hellfire
 engine/x64_sample.hellfire
+engine/x64_text.hellfire
 engine/x64_values.hellfire
