@@ -27,6 +27,9 @@ extern GiWord g_os_trial(GiWord, GiWord, GiWord, GiWord, GiWord, GiWord);
 extern GiWord g_os_measure_open(void), g_os_measure_close(void), g_os_measure_result(GiWord);
 extern GiWord g_os_child(void), g_os_done(GiWord), g_os_child_status(void);
 extern GiWord g_os_measure_quiet(void), g_os_measure_post(GiWord, GiWord);
+#else
+/* The runtime also calls this import directly through its linker thunk. */
+__declspec(dllimport) unsigned long GetCurrentProcessId(void);
 #endif
 
 const unsigned char gi_bundle[] = {3,0,0,0,0,0,0,0, 0,255,1};
@@ -279,6 +282,9 @@ GiWord g_gs_tool(void) {
         }
         return 2;
     }
+#ifdef _WIN32
+    check(GetCurrentProcessId() != 0);
+#endif
     GiWord now = g_os_now();
     check(g_os_precise() >= now && g_os_executable_bytes() > 0);
     check(g_os_peak() > 0 && g_os_peak() != INT64_MAX);

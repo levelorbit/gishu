@@ -152,6 +152,30 @@ fn qa_pe_stream() -> Bool {
     return true
 }
 
+fn qa_pe_imports() -> Bool {
+    index = link_index([
+        LinkSymbol("__imp_CloseHandle", 0, 0, true),
+        LinkSymbol("malloc", 0, 0, true),
+        LinkSymbol("__imp_GetLastError", 0, 0, true)
+    ])
+    tables = pe_tables(pe_dependencies(index), 3, 4096, 8192)
+    raw = tables.imports
+    if tables.directory_size != 60 or tables.iat_size != 40 or tables.addresses != [tables.iat, 8192, tables.iat + 8] or len(tables.thunks) != 6 {
+        fail("PeTest  Group indirect imports by DLL without allocating extra stubs.")
+    }
+    if tables.iat != 4096 + 64 or bundle_slice(raw, 0, 12) != check_fill(12, 0) or bundle_slice(raw, 20, 12) != check_fill(12, 0) {
+        fail("PeTest  Place unbound imports immediately after the aligned descriptors.")
+    }
+    if link_read32(raw, 16) != tables.iat or link_read32(raw, 36) != tables.iat + 24 or bundle_slice(raw, 40, 20) != check_fill(20, 0) {
+        fail("PeTest  Each DLL needs its own thunk list and the descriptors need a terminator.")
+    }
+    start = tables.iat - 4096
+    if link_read64(raw, start + 16) != 0 or link_read64(raw, start + 32) != 0 or link_read64(raw, start + 24) == 0 {
+        fail("PeTest  Terminate each import table separately.")
+    }
+    return true
+}
+
 fn gs_pe_tests() -> Text {
     unit = qa_pe_fixture()
     object = pe_object(unit)
@@ -172,6 +196,15 @@ fn gs_pe_tests() -> Text {
     if link_read32(image, directories + 12 * 8 + 4) != 16 or entry + 15 + link_read32(image, start + 11) != iat {
         fail("PeTest  Direct and indirect calls must share one import address slot.")
     }
+    descriptor = qa_pe_offset(image, link_read32(image, directories + 8))
+    if link_read32(image, descriptor) != 0 or link_read32(image, descriptor + 16) != iat {
+        fail("PeTest  Unbound imports must use a single thunk table.")
+    }
+    slot = qa_pe_offset(image, iat)
+    hint = qa_pe_offset(image, link_read64(image, slot))
+    if link_read64(image, slot + 8) != 0 or os_utf8(image, hint + 2, 12) != "GetLastError" or image[hint + 14] != 0 {
+        fail("PeTest  Missing import name or terminator.")
+    }
     thunk = entry + 9 + link_read32(image, start + 5)
     stub = qa_pe_offset(image, thunk)
     if image[stub] != 255 or image[stub + 1] != 37 or thunk + 6 + link_read32(image, stub + 2) != iat {
@@ -191,6 +224,6 @@ fn gs_pe_tests() -> Text {
     if link_read64(image, data) != base + entry + 4 or link_read32(image, data + 8) != page + 12 or link_read64(image, data + 4096) != base + page + 4112 {
         fail("PeTest  Invalid absolute address, image-relative address or .bss placement.")
     }
-    checked = qa_pe_extended() and qa_pe_shared_unwind() and qa_pe_prune() and qa_pe_relative_bias(object, image) and qa_pe_stream()
+    checked = qa_pe_imports() and qa_pe_extended() and qa_pe_shared_unwind() and qa_pe_prune() and qa_pe_relative_bias(object, image) and qa_pe_stream()
     return "PASS     PE32+ imports, relocation pages, x64 unwind data and AMD64 COFF round trips"
 }

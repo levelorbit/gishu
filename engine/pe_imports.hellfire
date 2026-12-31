@@ -88,9 +88,8 @@ fn pe_tables(deps: PeDependencies, count: Int, rva: Int, thunk_rva: Int) -> PeTa
         return PeTables([], [], addresses, 0, 0, 0, 0)
     }
     descriptor_size = (len(deps.libraries) + 1) * 20
-    ilt = link_align(descriptor_size, 8)
+    iat = link_align(descriptor_size, 8)
     table_size = (len(deps.symbols) + len(deps.libraries)) * 8
-    iat = ilt + table_size
     var out = check_fill(iat + table_size, 0)
     var thunks: List<Int> = []
     var cursor = 0
@@ -98,7 +97,6 @@ fn pe_tables(deps: PeDependencies, count: Int, rva: Int, thunk_rva: Int) -> PeTa
     while i < len(deps.libraries) {
         dll = deps.libraries[i]
         descriptor = i * 20
-        set out = link_set32(out, descriptor, rva + ilt + cursor)
         set out = link_set32(out, descriptor + 12, rva + len(out))
         set out = link_set32(out, descriptor + 16, rva + iat + cursor)
         set out = append(link_text(out, dll), 0)
@@ -110,7 +108,6 @@ fn pe_tables(deps: PeDependencies, count: Int, rva: Int, thunk_rva: Int) -> PeTa
                     set out = append(out, 0)
                 }
                 hint = rva + len(out)
-                set out = link_set32(out, ilt + cursor, hint)
                 set out = link_set32(out, iat + cursor, hint)
                 set out = append(link_text(link_u16(out, 0), item.name), 0)
                 slot = rva + iat + cursor
