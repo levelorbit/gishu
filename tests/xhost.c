@@ -181,6 +181,57 @@ static void allocations(void) {
     check(g_os_meter_heap_bytes() == g_os_meter_bytes() && g_os_meter_bytes() == 36);
 }
 
+#ifdef _WIN32
+extern int MultiByteToWideChar(unsigned, unsigned long, const char *, int, wchar_t *, int);
+extern void *CreateFileW(const wchar_t *, unsigned long, unsigned long, void *,
+                         unsigned long, unsigned long, void *);
+extern int DeleteFileW(const wchar_t *);
+extern int CloseHandle(void *);
+#define BAD_FILE ((void *)(uintptr_t)-1)
+
+static const wchar_t *wide_name(GiWord path) {
+    static wchar_t name[32768];
+    int n = MultiByteToWideChar(65001, 8, (const char *)gi_data(path),
+                                (int)gi_byte_count(path), name, 32767);
+    check(n > 0);
+    name[n] = 0;
+    return name;
+}
+
+/* A reader omitting FILE_SHARE_DELETE must conflict with a private image
+   held for deletion, even when the child has already returned. */
+static void *deny_delete(GiWord path) {
+    return CreateFileW(wide_name(path), 0x80000000u, 3, NULL, 3, 128, NULL);
+}
+
+static void private_images(GiWord program) {
+    void *reader = deny_delete(program);
+    if (reader != BAD_FILE) CloseHandle(reader);
+    check(reader == BAD_FILE);
+    GiWord copy = g_os_temp();
+    check(g_os_copy_build(gi_retain(program), gi_retain(copy)));
+    check(!g_os_copy_build(gi_retain(program), gi_retain(copy)));
+
+    /* A failed redirection must never mark an unregistered file for deletion. */
+    GiWord other = gi_concat(gi_retain(copy), text(".other.exe"));
+    check(g_os_save(gi_retain(other), text("original"), 0));
+    check(g_os_run_capture(gi_retain(other), one("--trial"), text(""),
+                           gi_retain(copy), gi_retain(copy)) == -1);
+    check(!g_os_remove(gi_retain(other)));
+    reader = deny_delete(other);
+    check(reader != BAD_FILE);
+    check(!g_os_save(gi_retain(other), text("replacement"), 1));
+    expect(g_os_read(gi_retain(other)), "original");
+    check(CloseHandle(reader) && DeleteFileW(wide_name(other)));
+    gi_drop(other);
+
+    reader = deny_delete(copy);
+    check(reader != BAD_FILE);
+    check(!g_os_remove(gi_retain(copy)));
+    check(CloseHandle(reader) && g_os_remove(copy));
+}
+#endif
+
 static void processes(void) {
     check(gi_argc && g_os_same_file(text(gi_argv[0]), text("")));
     GiWord program = g_os_temp();
@@ -218,7 +269,11 @@ static void processes(void) {
     check(g_os_trial(gi_retain(program), one("--spin"), gi_retain(out), gi_retain(err), 1000000, -1) == -2);
     check(g_os_remove(out));
     check(g_os_remove(err));
-    check(g_os_remove(program));
+#ifdef _WIN32
+    private_images(program);
+#endif
+    check(g_os_remove(gi_retain(program)));
+    check(!g_os_exists(program));
 #ifndef _WIN32
     GiWord owned = g_os_temp();
     check(g_os_save(gi_retain(owned), text("parent"), 0));

@@ -3414,13 +3414,14 @@ g_os_temp:
 	movl	$13, %r8d
 	movq	%rdi, %rcx
 	callq	memcpy
-	movl	$16, %ecx
+	movl	$24, %ecx
 	callq	malloc
 	testq	%rax, %rax
 	je	.LBB53_7
 	movq	temporary(%rip), %rcx
 	movq	%rcx, (%rax)
 	movq	%rsi, 8(%rax)
+	movq	$0, 16(%rax)
 	movq	%rax, temporary(%rip)
 	movq	%rsi, %rcx
 	callq	strlen
@@ -3453,13 +3454,13 @@ gi_cleanup_temps:
 	.seh_stackalloc	40
 	.seh_endprologue
 	jmp	.LBB54_1
-.LBB54_6:
+.LBB54_8:
 	movb	$0, -1(%rdi,%rax)
 	movq	%rdi, %rcx
 	movl	$1, %edx
 	callq	remove_temporary
 	.p2align	4
-.LBB54_7:
+.LBB54_9:
 	movq	8(%rsi), %rcx
 	callq	free
 	movq	%rsi, %rcx
@@ -3467,27 +3468,35 @@ gi_cleanup_temps:
 .LBB54_1:
 	movq	temporary(%rip), %rsi
 	testq	%rsi, %rsi
-	je	.LBB54_8
+	je	.LBB54_10
 	movq	(%rsi), %rax
 	movq	%rax, temporary(%rip)
 	movq	8(%rsi), %rdi
+	movq	16(%rsi), %rcx
+	testq	%rcx, %rcx
+	je	.LBB54_4
+	callq	CloseHandle
+	movq	$0, 16(%rsi)
+	testl	%eax, %eax
+	je	.LBB54_9
+.LBB54_4:
 	movq	%rdi, %rcx
 	xorl	%edx, %edx
 	callq	remove_temporary
 	testl	%eax, %eax
-	je	.LBB54_7
+	je	.LBB54_9
 	movq	%rdi, %rcx
 	callq	strlen
 	testq	%rax, %rax
-	je	.LBB54_7
+	je	.LBB54_9
 	.p2align	4
-.LBB54_5:
+.LBB54_7:
 	cmpb	$47, -1(%rdi,%rax)
-	je	.LBB54_6
+	je	.LBB54_8
 	decq	%rax
-	jne	.LBB54_5
-	jmp	.LBB54_7
-.LBB54_8:
+	jne	.LBB54_7
+	jmp	.LBB54_9
+.LBB54_10:
 	addq	$40, %rsp
 	popq	%rdi
 	popq	%rsi
@@ -3499,6 +3508,8 @@ gi_cleanup_temps:
 	.p2align	4
 g_os_remove:
 	.seh_proc	g_os_remove
+	pushq	%r15
+	.seh_pushreg	%r15
 	pushq	%r14
 	.seh_pushreg	%r14
 	pushq	%rsi
@@ -3507,8 +3518,8 @@ g_os_remove:
 	.seh_pushreg	%rdi
 	pushq	%rbx
 	.seh_pushreg	%rbx
-	subq	$40, %rsp
-	.seh_stackalloc	40
+	subq	$32, %rsp
+	.seh_stackalloc	32
 	.seh_endprologue
 	movq	%rcx, %rsi
 	movq	16(%rcx), %rbx
@@ -3518,14 +3529,14 @@ g_os_remove:
 	movq	%rbx, %r8
 	callq	memchr
 	testq	%rax, %rax
-	jne	.LBB55_16
+	jne	.LBB55_20
 	leaq	1(%rbx), %rax
 	cmpq	$1, %rax
 	movq	%rbx, %rcx
 	adcq	$1, %rcx
 	callq	malloc
 	testq	%rax, %rax
-	je	.LBB55_17
+	je	.LBB55_21
 	movq	%rax, %rdi
 	movq	%rax, %rcx
 	movq	%r14, %rdx
@@ -3534,7 +3545,7 @@ g_os_remove:
 	movb	$0, (%rdi,%rbx)
 	movq	temporary(%rip), %rax
 	testq	%rax, %rax
-	je	.LBB55_14
+	je	.LBB55_18
 	leaq	temporary(%rip), %r14
 	xorl	%ebx, %ebx
 	.p2align	4
@@ -3542,42 +3553,50 @@ g_os_remove:
 	movq	8(%rax), %rcx
 	movq	%rdi, %rdx
 	callq	strcmp
-	movq	(%r14), %rcx
+	movq	(%r14), %r15
 	testl	%eax, %eax
 	je	.LBB55_7
-	movq	(%rcx), %rax
-	movq	%rcx, %r14
+	movq	(%r15), %rax
+	movq	%r15, %r14
 	testq	%rax, %rax
 	jne	.LBB55_4
-	jmp	.LBB55_15
+	jmp	.LBB55_19
 .LBB55_7:
-	xorl	%ebx, %ebx
+	testq	%r15, %r15
+	je	.LBB55_18
+	movq	16(%r15), %rcx
 	testq	%rcx, %rcx
-	je	.LBB55_15
+	je	.LBB55_10
+	callq	CloseHandle
+	movq	$0, 16(%r15)
+	testl	%eax, %eax
+	je	.LBB55_18
+.LBB55_10:
+	xorl	%ebx, %ebx
 	movq	%rdi, %rcx
 	xorl	%edx, %edx
 	callq	remove_temporary
 	testl	%eax, %eax
-	je	.LBB55_15
+	je	.LBB55_19
 	movq	%rdi, %rcx
 	callq	strlen
 	xorl	%ebx, %ebx
 	testq	%rax, %rax
-	je	.LBB55_15
+	je	.LBB55_19
 	.p2align	4
-.LBB55_10:
-	cmpb	$47, -1(%rdi,%rax)
-	je	.LBB55_12
-	decq	%rax
-	jne	.LBB55_10
-	jmp	.LBB55_15
 .LBB55_12:
+	cmpb	$47, -1(%rdi,%rax)
+	je	.LBB55_16
+	decq	%rax
+	jne	.LBB55_12
+	jmp	.LBB55_19
+.LBB55_16:
 	movb	$0, -1(%rdi,%rax)
 	movq	%rdi, %rcx
 	movl	$1, %edx
 	callq	remove_temporary
 	testl	%eax, %eax
-	je	.LBB55_14
+	je	.LBB55_18
 	movq	(%r14), %rbx
 	movq	(%rbx), %rax
 	movq	%rax, (%r14)
@@ -3586,25 +3605,26 @@ g_os_remove:
 	movq	%rbx, %rcx
 	callq	free
 	movl	$1, %ebx
-	jmp	.LBB55_15
-.LBB55_14:
+	jmp	.LBB55_19
+.LBB55_18:
 	xorl	%ebx, %ebx
-.LBB55_15:
+.LBB55_19:
 	movq	%rdi, %rcx
 	callq	free
 	movq	%rsi, %rcx
 	callq	gi_drop
 	movq	%rbx, %rax
-	addq	$40, %rsp
+	addq	$32, %rsp
 	popq	%rbx
 	popq	%rdi
 	popq	%rsi
 	popq	%r14
+	popq	%r15
 	retq
-.LBB55_16:
+.LBB55_20:
 	leaq	.Lconst16(%rip), %rcx
 	callq	fail
-.LBB55_17:
+.LBB55_21:
 	leaq	.Lconst3(%rip), %rcx
 	movl	$12, %edx
 	callq	gi_fault_line
@@ -3655,14 +3675,13 @@ execute:
 	.seh_pushreg	%rbp
 	pushq	%rbx
 	.seh_pushreg	%rbx
-	subq	$344, %rsp
-	.seh_stackalloc	344
+	subq	$360, %rsp
+	.seh_stackalloc	360
 	.seh_endprologue
-	movq	%r9, %rbp
-	movq	%r8, %r12
+	movq	%r9, %r13
+	movq	%r8, %rbp
 	movq	%rdx, %r14
-	movq	%rcx, %r13
-	movq	448(%rsp), %r15
+	movq	464(%rsp), %r15
 	movq	$0, trial_peak(%rip)
 	testq	%r8, %r8
 	setne	%bl
@@ -3671,38 +3690,39 @@ execute:
 	sete	%al
 	orb	%bl, %al
 	cmpq	$256, %rsi
-	setb	%cl
-	orb	%al, %cl
+	setb	%dl
+	orb	%al, %dl
 	movabsq	$2305843009213693950, %rax
 	cmpq	%rax, %rsi
 	setb	%al
-	andb	%cl, %al
+	andb	%dl, %al
 	movq	$-1, %rdi
 	cmpb	$1, %al
-	jne	.LBB57_118
-	movq	%r12, 104(%rsp)
+	jne	.LBB57_124
+	movq	%rcx, 144(%rsp)
 	leaq	16(,%rsi,8), %rcx
 	callq	malloc
 	testq	%rax, %rax
-	je	.LBB57_119
+	je	.LBB57_125
 	movq	%rax, %r12
-	movq	%rbp, 88(%rsp)
-	movq	16(%r13), %rdi
-	leaq	32(%r13), %r15
+	movq	%rbp, 120(%rsp)
+	movq	144(%rsp), %rax
+	movq	16(%rax), %rdi
+	leaq	32(%rax), %r15
 	movq	%r15, %rcx
 	xorl	%edx, %edx
 	movq	%rdi, %r8
 	callq	memchr
 	testq	%rax, %rax
-	jne	.LBB57_120
-	movq	%r13, 152(%rsp)
+	jne	.LBB57_126
+	movq	%r13, 96(%rsp)
 	leaq	1(%rdi), %rax
 	cmpq	$1, %rax
 	movq	%rdi, %rcx
 	adcq	$1, %rcx
 	callq	malloc
 	testq	%rax, %rax
-	je	.LBB57_119
+	je	.LBB57_125
 	movq	%rax, %rbp
 	movq	%rax, %rcx
 	movq	%r15, %rdx
@@ -3718,58 +3738,58 @@ execute:
 	movq	%r14, %rcx
 	movq	%rdi, %rdx
 	callq	gi_at
-	movq	%rax, %rbp
-	movq	16(%rax), %r15
-	addq	$32, %rbp
-	movq	%rbp, %rcx
+	movq	%rax, %r15
+	movq	16(%rax), %rbp
+	addq	$32, %r15
+	movq	%r15, %rcx
 	xorl	%edx, %edx
-	movq	%r15, %r8
+	movq	%rbp, %r8
 	callq	memchr
 	testq	%rax, %rax
-	jne	.LBB57_120
-	leaq	1(%r15), %rax
+	jne	.LBB57_126
+	leaq	1(%rbp), %rax
 	cmpq	$1, %rax
-	movq	%r15, %rcx
+	movq	%rbp, %rcx
 	adcq	$1, %rcx
 	callq	malloc
 	testq	%rax, %rax
-	je	.LBB57_119
+	je	.LBB57_125
 	movq	%rax, %r13
 	movq	%rax, %rcx
-	movq	%rbp, %rdx
-	movq	%r15, %r8
+	movq	%r15, %rdx
+	movq	%rbp, %r8
 	callq	memcpy
-	movb	$0, (%r13,%r15)
+	movb	$0, (%r13,%rbp)
 	movq	%r13, 8(%r12,%rdi,8)
 	incq	%rdi
 	cmpq	%rdi, %rsi
 	jne	.LBB57_6
 .LBB57_9:
 	movq	$0, 8(%r12,%rsi,8)
-	movq	104(%rsp), %rax
+	movq	120(%rsp), %rax
 	testq	%rax, %rax
-	movb	%bl, 96(%rsp)
-	je	.LBB57_10
+	movb	%bl, 112(%rsp)
+	je	.LBB57_14
 	movq	16(%rax), %rdi
 	testq	%rdi, %rdi
-	movq	88(%rsp), %rbp
-	movq	448(%rsp), %r13
-	je	.LBB57_12
+	movq	96(%rsp), %r13
+	movq	464(%rsp), %rbp
+	je	.LBB57_15
 	leaq	32(%rax), %r15
 	movq	%r15, %rcx
 	xorl	%edx, %edx
 	movq	%rdi, %r8
 	callq	memchr
 	testq	%rax, %rax
-	jne	.LBB57_120
-	movl	$0, 84(%rsp)
+	jne	.LBB57_126
+	movl	$0, 92(%rsp)
 	leaq	1(%rdi), %rax
 	cmpq	$1, %rax
 	movq	%rdi, %rcx
 	adcq	$1, %rcx
 	callq	malloc
 	testq	%rax, %rax
-	je	.LBB57_119
+	je	.LBB57_125
 	movq	%rax, %rbx
 	movq	%rax, %rcx
 	movq	%r15, %rdx
@@ -3777,43 +3797,19 @@ execute:
 	callq	memcpy
 	movb	$0, (%rbx,%rdi)
 	jmp	.LBB57_16
-.LBB57_10:
-	movl	$0, 84(%rsp)
+.LBB57_14:
+	movl	$0, 92(%rsp)
 	xorl	%ebx, %ebx
-	movq	88(%rsp), %rbp
-	movq	448(%rsp), %r13
+	movq	96(%rsp), %r13
+	movq	464(%rsp), %rbp
 	jmp	.LBB57_16
-.LBB57_12:
-	movl	$0, 84(%rsp)
+.LBB57_15:
+	movl	$0, 92(%rsp)
 	xorl	%ebx, %ebx
 .LBB57_16:
-	movq	%rbx, 120(%rsp)
-	testq	%rbp, %rbp
-	je	.LBB57_17
-	movq	16(%rbp), %rdi
-	leaq	32(%rbp), %r15
-	movq	%r15, %rcx
-	xorl	%edx, %edx
-	movq	%rdi, %r8
-	callq	memchr
-	testq	%rax, %rax
-	jne	.LBB57_120
-	leaq	1(%rdi), %rax
-	cmpq	$1, %rax
-	movq	%rdi, %rcx
-	adcq	$1, %rcx
-	callq	malloc
-	testq	%rax, %rax
-	je	.LBB57_119
-	movq	%rax, %rbx
-	movq	%rax, %rcx
-	movq	%r15, %rdx
-	movq	%rdi, %r8
-	callq	memcpy
-	movb	$0, (%rbx,%rdi)
+	movq	%rbx, 136(%rsp)
 	testq	%r13, %r13
-	je	.LBB57_22
-.LBB57_23:
+	je	.LBB57_23
 	movq	16(%r13), %rdi
 	leaq	32(%r13), %r15
 	movq	%r15, %rcx
@@ -3821,72 +3817,95 @@ execute:
 	movq	%rdi, %r8
 	callq	memchr
 	testq	%rax, %rax
-	jne	.LBB57_120
+	jne	.LBB57_126
 	leaq	1(%rdi), %rax
 	cmpq	$1, %rax
 	movq	%rdi, %rcx
 	adcq	$1, %rcx
 	callq	malloc
 	testq	%rax, %rax
-	je	.LBB57_119
-	movq	%rax, %r13
+	je	.LBB57_125
+	movq	%rax, %rbx
 	movq	%rax, %rcx
 	movq	%r15, %rdx
 	movq	%rdi, %r8
 	callq	memcpy
-	movb	$0, (%r13,%rdi)
-	jmp	.LBB57_26
-.LBB57_17:
-	xorl	%ebx, %ebx
-	testq	%r13, %r13
-	jne	.LBB57_23
-.LBB57_22:
-	xorl	%r13d, %r13d
-.LBB57_26:
-	movq	%r13, 112(%rsp)
-	movq	(%r12), %rcx
-	testq	%rcx, %rcx
-	je	.LBB57_27
-	movq	%r12, %r13
-	addq	$8, %r13
-	movl	$1, %r15d
-	movq	$-1, %rdi
-	.p2align	4
-.LBB57_29:
-	callq	strlen
-	cmpq	$131071, %rax
-	ja	.LBB57_115
-	cmpq	$262144, %r15
-	ja	.LBB57_115
-	leaq	(%r15,%rax,2), %r15
-	addq	$3, %r15
-	movq	(%r13), %rcx
-	addq	$8, %r13
-	testq	%rcx, %rcx
-	jne	.LBB57_29
-	jmp	.LBB57_32
-.LBB57_27:
-	movl	$1, %r15d
-.LBB57_32:
+	movb	$0, (%rbx,%rdi)
+	testq	%rbp, %rbp
+	je	.LBB57_24
+.LBB57_20:
+	movq	16(%rbp), %rdi
+	leaq	32(%rbp), %r15
 	movq	%r15, %rcx
+	xorl	%edx, %edx
+	movq	%rdi, %r8
+	callq	memchr
+	testq	%rax, %rax
+	jne	.LBB57_126
+	leaq	1(%rdi), %rax
+	cmpq	$1, %rax
+	movq	%rdi, %rcx
+	adcq	$1, %rcx
 	callq	malloc
 	testq	%rax, %rax
-	je	.LBB57_119
-	movq	%rax, %rdi
+	je	.LBB57_125
+	movq	%rax, %rbp
+	movq	%rax, %rcx
+	movq	%r15, %rdx
+	movq	%rdi, %r8
+	callq	memcpy
+	movb	$0, (%rbp,%rdi)
+	jmp	.LBB57_25
+.LBB57_23:
+	xorl	%ebx, %ebx
+	testq	%rbp, %rbp
+	jne	.LBB57_20
+.LBB57_24:
+	xorl	%ebp, %ebp
+.LBB57_25:
+	movq	%rbp, 128(%rsp)
+	movq	(%r12), %rcx
+	testq	%rcx, %rcx
+	je	.LBB57_30
+	movq	%r12, %r15
+	addq	$8, %r15
+	movl	$1, %ebp
+	movq	$-1, %rdi
+	.p2align	4
+.LBB57_27:
+	callq	strlen
+	cmpq	$131071, %rax
+	ja	.LBB57_121
+	cmpq	$262144, %rbp
+	ja	.LBB57_121
+	leaq	3(%rbp,%rax,2), %rbp
+	movq	(%r15), %rcx
+	addq	$8, %r15
+	testq	%rcx, %rcx
+	jne	.LBB57_27
+	jmp	.LBB57_31
+.LBB57_30:
+	movl	$1, %ebp
+.LBB57_31:
+	movq	%rbp, %rcx
+	callq	malloc
+	testq	%rax, %rax
+	je	.LBB57_125
+	movq	%rax, %rbp
 	cmpq	$0, (%r12)
 	movq	%rax, %rcx
-	je	.LBB57_56
+	je	.LBB57_54
 	xorl	%eax, %eax
 	movaps	.Lconst23(%rip), %xmm0
-	movq	%rdi, %rcx
+	movq	%rbp, %rcx
 	jmp	.LBB57_35
 	.p2align	4
-.LBB57_55:
+.LBB57_34:
 	movb	$34, (%rcx)
 	incq	%rcx
 	cmpq	$0, 8(%r12,%rax,8)
 	leaq	1(%rax), %rax
-	je	.LBB57_56
+	je	.LBB57_54
 .LBB57_35:
 	testq	%rax, %rax
 	je	.LBB57_37
@@ -3898,400 +3917,433 @@ execute:
 	movq	(%r12,%rax,8), %rdx
 	movzbl	(%rdx), %r9d
 	testb	%r9b, %r9b
-	je	.LBB57_55
+	je	.LBB57_34
 	.p2align	4
-.LBB57_39:
+.LBB57_38:
 	xorl	%r10d, %r10d
 	xorl	%r8d, %r8d
 	cmpb	$92, %r9b
-	jne	.LBB57_41
+	jne	.LBB57_40
 	.p2align	4
-.LBB57_121:
+.LBB57_39:
 	movzbl	1(%rdx,%r8), %r9d
 	incq	%r8
 	addq	$2, %r10
 	cmpb	$92, %r9b
-	je	.LBB57_121
-.LBB57_41:
+	je	.LBB57_39
+.LBB57_40:
 	movzbl	%r9b, %r11d
 	testl	%r11d, %r11d
-	je	.LBB57_44
+	je	.LBB57_43
 	cmpl	$34, %r11d
-	je	.LBB57_44
+	je	.LBB57_43
 	movq	%r8, %r10
-.LBB57_44:
+.LBB57_43:
 	xorl	%r11d, %r11d
 	cmpb	$34, %r9b
 	sete	%r11b
 	addq	%r10, %r11
-	je	.LBB57_53
+	je	.LBB57_52
 	cmpq	$32, %r11
-	jae	.LBB57_47
+	jae	.LBB57_46
 	movq	%r11, %r9
 	movq	%rcx, %r10
-	jmp	.LBB57_50
+	jmp	.LBB57_49
 	.p2align	4
-.LBB57_47:
-	movq	%r11, %r15
-	andq	$-32, %r15
+.LBB57_46:
+	movq	%r11, %rdi
+	andq	$-32, %rdi
 	movl	%r11d, %r9d
 	andl	$31, %r9d
-	leaq	(%rcx,%r15), %r10
-	xorl	%r13d, %r13d
+	leaq	(%rcx,%rdi), %r10
+	xorl	%r15d, %r15d
 	.p2align	4
-.LBB57_48:
-	movups	%xmm0, (%rcx,%r13)
-	movups	%xmm0, 16(%rcx,%r13)
-	addq	$32, %r13
-	cmpq	%r13, %r15
-	jne	.LBB57_48
-	cmpq	%r15, %r11
-	je	.LBB57_52
-.LBB57_50:
+.LBB57_47:
+	movups	%xmm0, (%rcx,%r15)
+	movups	%xmm0, 16(%rcx,%r15)
+	addq	$32, %r15
+	cmpq	%r15, %rdi
+	jne	.LBB57_47
+	cmpq	%rdi, %r11
+	je	.LBB57_51
+.LBB57_49:
 	movq	%r10, %rcx
 	.p2align	4
-.LBB57_51:
+.LBB57_50:
 	leaq	1(%rcx), %r10
 	movb	$92, (%rcx)
 	movq	%r10, %rcx
 	decq	%r9
-	jne	.LBB57_51
-.LBB57_52:
+	jne	.LBB57_50
+.LBB57_51:
 	movzbl	(%rdx,%r8), %r9d
 	movq	%r10, %rcx
-.LBB57_53:
+.LBB57_52:
 	testb	%r9b, %r9b
-	je	.LBB57_55
+	je	.LBB57_34
 	movb	%r9b, (%rcx)
 	movzbl	1(%rdx,%r8), %r9d
 	addq	%r8, %rdx
 	incq	%rdx
 	incq	%rcx
 	testb	%r9b, %r9b
-	jne	.LBB57_39
-	jmp	.LBB57_55
-.LBB57_56:
-	movl	84(%rsp), %eax
-	movzbl	96(%rsp), %edx
+	jne	.LBB57_38
+	jmp	.LBB57_34
+.LBB57_54:
+	movl	92(%rsp), %eax
+	movzbl	112(%rsp), %edx
 	movb	%dl, %al
-	movl	%eax, 84(%rsp)
+	movl	%eax, 92(%rsp)
 	movb	$0, (%rcx)
-	movq	%rdi, %rcx
+	movq	%rbp, %rcx
 	callq	wide
-	movq	%rax, %rbp
-	movq	%rdi, %rcx
+	movq	%rax, %rdi
+	movq	%rbp, %rcx
 	callq	free
 	movq	$-1, %rax
 	.p2align	4
-.LBB57_57:
-	cmpw	$0, 2(%rbp,%rax,2)
+.LBB57_55:
+	cmpw	$0, 2(%rdi,%rax,2)
 	leaq	1(%rax), %rax
-	jne	.LBB57_57
+	jne	.LBB57_55
 	cmpq	$32768, %rax
-	jae	.LBB57_59
-	cmpq	$0, 104(%rsp)
-	setne	%dil
+	jae	.LBB57_61
+	movq	%rbx, 112(%rsp)
 	movq	(%r12), %rcx
 	callq	wide_path
-	movq	%rax, %r13
-	xorps	%xmm0, %xmm0
-	movaps	%xmm0, 160(%rsp)
-	movaps	%xmm0, 208(%rsp)
-	movaps	%xmm0, 224(%rsp)
-	movaps	%xmm0, 192(%rsp)
-	movaps	%xmm0, 176(%rsp)
-	movl	$104, 160(%rsp)
-	movl	$256, 220(%rsp)
+	movq	%rax, 104(%rsp)
+	movq	temporary(%rip), %rax
+	testq	%rax, %rax
+	movq	120(%rsp), %r13
+	je	.LBB57_66
+	movq	(%r12), %r15
+	leaq	temporary(%rip), %rbx
+	.p2align	4
+.LBB57_59:
+	movq	8(%rax), %rcx
+	movq	%r15, %rdx
+	callq	strcmp
+	movq	(%rbx), %rbx
+	testl	%eax, %eax
+	je	.LBB57_62
+	movq	(%rbx), %rax
+	testq	%rax, %rax
+	jne	.LBB57_59
+	jmp	.LBB57_66
+.LBB57_61:
+	movq	%rdi, %rcx
+	callq	free
+	movq	$-1, %rdi
+	jmp	.LBB57_121
+.LBB57_62:
 	testq	%rbx, %rbx
-	sete	%al
-	orb	%dil, %al
-	movb	%al, 83(%rsp)
+	je	.LBB57_66
+	cmpq	$0, 16(%rbx)
+	jne	.LBB57_66
+	movq	$0, 48(%rsp)
+	movl	$69206016, 40(%rsp)
+	movl	$3, 32(%rsp)
+	movq	104(%rsp), %rcx
+	movl	$65536, %edx
+	movl	$7, %r8d
+	xorl	%r9d, %r9d
+	callq	CreateFileW
+	cmpq	$-1, %rax
+	je	.LBB57_66
+	movq	%rax, 16(%rbx)
+.LBB57_66:
+	testq	%r13, %r13
+	setne	%al
+	xorps	%xmm0, %xmm0
+	movaps	%xmm0, 176(%rsp)
+	movaps	%xmm0, 224(%rsp)
+	movaps	%xmm0, 240(%rsp)
+	movaps	%xmm0, 208(%rsp)
+	movaps	%xmm0, 192(%rsp)
+	movl	$104, 176(%rsp)
+	movl	$256, 236(%rsp)
+	movq	112(%rsp), %r15
+	testq	%r15, %r15
+	sete	%cl
+	orb	%al, %cl
+	movb	%cl, 91(%rsp)
 	leaq	.Lconst24(%rip), %rdx
-	cmovneq	120(%rsp), %rdx
+	cmovneq	136(%rsp), %rdx
+	xorl	%r13d, %r13d
 	xorl	%ecx, %ecx
 	xorl	%r8d, %r8d
 	callq	redirect
-	movq	%rax, %r15
-	movq	%rax, 240(%rsp)
-	movl	$1, %ecx
-	movq	%rbx, 96(%rsp)
-	movq	%rbx, %rdx
-	movl	84(%rsp), %ebx
-	movl	%ebx, %r8d
-	callq	redirect
-	movq	%rax, %rdi
-	movq	%rax, 248(%rsp)
-	movl	$2, %ecx
-	movq	112(%rsp), %rdx
-	movl	%ebx, %r8d
-	callq	redirect
+	movq	%rax, %rbp
 	movq	%rax, 256(%rsp)
+	movl	$1, %ecx
+	movq	%r15, %rdx
+	movl	92(%rsp), %ebx
+	movl	%ebx, %r8d
+	callq	redirect
+	movq	%rax, %r15
+	movq	%rax, 264(%rsp)
+	movl	$2, %ecx
+	movq	128(%rsp), %rdx
+	movl	%ebx, %r8d
+	callq	redirect
+	movq	%rax, 272(%rsp)
+	cmpq	$-1, %rbp
+	je	.LBB57_86
 	cmpq	$-1, %r15
-	je	.LBB57_61
-	cmpq	$-1, %rdi
-	movq	464(%rsp), %rbx
-	je	.LBB57_63
+	movq	480(%rsp), %rbx
+	je	.LBB57_87
 	cmpq	$-1, %rax
-	movq	%r13, %rdi
-	movl	$0, %r13d
-	je	.LBB57_66
-	leaq	128(%rsp), %rax
+	movq	104(%rsp), %r15
+	je	.LBB57_70
+	leaq	152(%rsp), %rax
 	movq	%rax, 72(%rsp)
-	leaq	160(%rsp), %rax
+	leaq	176(%rsp), %rax
 	movq	%rax, 64(%rsp)
 	xorps	%xmm0, %xmm0
 	movups	%xmm0, 48(%rsp)
 	movl	$0, 40(%rsp)
 	movl	$1, 32(%rsp)
-	movq	%rdi, %rcx
-	movq	%rbp, %rdx
+	movq	%r15, %rcx
+	movq	%rdi, %rdx
 	xorl	%r8d, %r8d
 	xorl	%r9d, %r9d
 	callq	CreateProcessW
 	testl	%eax, %eax
 	setne	%r13b
-	movq	240(%rsp), %r15
-.LBB57_66:
-	cmpq	$-1, %r15
-	je	.LBB57_68
-.LBB57_67:
-	movq	%r15, %rcx
-	callq	CloseHandle
-.LBB57_68:
-	movq	248(%rsp), %rcx
-	cmpq	$-1, %rcx
-	je	.LBB57_70
-	callq	CloseHandle
+	movq	256(%rsp), %rbp
 .LBB57_70:
-	movq	256(%rsp), %rcx
-	cmpq	$-1, %rcx
+	cmpq	$-1, %rbp
 	je	.LBB57_72
+.LBB57_71:
+	movq	%rbp, %rcx
 	callq	CloseHandle
 .LBB57_72:
-	movq	%rdi, %rcx
+	movq	264(%rsp), %rcx
+	cmpq	$-1, %rcx
+	je	.LBB57_74
+	callq	CloseHandle
+.LBB57_74:
+	movq	272(%rsp), %rcx
+	cmpq	$-1, %rcx
+	je	.LBB57_76
+	callq	CloseHandle
+.LBB57_76:
+	movq	%r15, %rcx
 	callq	free
-	movq	%rbp, %rcx
+	movq	%rdi, %rcx
 	callq	free
 	movq	$-1, %rdi
 	testb	%r13b, %r13b
-	movq	88(%rsp), %rbp
-	je	.LBB57_114
-	movq	136(%rsp), %rcx
+	movq	96(%rsp), %r13
+	je	.LBB57_120
+	movq	160(%rsp), %rcx
 	callq	CloseHandle
-	cmpq	$0, 456(%rsp)
-	js	.LBB57_74
+	cmpq	$0, 472(%rsp)
+	js	.LBB57_85
 	cmpq	$0, g_os_now.frequency(%rip)
-	jne	.LBB57_78
+	jne	.LBB57_81
 	leaq	g_os_now.frequency(%rip), %rcx
 	callq	QueryPerformanceFrequency
 	testl	%eax, %eax
-	je	.LBB57_122
+	je	.LBB57_127
 	cmpq	$0, g_os_now.frequency(%rip)
-.LBB57_78:
-	jle	.LBB57_122
-	leaq	272(%rsp), %rcx
+.LBB57_81:
+	jle	.LBB57_127
+	leaq	288(%rsp), %rcx
 	callq	QueryPerformanceCounter
 	testl	%eax, %eax
-	je	.LBB57_122
-	movq	272(%rsp), %rax
+	je	.LBB57_127
+	movq	288(%rsp), %rax
 	movq	g_os_now.frequency(%rip), %rcx
 	movq	%rax, %rdx
 	orq	%rcx, %rdx
 	shrq	$32, %rdx
-	je	.LBB57_81
+	je	.LBB57_88
 	cqto
 	idivq	%rcx
-	jmp	.LBB57_83
-.LBB57_59:
-	movq	%rbp, %rcx
-	callq	free
-	movq	$-1, %rdi
-	movq	88(%rsp), %rbp
-	jmp	.LBB57_115
-.LBB57_74:
+	jmp	.LBB57_89
+.LBB57_85:
 	xorl	%r15d, %r15d
-	movzbl	83(%rsp), %r8d
-	jmp	.LBB57_87
-.LBB57_61:
-	movq	464(%rsp), %rbx
-.LBB57_63:
-	movq	%r13, %rdi
-	xorl	%r13d, %r13d
-	cmpq	$-1, %r15
-	jne	.LBB57_67
-	jmp	.LBB57_68
-.LBB57_81:
+	movzbl	91(%rsp), %r8d
+	jmp	.LBB57_93
+.LBB57_86:
+	movq	480(%rsp), %rbx
+.LBB57_87:
+	movq	104(%rsp), %r15
+	cmpq	$-1, %rbp
+	jne	.LBB57_71
+	jmp	.LBB57_72
+.LBB57_88:
 	xorl	%edx, %edx
 	divl	%ecx
-.LBB57_83:
-	movzbl	83(%rsp), %r8d
+.LBB57_89:
+	movzbl	91(%rsp), %r8d
 	imulq	$-1000000000, %rax, %r15
 	imulq	$1000000000, %rdx, %rax
 	movq	%rax, %rdx
 	orq	%rcx, %rdx
 	shrq	$32, %rdx
-	je	.LBB57_84
+	je	.LBB57_91
 	xorl	%edx, %edx
 	divq	%rcx
-	jmp	.LBB57_86
-.LBB57_84:
+	jmp	.LBB57_92
+.LBB57_91:
 	xorl	%edx, %edx
 	divl	%ecx
-.LBB57_86:
+.LBB57_92:
 	subq	%rax, %r15
-.LBB57_87:
-	movzbl	%r8b, %r13d
-	negl	%r13d
-	orl	$1, %r13d
-	leaq	272(%rsp), %rbp
+.LBB57_93:
+	movzbl	%r8b, %ebp
+	negl	%ebp
+	orl	$1, %ebp
+	leaq	288(%rsp), %r13
 	.p2align	4
-.LBB57_88:
-	movq	128(%rsp), %rcx
-	movl	%r13d, %edx
+.LBB57_94:
+	movq	152(%rsp), %rcx
+	movl	%ebp, %edx
 	callq	WaitForSingleObject
 	movl	%eax, %edi
-	movq	128(%rsp), %rcx
-	movl	$72, 272(%rsp)
-	movq	%rbp, %rdx
+	movq	152(%rsp), %rcx
+	movl	$72, 288(%rsp)
+	movq	%r13, %rdx
 	movl	$72, %r8d
 	callq	K32GetProcessMemoryInfo
 	cmpl	$1, %eax
 	movl	$0, %ecx
 	sbbq	%rcx, %rcx
-	orq	280(%rsp), %rcx
+	orq	296(%rsp), %rcx
 	movq	trial_peak(%rip), %rax
 	cmpq	%rax, %rcx
-	jle	.LBB57_90
+	jle	.LBB57_96
 	movq	%rcx, trial_peak(%rip)
 	movq	%rcx, %rax
-.LBB57_90:
+.LBB57_96:
 	cmpl	$258, %edi
-	jne	.LBB57_91
+	jne	.LBB57_116
 	movl	cancelled(%rip), %ecx
 	movq	$-2, %rdi
 	testl	%ecx, %ecx
-	jne	.LBB57_111
-	cmpq	$0, 456(%rsp)
-	js	.LBB57_108
+	jne	.LBB57_115
+	cmpq	$0, 472(%rsp)
+	js	.LBB57_112
 	cmpq	$0, g_os_now.frequency(%rip)
-	jne	.LBB57_98
+	jne	.LBB57_102
 	leaq	g_os_now.frequency(%rip), %rcx
 	callq	QueryPerformanceFrequency
 	testl	%eax, %eax
-	je	.LBB57_122
+	je	.LBB57_127
 	cmpq	$0, g_os_now.frequency(%rip)
-.LBB57_98:
-	jle	.LBB57_122
-	movq	%rbp, %rcx
+.LBB57_102:
+	jle	.LBB57_127
+	movq	%r13, %rcx
 	callq	QueryPerformanceCounter
 	testl	%eax, %eax
-	je	.LBB57_122
-	movq	272(%rsp), %rax
+	je	.LBB57_127
+	movq	288(%rsp), %rax
 	movq	g_os_now.frequency(%rip), %r8
 	movq	%rax, %rcx
 	orq	%r8, %rcx
 	shrq	$32, %rcx
-	je	.LBB57_101
+	je	.LBB57_106
 	cqto
 	idivq	%r8
 	movq	%rax, %rcx
-	jmp	.LBB57_103
-.LBB57_101:
+	jmp	.LBB57_107
+.LBB57_106:
 	xorl	%edx, %edx
 	divl	%r8d
 	movl	%eax, %ecx
-.LBB57_103:
+.LBB57_107:
 	imulq	$1000000000, %rdx, %rax
 	movq	%rax, %rdx
 	orq	%r8, %rdx
 	shrq	$32, %rdx
-	je	.LBB57_104
+	je	.LBB57_109
 	xorl	%edx, %edx
 	divq	%r8
-	jmp	.LBB57_106
-.LBB57_104:
+	jmp	.LBB57_110
+.LBB57_109:
 	xorl	%edx, %edx
 	divl	%r8d
-.LBB57_106:
+.LBB57_110:
 	imulq	$1000000000, %rcx, %rcx
 	addq	%r15, %rcx
 	addq	%rax, %rcx
-	cmpq	456(%rsp), %rcx
-	jge	.LBB57_111
+	cmpq	472(%rsp), %rcx
+	jge	.LBB57_115
 	movq	trial_peak(%rip), %rax
-.LBB57_108:
+.LBB57_112:
 	testq	%rbx, %rbx
-	js	.LBB57_88
+	js	.LBB57_94
 	cmpq	%rbx, %rax
-	jl	.LBB57_88
+	jl	.LBB57_94
 	movq	$-3, %rdi
-.LBB57_111:
-	movq	128(%rsp), %rcx
+.LBB57_115:
+	movq	152(%rsp), %rcx
 	movl	$1, %edx
 	callq	TerminateProcess
-	movq	128(%rsp), %rcx
+	movq	152(%rsp), %rcx
 	movl	$-1, %edx
 	callq	WaitForSingleObject
-	jmp	.LBB57_113
-.LBB57_91:
+	jmp	.LBB57_119
+.LBB57_116:
 	testl	%edi, %edi
-	jne	.LBB57_112
-	movq	128(%rsp), %rcx
-	leaq	272(%rsp), %rdx
+	jne	.LBB57_118
+	movq	152(%rsp), %rcx
+	leaq	288(%rsp), %rdx
 	callq	GetExitCodeProcess
 	xorl	%ecx, %ecx
 	cmpl	$1, %eax
 	sbbq	%rcx, %rcx
-	movl	272(%rsp), %eax
+	movl	288(%rsp), %eax
 	orq	%rax, %rcx
 	cmpq	%rbx, trial_peak(%rip)
 	movq	$-3, %rdi
 	cmovlq	%rcx, %rdi
 	testq	%rbx, %rbx
 	cmovsq	%rcx, %rdi
-	jmp	.LBB57_113
-.LBB57_112:
+	jmp	.LBB57_119
+.LBB57_118:
 	movq	$-1, %rdi
-.LBB57_113:
-	movq	88(%rsp), %rbp
-	movq	128(%rsp), %rcx
+.LBB57_119:
+	movq	96(%rsp), %r13
+	movq	152(%rsp), %rcx
 	callq	CloseHandle
-.LBB57_114:
-	movq	96(%rsp), %rbx
-.LBB57_115:
-	movq	120(%rsp), %rcx
+.LBB57_120:
+	movq	112(%rsp), %rbx
+.LBB57_121:
+	movq	136(%rsp), %rcx
 	callq	free
 	movq	%rbx, %rcx
 	callq	free
-	movq	112(%rsp), %rcx
+	movq	128(%rsp), %rcx
 	callq	free
 	incq	%rsi
 	xorl	%ebx, %ebx
 	.p2align	4
-.LBB57_116:
+.LBB57_122:
 	movq	(%r12,%rbx,8), %rcx
 	callq	free
 	incq	%rbx
 	cmpq	%rbx, %rsi
-	jne	.LBB57_116
+	jne	.LBB57_122
 	movq	%r12, %rcx
 	callq	free
-	movq	448(%rsp), %r15
-	movq	104(%rsp), %r12
-	movq	152(%rsp), %r13
-.LBB57_118:
-	movq	%r13, %rcx
+	movq	464(%rsp), %r15
+	movq	120(%rsp), %rbp
+	movq	144(%rsp), %rcx
+.LBB57_124:
 	callq	gi_drop
 	movq	%r14, %rcx
 	callq	gi_drop
-	movq	%r12, %rcx
-	callq	gi_drop
 	movq	%rbp, %rcx
+	callq	gi_drop
+	movq	%r13, %rcx
 	callq	gi_drop
 	movq	%r15, %rcx
 	callq	gi_drop
 	movq	%rdi, %rax
-	addq	$344, %rsp
+	addq	$360, %rsp
 	popq	%rbx
 	popq	%rbp
 	popq	%rdi
@@ -4301,14 +4353,14 @@ execute:
 	popq	%r14
 	popq	%r15
 	retq
-.LBB57_119:
+.LBB57_125:
 	leaq	.Lconst3(%rip), %rcx
 	movl	$12, %edx
 	callq	gi_fault_line
-.LBB57_120:
+.LBB57_126:
 	leaq	.Lconst16(%rip), %rcx
 	callq	fail
-.LBB57_122:
+.LBB57_127:
 	leaq	.Lconst8(%rip), %rcx
 	callq	fail
 	int3

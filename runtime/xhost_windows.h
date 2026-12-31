@@ -393,11 +393,25 @@ static FileHandle redirect(int stream, const char *path, int exclusive) {
     return h;
 }
 
+/* Windows on ARM can retain an x64 mapping long after the child exits.
+   Request deletion before launch, holding one non-inherited handle across
+   repeat runs. Only a registered private file can receive this handle. */
+static void hold_image(const char *path, const wchar_t *name) {
+    Temp *entry = *temp_slot(path);
+    if (!entry || entry->image) return;
+    enum { DELETE_ACCESS = 0x10000, OPEN_REPARSE_POINT = 0x200000,
+           DELETE_ON_CLOSE = 0x4000000 };
+    FileHandle h = CreateFileW(name, DELETE_ACCESS, SHARE_ALL, NULL,
+                               EXISTING, OPEN_REPARSE_POINT | DELETE_ON_CLOSE, NULL);
+    if (h != BAD_FILE) entry->image = h;
+}
+
 static GiWord run_process(char **args, const char *input, const char *out, const char *err,
                           int capture, GiWord timeout, GiWord memory) {
     wchar_t *line = command_line(args);
     if (!line) return -1;
     wchar_t *application = wide_path(args[0]);
+    hold_image(args[0], application);
     Startup startup = {0};
     startup.size = sizeof startup;
     startup.flags = 0x100; /* STARTF_USESTDHANDLES */

@@ -125,9 +125,21 @@ GiWord g_os_print(GiWord stream, GiWord data) {
 }
 
 enum Save { CREATE_NEW_FILE, REPLACE_FILE, PUBLISH_DATA, PUBLISH_PROGRAM, CREATE_PROGRAM };
-typedef struct Temp { struct Temp *next; char *path; } Temp;
+typedef struct Temp {
+    struct Temp *next;
+    char *path;
+#ifdef _WIN32
+    void *image;
+#endif
+} Temp;
 static Temp *temporary;
 static GiWord trial_peak, child_status;
+
+static Temp **temp_slot(const char *name) {
+    Temp **slot = &temporary;
+    while (*slot && strcmp((*slot)->path, name)) slot = &(*slot)->next;
+    return slot;
+}
 
 #ifdef _WIN32
 # include "xhost_windows.h"
@@ -404,13 +416,21 @@ GiWord g_os_temp(void) {
     char *name = temp_name();
     if (!name) fail("FileError  Cannot create a private temporary directory.");
     Temp *entry = storage(sizeof *entry);
-    entry->next = temporary;
-    entry->path = name;
+    *entry = (Temp){ .next = temporary, .path = name };
     temporary = entry;
     return text(name);
 }
 
-static int dispose_temp(char *name) {
+static int dispose_temp(Temp *entry, char *name) {
+#ifdef _WIN32
+    if (entry->image) {
+        int ok = CloseHandle(entry->image);
+        entry->image = NULL;
+        if (!ok) return 0;
+    }
+#else
+    (void)entry;
+#endif
     if (!remove_file(name)) return 0;
     /* temp_name always puts the executable in a fresh directory. */
     size_t i = strlen(name);
@@ -424,7 +444,7 @@ void gi_cleanup_temps(void) {
     while (temporary) {
         Temp *entry = temporary;
         temporary = entry->next;
-        dispose_temp(entry->path);
+        dispose_temp(entry, entry->path);
         free(entry->path);
         free(entry);
     }
@@ -432,9 +452,8 @@ void gi_cleanup_temps(void) {
 
 GiWord g_os_remove(GiWord path) {
     char *name = cstring(path);
-    Temp **slot = &temporary;
-    while (*slot && strcmp((*slot)->path, name)) slot = &(*slot)->next;
-    int ok = *slot && dispose_temp(name);
+    Temp **slot = temp_slot(name);
+    int ok = *slot && dispose_temp(*slot, name);
     if (ok) {
         Temp *entry = *slot;
         *slot = entry->next;
