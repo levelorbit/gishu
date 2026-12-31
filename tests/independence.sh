@@ -30,6 +30,7 @@ reference_test() {
     fi
 }
 if command -v python3 >/dev/null; then
+    python3 -B tests/release_docs.py "$cli"
     python3 tests/x64_assembly.py "$cli"
     python3 -B tests/benchmark_gate.py
 fi

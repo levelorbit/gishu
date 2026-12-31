@@ -91,6 +91,120 @@ def archive(root, output):
             raise ValueError("Corrupt archive")
 
 
+def executable(version, target):
+    return f"hellfire-{version}-{target}" + (".exe" if target == "windows-x64" else "")
+
+
+def check_docs(root, version, downloads):
+    pages = {name: (root / name).read_text(encoding="utf-8") for name in
+             ("README.md", "docs/guide.md", "docs/development.md", "docs/verification.md", "hellfire")}
+    readme = pages["README.md"]
+    guide = pages["docs/guide.md"]
+    dev = pages["docs/development.md"]
+    base = "https://github.com/levelorbit/hellfire/releases"
+    status = "prerelease" if "-" in version else "release"
+    expected = {f"[**{version}** {status}]({base}/tag/{version})"}
+    expected.update(f"[{file}]({base}/download/{version}/{file})" for file in downloads)
+    install = readme.partition("\n## Install\n")[2].split("\n## ", 1)[0]
+    for link in sorted(expected):
+        if link not in install:
+            raise ValueError(f"README.md needs {link}")
+    if not pages["docs/verification.md"].startswith(f"# Verifying Hellfire {version}\n"):
+        raise ValueError(f"Expected verification for Hellfire {version}")
+    if f"version={version}" not in (root / "tools/reference.sh").read_text().splitlines():
+        raise ValueError(f"Expected reference driver version {version}")
+
+    obsolete = r"\.gi\b|\bin development\b|\bunreleased\b|\bnot (yet )?(published|released|available)\b"
+    for name, text in pages.items():
+        if re.search(obsolete, text, re.I):
+            raise ValueError(f"Obsolete release guidance in {name}")
+        for path in re.findall(r"\b(?:examples|std)/[\w.-]+", text):
+            if not (root / path).is_file():
+                raise ValueError(f"Missing input {path} in {name}")
+        for url in re.findall(r"\]\(([^)]+)\)", text):
+            if url.startswith("https://"):
+                continue
+            path, _, anchor = url.partition("#")
+            target = ((root / name).parent / path).resolve() if path else root / name
+            if root not in target.parents or not target.exists():
+                raise ValueError(f"Broken link {url} in {name}")
+            if anchor:
+                headings = re.findall(r"^#+ (.+)$", target.read_text(encoding="utf-8"), re.M)
+                if anchor not in {h.lower().replace(" ", "-") for h in headings}:
+                    raise ValueError(f"Missing heading {url} in {name}")
+
+    # The seed transition and measured comparisons intentionally cite older builds.
+    current = "\n".join((readme, guide, pages["hellfire"], dev.split("### Produce the first compilers")[0],
+                         dev.partition("## Stage a private build")[2]))
+    for link in expected:
+        current = current.replace(link, "")
+    if re.search(r"/releases/|\bhellfire-\d", current) or re.search(r"\b\d+\.\d+\.\d+\b", current.replace(version, "")):
+        raise ValueError("Unexpected release reference outside the download list")
+    for page in (guide, dev):
+        if "(../README.md#install)" not in page:
+            raise ValueError("Link to the README installation steps")
+    for page in (readme, guide, dev):
+        if r".\hellfire.exe" not in page:
+            raise ValueError("Expected the Windows executable path")
+    for page, block in (
+        (readme, "mkdir -p build\ncp ../hellfire-bin build/hellfire\nchmod +x ./hellfire build/hellfire\n./hellfire --version"),
+        (readme, "./hellfire optimize examples/routes.hellfire --prove"),
+        (guide, 'demo=$(mktemp -d "${TMPDIR:-/tmp}/hellfire-examples.XXXXXXXX")\n'
+                './hellfire run --std examples/calculator.hellfire "6 * 7"\n'
+                './hellfire build --std examples/calculator.hellfire -o "$demo/calculator"\n'
+                '"$demo/calculator" "84 / 2"'),
+    ):
+        if f"```sh\n{block}\n```" not in page:
+            raise ValueError(f"Expected shell example beginning with {block.splitlines()[0]}")
+    if ("./hellfire build add.hellfire -o add\n./add 19 23\n" not in dev
+            or "./build/hellfire rebuild --root . -o stage1\n" not in dev):
+        raise ValueError("Expected the standalone build and rebuild examples")
+    if "```console\n$ ./hellfire call examples/add.hellfire add 2 3\n5\n```" not in guide:
+        raise ValueError("Expected the addition example in docs/guide.md")
+    return readme, guide
+
+
+def check_release(staged, version, host):
+    source = f"hellfire-{version}-source.zip"
+    downloads = {executable(version, target) for target in TARGETS} | {source, "SHA256SUMS"}
+    for file in sorted(downloads):
+        if not (staged / file).is_file() or not (staged / file).stat().st_size:
+            raise ValueError(f"Missing staged file {file}")
+    names = [p.name for p in staged.iterdir() if p.name != "SHA256SUMS"]
+    if (staged / "SHA256SUMS").read_bytes() != inventory(staged, names):
+        raise ValueError("Staged downloads disagree with SHA256SUMS")
+    with tempfile.TemporaryDirectory(dir=staged.parent) as temp:
+        with zipfile.ZipFile(staged / source) as package:
+            package.extractall(temp)
+        root = Path(temp).resolve() / "hellfire"
+        if (root / "build").exists():
+            raise ValueError("Expected a source ZIP without build/")
+        readme, guide = check_docs(root, version, downloads)
+        # Run fixed arguments, never shell commands taken from Markdown.
+        compiler = staged.resolve() / executable(version, host)
+        env = dict(os.environ, PATH=str(root / "empty"), LC_ALL="C")
+
+        def run(*args):
+            return subprocess.check_output(args, cwd=root, env=env, encoding="utf-8").strip()
+
+        help_text = run(compiler, "--help").split()
+        for verb in re.findall(r"\./hellfire ([\w-]+)", guide):
+            if verb not in help_text and verb != "--help":
+                raise ValueError(f"Unknown guide command {verb}")
+        report = run(compiler, "optimize", "examples/routes.hellfire", "--prove")
+        frontier = re.search(r"```text\n(.+?)\n```", readme, re.S)
+        if not frontier or frontier[1] not in report.split("\n\n"):
+            raise ValueError("README frontier differs from the staged compiler output")
+        if run(compiler, "call", "examples/add.hellfire", "add", "2", "3") != "5":
+            raise ValueError("Guide addition failed")
+        output = root / ("calculator.exe" if host == "windows-x64" else "calculator")
+        run(compiler, "build", "--std", "examples/calculator.hellfire", "-o", output)
+        if (run(compiler, "run", "--std", "examples/calculator.hellfire", "6 * 7") != "42"
+                or run(output, "84 / 2") != "42"):
+            raise ValueError("Guide calculator failed")
+    print(f"PASS   Release guidance and examples for {version}")
+
+
 def reproduce(seed, source, output, work):
     empty = work / "empty"
     empty.mkdir()
@@ -100,13 +214,12 @@ def reproduce(seed, source, output, work):
     version = command(seed, "--version").split()
     if len(version) != 3 or version[0] != "hellfire" or version[2] not in TARGETS or not re.fullmatch(r"[0-9.]+[-a-z0-9]*", version[1]):
         raise ValueError("Expected a verified standalone Hellfire compiler")
-    name = "hellfire-" + version[1]
     first = work / ("first.exe" if version[2] == "windows-x64" else "first")
     command(seed, "rebuild", "-o", first)
     if command(first, "--version").split() != version:
         raise ValueError("The installed compiler version differs from the source")
     for target in TARGETS:
-        artifact = output / (name + "-" + target + (".exe" if target == "windows-x64" else ""))
+        artifact = output / executable(version[1], target)
         control = first
         if target != version[2]:
             control = work / artifact.name
@@ -117,7 +230,7 @@ def reproduce(seed, source, output, work):
         print(f"MATCH  {target}  {sha(artifact)}")
     if sha(first) != sha(seed):
         raise ValueError("Seed differs from the reproducible build. Verify the source and rebuild before staging.")
-    return name
+    return version[1], version[2]
 
 
 def evidence(source, compiler, output, name):
@@ -167,11 +280,13 @@ def main():
         tree, staged = work / "hellfire", work / "files"
         staged.mkdir(mode=0o700)
         sources(tree, args.working_tree)
-        name = reproduce(compiler, tree, staged, work)
+        version, host = reproduce(compiler, tree, staged, work)
+        name = "hellfire-" + version
         archive(tree, staged / (name + "-source.zip"))
         if args.evidence:
             evidence(tree, compiler, staged, name)
         (staged / "SHA256SUMS").write_bytes(inventory(staged, [p.name for p in staged.iterdir()]))
+        check_release(staged, version, host)
         if args.output:
             output = args.output.resolve()
             output.mkdir(mode=0o700)

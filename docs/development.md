@@ -1,6 +1,6 @@
 # Developing Hellfire
 
-Hellfire 0.7.0-unstable is in development. A host runs the compiler. A target runs its output. The same executable can build for all three targets. See the [language guide](guide.md) for examples.
+[Install Hellfire](../README.md#install) to get the compiler for your host and the matching source ZIP. A host runs the compiler. A target runs its output. The same executable can build for all three targets. See the [language guide](guide.md) for examples.
 
 ## Host requirements
 
@@ -16,7 +16,7 @@ These are the intended system requirements. See [verification](verification.md) 
 
 ## Use one executable
 
-Authenticate the executable before running it. On macOS use `shasum -a 256`, on Linux use `sha256sum` and on Windows use `Get-FileHash -Algorithm SHA256`. Compare with the digest for that exact platform obtained through a trusted channel. A checksum downloaded beside an executable only checks for a mismatch between the two files.
+Verify the executable and any source ZIP before use. On macOS use `shasum -a 256`, on Linux use `sha256sum` and on Windows use `Get-FileHash -Algorithm SHA256`. Match each filename and digest against `SHA256SUMS` and authenticate the digests through a trusted channel. A checksum downloaded alongside a file can detect a mismatch but cannot establish who published it.
 
 On Unix, give the verified file execute permission. In an empty directory with the executable named `hellfire`, disconnect the network and try this example.
 
@@ -32,21 +32,21 @@ The application prints `42`. On Windows, save the same function in `add.hellfire
 
 ## Bootstrap
 
-### Start with a verified 0.7 compiler
+### Start with a verified compiler
 
-Verify the source tree separately. In a source package, check `SOURCE.sha256` after authenticating the archive. From the source root, use a compiler outside the tree and choose fresh output names.
+Authenticate the source ZIP and check `SOURCE.sha256` after extraction. Follow the [installation steps](../README.md#install) to put the verified executable in `build/hellfire` on macOS or Linux. From the source root, choose fresh output names.
 
 ```sh
-/path/to/hellfire rebuild --root . -o stage1
+./build/hellfire rebuild --root . -o stage1
 ./stage1 rebuild --root . -o stage2
 ./stage2 rebuild --root . -o stage3
 cmp stage1 stage2
 cmp stage2 stage3
 ```
 
-On Windows use `.exe` names and compare the SHA-256 values of all three files. For the same source revision, compare the input compiler too. Investigate every difference before using a new generation as a seed. When changing the compiler itself, the old generator can produce different code from the new one. Record which sections changed and why.
+On Windows, start with `.\hellfire.exe`, use `.exe` names and compare the SHA-256 values of all three files. For the same source revision, compare the input compiler too. Investigate every difference before using a new generation as a seed. When changing the compiler itself, the old generator can produce different code from the new one. Record which sections changed and why.
 
-For a POSIX checkout, put the verified host executable at `build/hellfire`. The repository’s `./hellfire` launcher forwards ordinary commands there. `./hellfire rebuild` builds twice and replaces the installed file after the two outputs match. The standalone `rebuild` command defaults to `hellfire-stage` or `hellfire-stage.exe` and leaves the running compiler alone.
+The POSIX `./hellfire` launcher forwards ordinary commands to `build/hellfire`. `./hellfire rebuild` builds twice and replaces the installed file after the two outputs match. The standalone `rebuild` command defaults to `hellfire-stage` or `hellfire-stage.exe` and leaves the running compiler alone.
 
 ### Produce the first compilers from 0.6
 
@@ -135,6 +135,8 @@ From a clean checkout or a verified source package, use a compiler built from th
 ./tools/package.sh --compiler build/hellfire --compiler-sha256 "$HELLFIRE_SHA256"
 ```
 
-The [packager](../tools/package.py) checks the source inventory and compiler generations, then stages three executables, a source ZIP and `SHA256SUMS` in a new directory. `--evidence` adds verification, API and benchmark records. Use `--working-tree` for a private snapshot with uncommitted changes. Inspect its contents before sharing. Staging preserves existing releases and tags. Publication and publisher signing are separate steps.
+The [packager](../tools/package.py) checks the source inventory and compiler generations, then stages three executables, a source ZIP and `SHA256SUMS`. Before writing the output directory, it checks the release guidance against the staged files and runs examples from the ZIP. This check runs offline without an SDK or `--evidence`.
+
+`--evidence` adds verification, API and benchmark records. Use `--working-tree` for a private snapshot with uncommitted changes. Inspect its contents before sharing. Staging preserves existing releases and tags. Publication and publisher signing are separate steps.
 
 Hellfire is licensed under [Apache-2.0 WITH LLVM-exception](../LICENSE).

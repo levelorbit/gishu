@@ -18,12 +18,15 @@ case ${1-} in
         ;;
     test)
         [ "$#" = 1 ] || { echo 'Usage  hellfire test' >&2; exit 2; }
-        exec /bin/sh "$root/tests/independence.sh" "$tool"
         ;;
 esac
 if [ ! -x "$tool" ]; then
-    echo 'Missing build/hellfire. Install a verified executable or run ./hellfire bootstrap with the verified 0.6.0 macOS seed.' >&2
+    echo 'Missing or non-executable build/hellfire. See Install in README.md for the host downloads.' >&2
+    echo 'Create build/ and install the verified executable as build/hellfire with execute permission.' >&2
     exit 2
+fi
+if [ "${1-}" = test ]; then
+    exec /bin/sh "$root/tests/independence.sh" "$tool"
 fi
 if [ "${1-}" = rebuild ] && [ "$#" = 1 ]; then
     stage=$(mktemp -d "$root/build/stage.XXXXXXXX")

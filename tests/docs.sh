@@ -15,7 +15,7 @@ awk -v dir="$guide" '
     }
     out != "" {
         if (out == dir "/calls" && /^\$ /) ++calls
-        if (out == dir "/commands" && FILENAME != "README.md") {
+        if (out == dir "/commands") {
             for (i = 1; i <= NF; i++) {
                 if ($i ~ /^(examples|std)\//) print $i > (dir "/inputs")
             }
@@ -49,7 +49,9 @@ done <"$guide/links"
 sed -n '/^optimize dispatch {$/,/^}$/p' examples/routes.hellfire >"$guide/plan"
 cmp -s "$guide/dispatch.hellfire" "$guide/plan" || failed 'README plan differs from examples/routes.hellfire'
 grep -Fxq './hellfire optimize examples/routes.hellfire --prove' README.md || failed 'Missing dispatch command'
-grep -Fxq './hellfire optimize examples/routes.gi --prove' README.md || failed 'Missing published dispatch command'
+if grep -Eq '\.gi([^[:alnum:]_]|$)' "$guide/commands"; then
+    failed 'Use .hellfire source files in shell examples'
+fi
 ./hellfire optimize examples/routes.hellfire --prove >"$guide/report"
 sed -n '/^Pareto frontier /,/^$/p' "$guide/report" | sed '/^$/d' >"$guide/result"
 cmp -s "$guide/frontier" "$guide/result" || failed 'README frontier differs from the optimizer output'

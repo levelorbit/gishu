@@ -1,6 +1,6 @@
 # Hellfire guide
 
-[Install Hellfire](../README.md#install) and run these examples from the project root. They use the 0.7 checkout and a POSIX shell. With a standalone compiler, substitute its path for `./hellfire`. In PowerShell, use `.\hellfire.exe` and give Windows executables an `.exe` extension. For the published `.gi` examples, use the [0.6.0-unstable guide](https://github.com/levelorbit/hellfire/blob/0.6.0-unstable/README.md).
+[Install Hellfire](../README.md#install) and run the examples from the root of the extracted source ZIP or checkout. The commands use a POSIX shell. To skip launcher setup, replace `./hellfire` with the path to your verified executable. In PowerShell, use `.\hellfire.exe` and give Windows executables an `.exe` extension.
 
 ## Start with a function
 
@@ -22,7 +22,7 @@ An application normally starts at `main`. Use `build --entry NAME` to select ano
 Create a fresh directory for the examples. Keep using the same shell so later commands can find the outputs. Save commands require new paths.
 
 ```sh
-demo=$(mktemp -d build/examples.XXXXXXXX)
+demo=$(mktemp -d "${TMPDIR:-/tmp}/hellfire-examples.XXXXXXXX")
 ./hellfire run --std examples/calculator.hellfire "6 * 7"
 ./hellfire build --std examples/calculator.hellfire -o "$demo/calculator"
 "$demo/calculator" "84 / 2"
@@ -302,4 +302,4 @@ macOS and Linux use the same default output name. Give each target its own `-o` 
 
 ## Distribute an application
 
-You choose the license for your own application code. The LLVM exception covers qualifying Hellfire portions embedded in compiled object form. Redistributing Hellfire itself or copying runtime source, including the runtime in emitted C, carries separate obligations under the [license](../LICENSE). Check the terms of any other libraries, SDKs or source files you distribute.
+You choose the license for your own application code. The LLVM exception covers qualifying Hellfire portions embedded in compiled object form. Redistributing Hellfire itself or copying runtime source carries separate obligations under the [license](../LICENSE). Check the terms of any other libraries, SDKs or source files you distribute.
